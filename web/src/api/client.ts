@@ -1,26 +1,4 @@
-import type { Me } from './types'
 import { ApiError } from './errors'
-
-/** 不需要 CSRF 的方法；写方法才注入 token。 */
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
-
-/** 认证入口本身不参与 401 自动跳转，由登录页/路由守卫处理。 */
-const AUTH_PATHS = ['/api/auth/login', '/api/auth/me']
-
-/**
- * CSRF token 只保存在模块内存。
- *
- * 不写 localStorage：避免 XSS 直接读取；刷新页面后由 /api/auth/me 重新注入。
- */
-let csrfToken: string | null = null
-
-/**
- * 登录成功或 /auth/me 返回后设置 token；登出时清空。
- * @param token 新 token；null 表示清空。
- */
-export function setCsrfToken(token: string | null): void {
-  csrfToken = token
-}
 
 /**
  * 拼接查询字符串。
@@ -46,32 +24,22 @@ export function buildQuery(
 /**
  * 唯一 HTTP 出口。
  *
- * 统一处理同源 Cookie、JSON、CSRF 注入、错误归一化与 401。
- * invalid_csrf 只重试一次：后端在写库前拒绝，重试不会重复业务写入。
+ * 统一处理同源请求、JSON 与错误归一化。用户系统已按 ADR 0014 暂缓移除：
+ * 无 CSRF 注入与 401 登录跳转；未来用户系统回归时按 auth.md 恢复。
  * @param path 以 /api 开头的同源路径。
  * @param init fetch 选项；body 为 JSON 字符串时自动补 Content-Type。
- * @param retryOnCsrf 是否允许在 invalid_csrf 时刷新 token 后重试一次。
  * @returns 解析后的响应体；204 返回 undefined。
  */
-export async function apiRequest<T>(
-  path: string,
-  init: RequestInit = {},
-  retryOnCsrf = true,
-): Promise<T> {
-  const method = (init.method ?? 'GET').toUpperCase()
+export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
 
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json')
   }
-  if (csrfToken && !SAFE_METHODS.has(method) && !AUTH_PATHS.includes(path)) {
-    headers.set('X-CSRF-TOKEN', csrfToken)
-  }
 
   const response = await fetch(path, {
     ...init,
     headers,
-    credentials: 'include',
   })
 
   if (response.status === 204) {
@@ -82,56 +50,10 @@ export async function apiRequest<T>(
   const payload = parseJson(text)
 
   if (!response.ok) {
-    const apiError = toApiError(response.status, payload)
-
-    // token 过期时刷新一次；登录与 /me 自身不进入重试，避免递归。
-    if (
-      retryOnCsrf &&
-      response.status === 400 &&
-      apiError.code === 'invalid_csrf' &&
-      !AUTH_PATHS.includes(path)
-    ) {
-      await refreshCsrfToken()
-      return apiRequest<T>(path, init, false)
-    }
-
-    // 业务请求 401 说明会话失效；认证入口的 401 交给页面自己处理。
-    if (response.status === 401 && !path.startsWith('/api/auth/')) {
-      redirectToLogin()
-    }
-
-    throw apiError
+    throw toApiError(response.status, payload)
   }
 
   return payload as T
-}
-
-/** 用 /auth/me 重新获取 token；失败说明会话也不可用，直接走登录兜底。 */
-async function refreshCsrfToken(): Promise<void> {
-  const response = await fetch('/api/auth/me', {
-    credentials: 'include',
-    headers: { Accept: 'application/json' },
-  })
-  if (!response.ok) {
-    redirectToLogin()
-    throw new ApiError(response.status, 'unauthorized')
-  }
-  const me = (await response.json()) as Me
-  setCsrfToken(me.csrfToken)
-}
-
-/**
- * 会话失效兜底。
- *
- * 使用硬跳转而不是只改内存状态，确保刷新后旧页面不会继续发请求；
- * returnUrl 让登录后能回到原位置。
- */
-function redirectToLogin(): void {
-  if (typeof window === 'undefined' || window.location.pathname === '/login') {
-    return
-  }
-  const returnUrl = `${window.location.pathname}${window.location.search}`
-  window.location.assign(`/login?returnUrl=${encodeURIComponent(returnUrl)}`)
 }
 
 /**

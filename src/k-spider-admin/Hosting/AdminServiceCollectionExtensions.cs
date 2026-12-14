@@ -1,5 +1,4 @@
 using KSpider.Admin.Api.Queries;
-using KSpider.Admin.Auth;
 using KSpider.Admin.Grpc;
 using KSpider.Admin.Reconciliation;
 using KSpider.Admin.Repository;
@@ -43,8 +42,6 @@ public static class AdminServiceCollectionExtensions
         services.AddSingleton<ISysNodeRepository, PostgresNodeRepository>();
         // 渠道与分类：调度读取 active 渠道，命令接口写启停状态。
         services.AddSingleton<IChannelRepository, PostgresChannelRepository>();
-        // 认证账号：登录校验、密码哈希、账号启停与展示名维护。
-        services.AddSingleton<IUserRepository, PostgresUserRepository>();
         // 总览聚合：渠道/任务/节点状态计数与最近失败任务。
         services.AddSingleton<IOverviewRepository, PostgresOverviewRepository>();
         // 原始数据只读：列表不读 raw，详情才按需读取大字段。
@@ -106,8 +103,7 @@ public static class AdminServiceCollectionExtensions
         services.AddHostedService<NodeHealthMonitor>();
         services.AddHostedService<TaskCleanupLoop>();
 
-        // 认证与账号：Cookie 登录、授权策略、CSRF、Data Protection 与账号服务。
-        services.AddAdminAuth(configuration);
+        // 用户系统已按 ADR 0014 暂缓移除：无认证/账号注册，REST 匿名可访问。
         // 健康检查：验证数据库连接是否可用，供 /api/health 使用。
         services.AddSingleton<DatabaseHealthCheck>();
         services.AddHealthChecks()

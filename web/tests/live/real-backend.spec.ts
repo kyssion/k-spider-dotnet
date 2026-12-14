@@ -1,20 +1,14 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 
 /**
  * Live E2E：真实浏览器访问 admin 托管的构建产物，API 直连真实 admin/PostgreSQL。
  *
- * 凭据只从环境变量读取，不写进仓库；未设置时跳过，避免误用默认账号。
+ * 用户系统已按 ADR 0014 暂缓移除：用例匿名执行，无需凭据。
  * 写操作用例要求 Live 库存在 `测试渠道` 与带 `fixture=live-cancel` 的 pushed 任务夹具。
  */
 test.describe('真实后端', () => {
-  test.skip(
-    !process.env.LIVE_USERNAME || !process.env.LIVE_PASSWORD,
-    '需要 LIVE_USERNAME / LIVE_PASSWORD 才运行 Live 后端用例',
-  )
-
-  test('登录后可以打开核心页面', async ({ page }) => {
-    await login(page)
-
+  test('匿名可以打开核心页面', async ({ page }) => {
+    await page.goto('/')
     await expect(page.getByRole('heading', { name: '总览' })).toBeVisible()
     await expect(page.getByText('非终态任务')).toBeVisible()
 
@@ -23,7 +17,7 @@ test.describe('真实后端', () => {
       '/api/channels?page=1&pageSize=20',
       '/api/tasks?page=1&pageSize=20',
       '/api/nodes',
-      '/api/users',
+      '/api/channel-categories',
     ]) {
       const response = await page.request.get(path)
       expect(response.status(), path).toBe(200)
@@ -37,14 +31,10 @@ test.describe('真实后端', () => {
 
     await page.getByRole('link', { name: '节点' }).first().click()
     await expect(page.getByRole('heading', { name: '节点' })).toBeVisible()
-
-    await page.getByRole('link', { name: '账号' }).first().click()
-    await expect(page.getByRole('heading', { name: '账号' })).toBeVisible()
   })
 
   test('渠道暂停与恢复写入真实后端', async ({ page }) => {
-    await login(page)
-    await page.getByRole('link', { name: '渠道' }).first().click()
+    await page.goto('/channels')
     await expect(page.getByRole('heading', { name: '渠道' })).toBeVisible()
 
     const row = page.getByRole('row').filter({ hasText: '测试渠道' })
@@ -58,7 +48,10 @@ test.describe('真实后端', () => {
         await expect(row.getByRole('button', { name: '暂停' })).toBeVisible()
       }
 
+      // 暂停需二次确认（规格 0003）。
       await row.getByRole('button', { name: '暂停' }).click()
+      await expect(page.getByRole('dialog', { name: '暂停渠道「测试渠道」' })).toBeVisible()
+      await page.getByRole('button', { name: '确认暂停' }).click()
       paused = true
       await expect(row.getByRole('button', { name: '恢复' })).toBeVisible()
 
@@ -77,8 +70,6 @@ test.describe('真实后端', () => {
   })
 
   test('取消真实 pushed 任务', async ({ page }) => {
-    await login(page)
-
     const listResponse = await page.request.get('/api/tasks?page=1&pageSize=100&status=pushed')
     expect(listResponse.status()).toBe(200)
     const list = (await listResponse.json()) as {
@@ -104,12 +95,3 @@ test.describe('真实后端', () => {
       .toBe(true)
   })
 })
-
-/** 登录并等待总览加载，供多条 Live 用例复用。 */
-async function login(page: Page) {
-  await page.goto('/login')
-  await page.getByLabel('用户名').fill(process.env.LIVE_USERNAME ?? '')
-  await page.getByLabel('密码').fill(process.env.LIVE_PASSWORD ?? '')
-  await page.getByRole('button', { name: '登录' }).click()
-  await expect(page.getByRole('heading', { name: '总览' })).toBeVisible()
-}

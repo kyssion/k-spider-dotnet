@@ -13,23 +13,6 @@ export interface PageResponse<T> {
   total: number
 }
 
-/** 当前登录用户；csrfToken 只保存在内存，不写 localStorage。 */
-export interface Me {
-  id: number
-  username: string
-  displayName: string | null
-  csrfToken: string
-}
-
-/** 账号列表/详情视图。 */
-export interface UserView {
-  id: number
-  username: string
-  displayName: string | null
-  status: string
-  createTime: string
-}
-
 /** 渠道视图；schedule/extra 保留原始 JSON 文本供排障。 */
 export interface ChannelView {
   id: number
@@ -109,24 +92,4 @@ export interface RecentFailureView {
   failCount: number
   lastError: string | null
   updatedAt: string
-}
-
-/** 登录请求；rememberMe 控制持久 Cookie。 */
-export interface LoginInput {
-  username: string
-  password: string
-  rememberMe: boolean
-}
-
-/** 新建账号请求；displayName 为空时由后端归一化为 null。 */
-export interface UserCreateInput {
-  username: string
-  password: string
-  displayName: string | null
-}
-
-/** 账号修改请求；两个字段至少提供一个。 */
-export interface UserPatchInput {
-  displayName?: string | null
-  status?: string
 }

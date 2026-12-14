@@ -4,6 +4,7 @@ import { Icon } from '../components/ui/Icon'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
 import { Button } from '../components/ui/Button'
+import { Dialog } from '../components/ui/Dialog'
 import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
@@ -14,7 +15,7 @@ import { usePreferences } from '../stores/preferences'
 /**
  * 渠道详情页。
  *
- * 展示配置快照与调度 JSON；暂停/恢复仍走同一 command 服务。
+ * 展示配置快照与调度 JSON；暂停需二次确认，恢复直接执行。
  */
 export function ChannelDetailPage() {
   const params = useParams()
@@ -25,6 +26,8 @@ export function ChannelDetailPage() {
   const resume = useResumeChannel()
   const timeZone = usePreferences((state) => state.timeZone)
   const [actionError, setActionError] = useState<string | null>(null)
+  // 暂停二次确认对话框开关。
+  const [confirmPause, setConfirmPause] = useState(false)
 
   if (channel.isLoading) {
     return <LoadingState label="正在加载渠道…" />
@@ -39,17 +42,24 @@ export function ChannelDetailPage() {
   const data = channel.data
   const busy = pause.isPending || resume.isPending
 
-  /** 暂停/恢复当前渠道；失败时保留页面并显示错误。 */
-  async function toggle() {
+  /** 二次确认后暂停；恢复直接执行。失败时保留页面并显示错误。 */
+  async function runPause() {
     setActionError(null)
     try {
-      if (data.status === 'active') {
-        await pause.mutateAsync(data.id)
-      } else if (data.status === 'paused') {
-        await resume.mutateAsync(data.id)
-      }
+      await pause.mutateAsync(data.id)
+      setConfirmPause(false)
     } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : '操作失败')
+      setActionError(caught instanceof Error ? caught.message : '暂停失败')
+    }
+  }
+
+  /** 恢复渠道；失败保留页面错误。 */
+  async function runResume() {
+    setActionError(null)
+    try {
+      await resume.mutateAsync(data.id)
+    } catch (caught) {
+      setActionError(caught instanceof Error ? caught.message : '恢复失败')
     }
   }
 
@@ -68,11 +78,21 @@ export function ChannelDetailPage() {
               返回列表
             </Link>
             {data.status === 'active' ? (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void toggle()}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy}
+                onClick={() => setConfirmPause(true)}
+              >
                 暂停
               </Button>
             ) : data.status === 'paused' ? (
-              <Button size="sm" variant="secondary" disabled={busy} onClick={() => void toggle()}>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => void runResume()}
+              >
                 恢复
               </Button>
             ) : null}
@@ -104,6 +124,27 @@ export function ChannelDetailPage() {
           <JsonCard title="extra" value={data.extraJson} />
         </div>
       </div>
+
+      <Dialog
+        open={confirmPause}
+        title={`暂停渠道「${data.channelName}」`}
+        onClose={() => setConfirmPause(false)}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setConfirmPause(false)}>
+              取消
+            </Button>
+            <Button variant="danger" loading={pause.isPending} onClick={() => void runPause()}>
+              确认暂停
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-2 text-sm">
+          <p>暂停后调度不再为该渠道派发新任务；已在跑的任务不会被隐式取消。</p>
+          {actionError ? <p className="text-xs text-destructive">{actionError}</p> : null}
+        </div>
+      </Dialog>
     </div>
   )
 }

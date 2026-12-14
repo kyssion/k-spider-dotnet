@@ -8,10 +8,6 @@ import type { TaskListFilters } from '../api/endpoints/tasks'
  * 列表 key 包含完整筛选对象，筛选变化自然触发新查询。
  */
 export const queryKeys = {
-  auth: {
-    /** 当前登录用户；登录/登出后必须失效。 */
-    me: ['auth', 'me'] as const,
-  },
   /** 总览统计；写操作不直接失效，刷新按钮可手动重取。 */
   overview: ['overview'] as const,
   channels: {
@@ -27,5 +23,4 @@ export const queryKeys = {
     list: (filters: TaskListFilters) => ['tasks', 'list', filters] as const,
   },
   nodes: ['nodes'] as const,
-  users: ['users'] as const,
 }

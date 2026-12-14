@@ -35,13 +35,12 @@ public sealed class ChannelCommandService(
     /// <summary>
     ///     暂停渠道。
     /// </summary>
+    /// <remarks>用户系统暂缓期间无操作者身份（ADR 0014），审计日志只记渠道与动作。</remarks>
     /// <param name="channelId">渠道主键。</param>
-    /// <param name="operatorId">操作账号主键，用于审计日志。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>命令结果；已暂停时幂等返回 Success。</returns>
     public async Task<ChannelCommandOutcome> PauseAsync(
         long channelId,
-        long operatorId,
         CancellationToken cancellationToken)
     {
         var channel = await channels.GetAsync(channelId, cancellationToken);
@@ -61,7 +60,7 @@ public sealed class ChannelCommandService(
         }
 
         await channels.UpdateStatusAsync(channelId, "paused", cancellationToken);
-        AdminLog.ChannelStatusChanged(logger, channelId, "paused", operatorId);
+        AdminLog.ChannelStatusChanged(logger, channelId, "paused");
         return ChannelCommandOutcome.Success;
     }
 
@@ -69,12 +68,10 @@ public sealed class ChannelCommandService(
     ///     恢复渠道。
     /// </summary>
     /// <param name="channelId">渠道主键。</param>
-    /// <param name="operatorId">操作账号主键，用于审计日志。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>命令结果；已 active 时幂等返回 Success。</returns>
     public async Task<ChannelCommandOutcome> ResumeAsync(
         long channelId,
-        long operatorId,
         CancellationToken cancellationToken)
     {
         var channel = await channels.GetAsync(channelId, cancellationToken);
@@ -94,7 +91,7 @@ public sealed class ChannelCommandService(
         }
 
         await channels.UpdateStatusAsync(channelId, "active", cancellationToken);
-        AdminLog.ChannelStatusChanged(logger, channelId, "active", operatorId);
+        AdminLog.ChannelStatusChanged(logger, channelId, "active");
         return ChannelCommandOutcome.Success;
     }
 }

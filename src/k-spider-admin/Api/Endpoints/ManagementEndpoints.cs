@@ -1,6 +1,5 @@
 using KSpider.Admin.Api.Contracts;
 using KSpider.Admin.Api.Queries;
-using KSpider.Admin.Auth;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Scheduler;
 using KSpider.Admin.Tasks;
@@ -70,33 +69,20 @@ public static class ManagementEndpoints
     }
 
     private static async Task<IResult> PauseChannelAsync(
-        HttpContext context,
         long id,
         ChannelCommandService commands,
         CancellationToken cancellationToken)
     {
-        var operatorId = CurrentUser.GetUserId(context.User);
-        if (operatorId == 0)
-        {
-            return Results.Json(new ApiError("unauthorized"), statusCode: StatusCodes.Status401Unauthorized);
-        }
-
-        return MapChannelCommand(await commands.PauseAsync(id, operatorId, cancellationToken));
+        // 用户系统暂缓期间无操作者身份（ADR 0014）；审计只记渠道与动作。
+        return MapChannelCommand(await commands.PauseAsync(id, cancellationToken));
     }
 
     private static async Task<IResult> ResumeChannelAsync(
-        HttpContext context,
         long id,
         ChannelCommandService commands,
         CancellationToken cancellationToken)
     {
-        var operatorId = CurrentUser.GetUserId(context.User);
-        if (operatorId == 0)
-        {
-            return Results.Json(new ApiError("unauthorized"), statusCode: StatusCodes.Status401Unauthorized);
-        }
-
-        return MapChannelCommand(await commands.ResumeAsync(id, operatorId, cancellationToken));
+        return MapChannelCommand(await commands.ResumeAsync(id, cancellationToken));
     }
 
     private static async Task<IResult> ListCategoriesAsync(

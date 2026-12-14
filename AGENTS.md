@@ -89,8 +89,9 @@ k-spider 是「抓取 → 处理 → 展示」的数据平台。项目定位、�
 
 业务表语义与规则唯一权威是 [data-model.md](docs/10-architecture/data-model.md)，物理结构以
 [001_business_tables.sql](db/001_business_tables.sql) 为准。系统设施表语义见
-[distributed.md](docs/10-architecture/distributed.md)（物理结构 [002_sys_tables.sql](db/002_sys_tables.sql)），
-认证行为见 [auth.md](docs/10-architecture/auth.md)（物理结构 [003_auth_tables.sql](db/003_auth_tables.sql)）。
+[distributed.md](docs/10-architecture/distributed.md)（物理结构 [002_sys_tables.sql](db/002_sys_tables.sql)）。
+用户系统已暂缓移除（[0014-remove-user-system-for-now.md](docs/20-adr/0014-remove-user-system-for-now.md)）：
+admin 无用户控制，未来认证设计见 [auth.md](docs/10-architecture/auth.md)（[003_auth_tables.sql](db/003_auth_tables.sql) 为预留基线）。
 
 ## 代码约定
 

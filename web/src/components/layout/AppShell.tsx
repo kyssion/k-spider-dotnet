@@ -1,25 +1,21 @@
 import type { ReactNode } from 'react'
 import { Icon, type IconName } from '../ui/Icon'
-import { Link, NavLink } from 'react-router-dom'
-import type { Me } from '../../api/types'
+import { NavLink } from 'react-router-dom'
 import { themeLabel } from '../../lib/theme'
 import { usePreferences } from '../../stores/preferences'
 import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
 
-/** 主导航；新增页面时同步 router 与权限边界。 */
+/** 主导航；新增页面时同步 router。用户系统暂缓期间无账号入口（ADR 0014）。 */
 const NAV_ITEMS: Array<{ to: string; label: string; icon: IconName; end: boolean }> = [
   { to: '/', label: '总览', icon: 'gauge', end: true },
   { to: '/channels', label: '渠道', icon: 'radio', end: false },
   { to: '/tasks', label: '任务', icon: 'activity', end: false },
   { to: '/nodes', label: '节点', icon: 'server', end: false },
-  { to: '/settings/users', label: '账号', icon: 'users', end: false },
 ]
 
-/** 布局属性；user 只用于展示，登出由外层 auth hook 处理。 */
+/** 布局属性；只承载内容，无用户态。 */
 export interface AppShellProps {
-  user: Pick<Me, 'username' | 'displayName'>
-  onLogout: () => void
   children: ReactNode
 }
 
@@ -29,7 +25,7 @@ export interface AppShellProps {
  * 侧栏折叠、主题与时区都是本地 UI 偏好；服务端数据不进入该组件。
  * 移动端用横向导航兜底，桌面端保留可折叠侧栏。
  */
-export function AppShell({ user, onLogout, children }: AppShellProps) {
+export function AppShell({ children }: AppShellProps) {
   const collapsed = usePreferences((state) => state.sidebarCollapsed)
   const toggleSidebar = usePreferences((state) => state.toggleSidebar)
   const theme = usePreferences((state) => state.theme)
@@ -126,16 +122,6 @@ export function AppShell({ user, onLogout, children }: AppShellProps) {
             >
               <Icon name={themeIcon} />
               <span className="hidden sm:inline">{themeLabel(theme)}</span>
-            </Button>
-            <Link
-              to="/settings/profile"
-              className="hidden max-w-32 truncate text-xs text-muted-foreground hover:text-foreground sm:inline"
-            >
-              {user.displayName ?? user.username}
-            </Link>
-            {/* 登出由外层 hook 清理 Query 缓存并导航，shell 不直接操作认证状态。 */}
-            <Button variant="ghost" size="icon" onClick={onLogout} aria-label="退出登录">
-              <Icon name="logout" />
             </Button>
           </div>
         </header>

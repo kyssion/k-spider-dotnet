@@ -1,18 +1,20 @@
 # k-spider-admin 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-11-11
+> 最后更新：2026-12-14
 
-本文定义 admin 服务的实现结构、调度/对账落点、REST/gRPC/认证与前端托管；调度语义、认证行为与业务数据语义分别以
-[distributed.md](distributed.md)、[auth.md](auth.md)、[data-model.md](data-model.md) 为准。模块状态以根
+本文定义 admin 服务的实现结构、调度/对账落点、REST/gRPC 与前端托管；调度语义与业务数据语义分别以
+[distributed.md](distributed.md)、[data-model.md](data-model.md) 为准。模块状态以根
 [README.md](../../README.md) 状态表为准。
 
 ## 定位与职责
 
-旁路管理控制服务：中央调度、集群维护、REST 管理 API、认证与账号、web 前端托管。admin 不在数据链路上，不抓取、
+旁路管理控制服务：中央调度、集群维护、REST 管理 API 与 web 前端托管。admin 不在数据链路上，不抓取、
 不加工业务数据；它负责决定“谁在什么时候执行哪个渠道轮”，并把执行结果收敛回任务状态。
+用户系统已按 [0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md) 暂缓移除：
+REST 与页面匿名可访问，安全依赖绑定地址与网络隔离（见 [SECURITY.md](../../SECURITY.md)）。
 
-当前已落地模块化单体：调度、对账、gRPC 节点服务、REST、认证与静态托管均在同一 ASP.NET Core 项目内，按目录与接口
+当前已落地模块化单体：调度、对账、gRPC 节点服务、REST 与静态托管均在同一 ASP.NET Core 项目内，按目录与接口
 约束边界（[0010-admin-modular-monolith.md](../20-adr/0010-admin-modular-monolith.md)）。
 
 ## 结构与约定
@@ -25,10 +27,9 @@ k-spider-admin/
 ├── Tasks/            任务状态机、派发 token、admin 侧生命周期、节点/探测抽象
 ├── Grpc/             Connect 双向流、节点连接注册表、下行派发/取消/探测
 ├── Api/              REST 契约、查询服务、管理端点、异常中间件
-├── Auth/             Cookie 会话、CSRF、密码服务、登录/账号管理端点
 ├── WebHosting/       静态文件与 SPA fallback
 ├── Repository/       linq2db/PostgreSQL 数据访问、模型与 KDbException
-└── Common/           JSONB 契约序列化、周期循环基类、日志事件
+└── Common/           JSONB 契约序列化、周期循环基类、日志事件、安全响应头
 ```
 
 依赖方向：
@@ -47,7 +48,7 @@ k-spider-admin/
 
 ### 启动与监听
 
-1. 加载配置并校验 Options；数据库连接串、端口、认证与对账参数均来自配置。
+1. 加载配置并校验 Options；数据库连接串、端口与对账参数均来自配置。
 2. 调度循环首次运行前从 `sys_task` 恢复最近运行时间与同渠道互斥映射。
 3. REST 与 gRPC 使用分离的 Kestrel 端点：REST 为 HTTP/1.1，gRPC 为 HTTP/2；默认开发地址分别为
    `127.0.0.1:5094` 与 `127.0.0.1:5095`，端口与绑定地址走配置。
@@ -70,11 +71,10 @@ k-spider-admin/
 返回 `register_ack`。心跳只更新内存快照；`task_result` 只用于校验与唤醒，admin 不替节点写终态；`probe_reply`
 按 `request_id` 唤醒探测等待。下行写入按连接串行化并设发送超时。
 
-### REST 管理 API 与认证
+### REST 管理 API
 
-REST 端点覆盖认证/账号、渠道、任务、节点与健康检查；总览与原始数据浏览的端点/DTO 已确认，等待实现。
-认证使用 Cookie 会话、`PasswordHasher`、Antiforgery；除 `/api/auth/login` 外的写请求统一校验 `X-CSRF-TOKEN`；
-登录校验 Origin/Referer。具体行为以 [auth.md](auth.md) 为准。
+REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查；各组实现状态见本文「REST 端点状态」。
+用户系统暂缓期间全部端点匿名可访问（ADR 0014），无会话与 CSRF；安全响应头与统一异常边界保留。
 
 ### 前端托管
 
@@ -84,7 +84,7 @@ REST 端点覆盖认证/账号、渠道、任务、节点与健康检查；总�
 ## 数据与接口
 
 - 读取 `channel` / `channel_category` 生成调度任务；读写 `sys_node` / `sys_task` 维护节点与任务状态；
-- 账号读写 `sys_user`；认证行为以 [auth.md](auth.md) 为准；
+- 用户系统暂缓期间不读写 `sys_user`（ADR 0014）；未来认证设计见 [auth.md](auth.md)；
 - 业务数据查询按 web 首期需求与 [data-model.md](data-model.md) 的语义设计，不在 admin 另建一套数据定义；
 - `task_detail` / `extra` 当前使用 snake_case 约定键：`channel_id`、`round_type`、`batch_limit`、`dispatch_token`、
   `fail_count`、`last_error`；完整 JSON 契约仍以 [distributed.md](distributed.md)「待确认事项」为准；
@@ -94,7 +94,6 @@ REST 端点覆盖认证/账号、渠道、任务、节点与健康检查；总�
 
 | 端点组 | 状态 | 说明 |
 | --- | --- | --- |
-| `/api/auth/*`、`/api/users` | 已实现 | 登录、登出、改密、当前用户与账号管理 |
 | `/api/channels`、`/api/channel-categories` | 已实现 | 渠道查询、暂停/恢复 |
 | `/api/tasks`、`/api/nodes` | 已实现 | 任务查询/取消、节点镜像查询 |
 | `/api/health` | 已实现 | 数据库健康检查；匿名可访问 |
@@ -115,13 +114,13 @@ REST 端点覆盖认证/账号、渠道、任务、节点与健康检查；总�
 | `Admin:Grpc:SendTimeoutSeconds` | `5` | 下行写入超时 |
 | `Admin:Grpc:ProbeTimeoutSeconds` | `5` | 单次探测超时 |
 
-认证、Cookie 与 Data Protection 配置见 [auth.md](auth.md)「配置」。全部支持 `K_SPIDER__` 前缀环境变量覆盖；
-优先级见 [AGENTS.md](../../AGENTS.md)。
+全部支持 `K_SPIDER__` 前缀环境变量覆盖；优先级见 [AGENTS.md](../../AGENTS.md)。用户系统移除后无认证配置键（ADR 0014）。
 
 ## 测试与守门
 
 - admin 核心测试在 `tests/k-spider-admin-tests/`：状态机、schedule 解析、同渠道互斥、任务生命周期、对账重派/
-  放弃、节点选择、账号管理边界、总览/原始数据查询映射与 DI 图解析；
+  放弃、节点选择、总览/原始数据查询映射与 DI 图解析；渠道启停命令、安全头与异常边界另有进程内真实
+  HTTP 管道的行为测试（Kestrel 临时端口 + 内存仓储，离线）；认证行为测试随用户系统移除（ADR 0014）；
 - v2 架构/契约守卫在 `tests/k-spider-guards/`；gRPC 消息 round-trip 在 `tests/k-spider-grpc-tests/`；
 - 真实 PostgreSQL 的 repository 读写用例在 `tests/k-spider-admin-tests/Live/`，带 `TestCategory=Live`，
   需注入 `K_SPIDER_LIVE_DB` 手动执行，不进入默认门禁；

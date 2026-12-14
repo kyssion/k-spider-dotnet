@@ -1,12 +1,12 @@
 # 0004. 总览
 
 > 状态：实现中
-> 最后更新：2026-11-10
-> 关联 ADR：无（页面设计见 [web.md](../10-architecture/web.md)，管理 API 见 [admin.md](../10-architecture/admin.md)）
+> 最后更新：2026-12-14
+> 关联 ADR：[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)（页面设计见 [web.md](../10-architecture/web.md)，管理 API 见 [admin.md](../10-architecture/admin.md)）
 
 ## 目标
 
-让登录用户在控制台首页看到渠道、任务与节点的当前健康度，以及最近失败任务，便于快速判断是否需要处理。
+让运维人员在控制台首页看到渠道、任务与节点的当前健康度，以及最近失败任务，便于快速判断是否需要处理。
 
 ## 非目标
 
@@ -26,8 +26,8 @@
 | 项 | 内容 |
 | --- | --- |
 | 涉及聚合 | `channel`、`sys_task`、`sys_node` |
-| 新增/修改端点 | `GET /api/overview`；登录用户可访问，只读 |
-| 新增错误码 | 无新增；未登录 `401 unauthorized`，数据库异常 `500 database_error` |
+| 新增/修改端点 | `GET /api/overview`；匿名可访问，只读（用户系统暂缓，ADR 0014） |
+| 新增错误码 | 无新增；数据库异常 `500 database_error` |
 | 前端路由 | `/` |
 
 响应 `OverviewResponse`：
@@ -54,13 +54,13 @@
 
 ## 验收标准
 
-- [ ] 未登录访问 `GET /api/overview` 返回 `401 application/json`。
+- [x] 匿名访问 `GET /api/overview` 返回 `200 application/json`（用户系统暂缓，ADR 0014）。
 - [ ] 空库返回 200，渠道/任务/节点计数均为 0，`recentFailures` 为空数组。
 - [ ] `channels` 各状态计数之和等于渠道总数；`nodes` 在线/离线计数之和等于节点总数。
 - [ ] `tasks.byStatus` 覆盖八个状态，计数与 `sys_task` 当前快照一致。
 - [ ] `recentFailures` 最多 10 条，按 `updateTime` 倒序，状态只包含失败/放弃类。
 - [ ] 响应只读，不提供任何写方法。
-- [ ] 前端总览页展示加载、空、错误与登录过期状态，不把失败当空数据。
+- [ ] 前端总览页展示加载、空、错误状态，不把失败当空数据。
 
 ## 边界与异常
 

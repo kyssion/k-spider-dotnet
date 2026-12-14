@@ -1,6 +1,6 @@
 using Microsoft.AspNetCore.Http;
 
-namespace KSpider.Admin.Auth;
+namespace KSpider.Admin.Common;
 
 /// <summary>
 ///     为所有响应补充基础安全头。

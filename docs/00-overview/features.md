@@ -1,7 +1,7 @@
 # 功能与数据源清单
 
 > 状态：持续更新
-> 最后更新：2026-11-09
+> 最后更新：2026-12-14
 
 k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 / 现状 / 缺口"，不定义规则与机制；规则分别以 [data-model.md](../10-architecture/data-model.md)、[crawler.md](../10-architecture/crawler.md)、[distributed.md](../10-architecture/distributed.md)、[auth.md](../10-architecture/auth.md) 为准。
 
@@ -65,7 +65,8 @@ v1 已实现基础分析（入库量趋势 / 分布 / 词频）；以下为完�
 ## 控制台功能
 
 v1 曾有总览 / 新闻 / 快讯 / 分析 / 任务 / 重放页面；前端代码已清理，仅作历史参考；v2 按以下目标重写。
-页面与 API 落点见 [web.md](../10-architecture/web.md) 与 [admin.md](../10-architecture/admin.md)，认证相关页面见
+页面与 API 落点见 [web.md](../10-architecture/web.md) 与 [admin.md](../10-architecture/admin.md)；用户系统已暂缓移除
+（[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)），未来认证设计见
 [auth.md](../10-architecture/auth.md)。
 
 - 总览：任务状态、管线积压、快讯实时性、反爬告警、节点状态；

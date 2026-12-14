@@ -1,34 +1,27 @@
 import { createBrowserRouter } from 'react-router-dom'
-import { AuthenticatedLayout } from './AuthenticatedLayout'
-import { RequireAuth } from './RequireAuth'
-import { LoginPage } from '../pages/LoginPage'
+import { ConsoleLayout } from './ConsoleLayout'
 import { OverviewPage } from '../pages/OverviewPage'
 import { ChannelsPage } from '../pages/ChannelsPage'
 import { ChannelDetailPage } from '../pages/ChannelDetailPage'
 import { TasksPage } from '../pages/TasksPage'
 import { NodesPage } from '../pages/NodesPage'
-import { UsersPage } from '../pages/UsersPage'
-import { ProfilePage } from '../pages/ProfilePage'
 import { NotFoundPage } from '../pages/NotFoundPage'
 
-/** 应用路由表；登录页匿名，其余页面统一经过 RequireAuth。 */
+/**
+ * 应用路由表。
+ *
+ * 用户系统已按 ADR 0014 暂缓移除：全部页面匿名可访问，无登录/账号路由与守卫；
+ * 未来用户系统回归时按 auth.md 重建。
+ */
 export const router = createBrowserRouter([
-  { path: '/login', element: <LoginPage /> },
   {
-    element: <RequireAuth />,
+    element: <ConsoleLayout />,
     children: [
-      {
-        element: <AuthenticatedLayout />,
-        children: [
-          { index: true, element: <OverviewPage /> },
-          { path: 'channels', element: <ChannelsPage /> },
-          { path: 'channels/:id', element: <ChannelDetailPage /> },
-          { path: 'tasks', element: <TasksPage /> },
-          { path: 'nodes', element: <NodesPage /> },
-          { path: 'settings/users', element: <UsersPage /> },
-          { path: 'settings/profile', element: <ProfilePage /> },
-        ],
-      },
+      { index: true, element: <OverviewPage /> },
+      { path: 'channels', element: <ChannelsPage /> },
+      { path: 'channels/:id', element: <ChannelDetailPage /> },
+      { path: 'tasks', element: <TasksPage /> },
+      { path: 'nodes', element: <NodesPage /> },
     ],
   },
   { path: '*', element: <NotFoundPage /> },

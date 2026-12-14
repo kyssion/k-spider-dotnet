@@ -1,7 +1,7 @@
 # 路线图
 
 > 状态：持续更新
-> 最后更新：2026-11-10
+> 最后更新：2026-12-14
 
 路线图只保留**近期**与**已识别**的事项；远期规划除非已经写进规格文件，否则不列入。
 模块落地状态以根 [README.md](../../README.md) 状态表为准；**里程碑勾选状态是进度的唯一来源**。
@@ -79,16 +79,16 @@ M1.5 引入的新依赖已按红线 10 登记（前端工具见 [0006-frontend-s
 ## M5 · admin REST 与 web 首期页面
 
 REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定见 [web.md](../10-architecture/web.md)，
-认证见 [auth.md](../10-architecture/auth.md) 与 [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md)，
+用户系统已暂缓移除（[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)，0001 已取消），
 总览见 [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md)，原始数据浏览见
 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md)，渠道管理见
 [0003-channel-management.md](../40-specs/0003-channel-management.md)。
 
-- [x] 首期页面与接口契约确认（web.md / 0002 / 0004 / 0012）；
+- [x] 首期页面与接口契约确认（web.md / 0002 / 0003 / 0004 / 0012；0003 于 2026-12-14 按现状补充确认）；
 - [x] REST 管理 API 首期端点与 DTO（含 overview / raw-data 只读）；
-- [x] 登录、用户管理、总览、渠道管理、任务控制、节点状态页面；
+- [x] 总览、渠道管理（分类树/筛选/暂停二次确认）、任务控制、节点状态页面；登录/用户管理随用户系统暂缓移除（0014）；
 - [ ] 原始数据只读浏览页面；
-- [x] 前端 API 客户端、路由守卫、CSRF 与错误态统一处理；
+- [x] 前端 API 客户端与错误态统一处理；路由守卫/CSRF 随用户系统暂缓移除（0014）；
 - [x] admin 托管 `web/dist` 的同源部署链路。
 
 ## M6 · 分析与运维

@@ -157,12 +157,11 @@ internal static partial class AdminLog
 
 
     [LoggerMessage(EventId = 1307, Level = LogLevel.Information,
-        Message = "渠道状态变更 channel_id={ChannelId} status={Status} operator_id={OperatorId}")]
+        Message = "渠道状态变更 channel_id={ChannelId} status={Status}")]
     public static partial void ChannelStatusChanged(
         ILogger logger,
         long channelId,
-        string status,
-        long operatorId);
+        string status);
 
     [LoggerMessage(EventId = 9001, Level = LogLevel.Error,
         Message = "API 未处理异常 method={Method} path={Path}")]
@@ -179,16 +178,4 @@ internal static partial class AdminLog
         Exception exception,
         string method,
         string path);
-
-    [LoggerMessage(EventId = 1401, Level = LogLevel.Information,
-        Message = "登录成功 user_id={UserId} username={Username}")]
-    public static partial void AuthLoginSucceeded(ILogger logger, long userId, string username);
-
-    [LoggerMessage(EventId = 1402, Level = LogLevel.Warning,
-        Message = "登录失败 username={Username} reason={Reason}")]
-    public static partial void AuthLoginFailed(ILogger logger, string username, string reason);
-
-    [LoggerMessage(EventId = 1403, Level = LogLevel.Information,
-        Message = "账号变更 operator_id={OperatorId} target_id={TargetId} action={Action}")]
-    public static partial void AuthAccountChanged(ILogger logger, long operatorId, long targetId, string action);
 }

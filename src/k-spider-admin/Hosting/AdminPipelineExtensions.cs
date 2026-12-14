@@ -1,5 +1,5 @@
 using KSpider.Admin.Api;
-using KSpider.Admin.Auth;
+using KSpider.Admin.Common;
 using KSpider.Admin.WebHosting;
 using Microsoft.AspNetCore.Builder;
 
@@ -8,10 +8,14 @@ namespace KSpider.Admin.Hosting;
 /// <summary>
 ///     admin HTTP 管道。
 /// </summary>
+/// <remarks>
+///     用户系统已按 ADR 0014 暂缓移除：无认证、授权与 CSRF 中间件，端点匿名可访问；
+///     安全依赖绑定地址与网络隔离。安全响应头与异常边界不属于用户控制，保留。
+/// </remarks>
 public static class AdminPipelineExtensions
 {
     /// <summary>
-    ///     安装异常边界、安全头、静态文件、认证、授权与 CSRF。
+    ///     安装异常边界、安全头与静态文件管道。
     /// </summary>
     /// <param name="app">Web 应用。</param>
     public static WebApplication UseAdminPipeline(this WebApplication app)
@@ -22,12 +26,6 @@ public static class AdminPipelineExtensions
         app.UseMiddleware<SecurityHeadersMiddleware>();
         // 托管 wwwroot 构建产物；assets 长缓存，index.html 禁止缓存。
         app.UseAdminStaticFiles();
-        // 解析认证 Cookie，恢复 HttpContext.User。
-        app.UseAuthentication();
-        // 执行授权策略；未标记 AllowAnonymous 的端点默认要求登录。
-        app.UseAuthorization();
-        // 写请求校验 CSRF，防止 Cookie 认证被跨站利用。
-        app.UseMiddleware<CsrfMiddleware>();
         return app;
     }
 }

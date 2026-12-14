@@ -11,7 +11,7 @@
 |---|---|---|---|
 | 平台 | 采集侧（crawler） | 执行 admin 派发的任务包，把外部站点的原始载荷抓回 PostgreSQL | [crawler.md](../10-architecture/crawler.md) |
 | 平台 | 处理侧（process） | 消费 crawler 留存的原始载荷，产出结构化/格式化数据 | [process.md](../10-architecture/process.md) |
-| 平台 | 控制面（admin） | 中央调度、集群维护、认证、REST 管理 API 与前端托管；不在数据链路上 | [admin.md](../10-architecture/admin.md) |
+| 平台 | 控制面（admin） | 中央调度、集群维护、REST 管理 API 与前端托管；不在数据链路上；用户控制已暂缓移除（ADR 0014） | [admin.md](../10-architecture/admin.md) |
 | 平台 | 展示层（web） | 通过同源 admin API 展示与操作数据的 React 前端 | [web.md](../10-architecture/web.md) |
 | 平台 | 源站 / 站点 | 外部数据站点 | `channel_category` 根节点 |
 | 平台 | 渠道 | 一个可拉取的数据供给单元 | `channel` |
@@ -35,9 +35,9 @@
 | 调度 | 重派 | 运行失败或节点判死后重新派发；达上限转 `abandoned` | [distributed.md](../10-architecture/distributed.md) |
 | 调度 | 派发 token（dispatch_token） | 每次派发的唯一 token，防止旧节点的迟到终态覆盖新进度 | [distributed.md](../10-architecture/distributed.md) |
 | 调度 | 终态 | 不可再推进的任务状态（success / abandoned / cancelled 等） | [distributed.md](../10-architecture/distributed.md) |
-| 认证 | 会话 Cookie | Cookie 认证载体，HttpOnly、SameSite=Strict，名称由配置决定 | [auth.md](../10-architecture/auth.md) |
-| 认证 | CSRF / Antiforgery | 写请求必须携带并校验 antiforgery token | [auth.md](../10-architecture/auth.md) |
-| 认证 | 默认账号 | `sys_user` 为空时初始化的 admin 账号，部署后必须修改密码 | [auth.md](../10-architecture/auth.md) |
+| 认证（用户系统待定） | 会话 Cookie | Cookie 认证载体，HttpOnly、SameSite=Strict，名称由配置决定；未来设计，现行未启用 | [auth.md](../10-architecture/auth.md) |
+| 认证（用户系统待定） | CSRF / Antiforgery | 写请求必须携带并校验 antiforgery token；未来设计，现行未启用 | [auth.md](../10-architecture/auth.md) |
+| 认证（用户系统待定） | 默认账号 | `sys_user` 为空时初始化的 admin 账号（预留种子，现行代码不使用） | [auth.md](../10-architecture/auth.md) |
 | 前端 | 同源部署 | admin 托管 `web/dist`，生产环境不经跨源代理 | [admin.md](../10-architecture/admin.md) |
 | 前端 | SPA fallback | 非静态资源路径回退到 `index.html`，由前端路由接管 | [admin.md](../10-architecture/admin.md) |
 | 流程 | ADR | Architecture Decision Record，架构决策记录 | [20-adr/README.md](../20-adr/README.md) |

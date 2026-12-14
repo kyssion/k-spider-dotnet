@@ -1,7 +1,7 @@
 # 首次跑通
 
 > 状态：持续更新
-> 最后更新：2026-11-10
+> 最后更新：2026-12-14
 本文范围：环境准备、数据库初始化、启动与首次验证；日常命令见 [dev-workflow.md](dev-workflow.md)。
 
 让新加入的人在最短时间内把仓库跑起来，并能判断「跑起来了」与「业务已实现」不是一回事。
@@ -38,9 +38,10 @@ psql -d k_spider -f db/002_sys_tables.sql
 psql -d k_spider -f db/003_auth_tables.sql
 ```
 
-物理结构以 DDL 为唯一权威；业务语义、系统设施表与认证表分别见
-[data-model.md](../10-architecture/data-model.md)、[distributed.md](../10-architecture/distributed.md)、
-[auth.md](../10-architecture/auth.md)。
+物理结构以 DDL 为唯一权威；业务语义、系统设施表分别见
+[data-model.md](../10-architecture/data-model.md)、[distributed.md](../10-architecture/distributed.md)；
+003 认证表为预留基线（用户系统待定，见 [0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)），
+未来设计见 [auth.md](../10-architecture/auth.md)。
 
 ## 启动服务
 
@@ -74,20 +75,20 @@ crawler/process 服务测试随 M3/M4 落地后替换（[issue-tracker.md](../00
 
 ## 配置与凭据
 
-配置优先级与凭据注入规则见 [AGENTS.md](../../AGENTS.md)。数据库连接串与账号由部署方注入，仓库不提交真实凭据。
+配置优先级与凭据注入规则见 [AGENTS.md](../../AGENTS.md)。数据库连接串由部署方注入，仓库不提交真实凭据。
 
 ## 数据契约
 
 - 服务间数据契约以 [data-model.md](../10-architecture/data-model.md) 与
   [distributed.md](../10-architecture/distributed.md) 为准；
 - web 的数据入口以 [web.md](../10-architecture/web.md)「数据与接口」为准；
-- 首次初始化只执行 DDL，不导入业务数据；默认账号等种子数据以 [auth.md](../10-architecture/auth.md) 为准。
+- 首次初始化只执行 DDL，不导入业务数据；003 含默认账号种子，属预留基线，现行代码不使用（用户系统待定，ADR 0014）。
 
 ## 待确认事项
 
 - 生产部署的端口、TLS 与反向代理细节见 [distributed.md](../10-architecture/distributed.md) 与
   [admin.md](../10-architecture/admin.md) 的待确认事项；
-- 数据库连接串与账号的键名以各服务 `appsettings` 与 [AGENTS.md](../../AGENTS.md) 为准。
+- 数据库连接串的键名以各服务 `appsettings` 与 [AGENTS.md](../../AGENTS.md) 为准。
 
 ## 相关文档
 

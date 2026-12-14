@@ -37,7 +37,7 @@
 ```text
 k-spider-dotnet/                     仓库根 = 解决方案根
 ├── k-spider-dotnet.sln
-├── db/                             现行 DDL 基线（001 业务 / 002 系统 / 003 认证，均幂等）
+├── db/                             现行 DDL 基线（001 业务 / 002 系统 / 003 认证预留，均幂等）
 ├── deploy/                         部署单元（现行服务待补齐；v1 单元已归档）
 ├── docs/                           唯一权威知识源（overview / architecture / adr / guides / specs / ai）
 ├── scripts/

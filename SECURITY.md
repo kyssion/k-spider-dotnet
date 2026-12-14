@@ -29,8 +29,8 @@
 
 | 现象 | 说明 |
 | --- | --- |
-| 认证与账号尚未实现 | 只有设计见 [auth.md](docs/10-architecture/auth.md)；实现前不要把服务暴露到不可信网络 |
-| 初始化账号 | 账号与密码规则见 [auth.md](docs/10-architecture/auth.md)「默认账号」；部署后必须修改初始密码 |
+| admin 无用户控制，API 与页面全匿名 | 用户系统已按 [0014-remove-user-system-for-now.md](docs/20-adr/0014-remove-user-system-for-now.md) 暂缓移除；可达端口者即可读数据与执行暂停/取消。必须依赖默认 `127.0.0.1` 绑定与网络隔离，不得暴露到不可信网络；未来设计见 [auth.md](docs/10-architecture/auth.md) |
+| 审计日志无操作者身份 | 用户系统移除期间，渠道启停/任务取消日志不携带操作者；回归后恢复 |
 | gRPC 内网 h2c 明文、节点认证未定 | 见 [distributed.md](docs/10-architecture/distributed.md)「监听端点」；生产部署前必须先关闭该待确认项 |
 | 本地离线构建不做依赖审计 | 后端 NuGet 审计随 restore / build 输出；前端 `pnpm audit` 只在 CI 联网执行 |
 | v1 归档代码 | 不作现行依据，不承诺安全修复 |
@@ -41,7 +41,8 @@
 
 | 主题 | 唯一来源 |
 | --- | --- |
-| 认证、会话、CSRF 与账号管理 | [auth.md](docs/10-architecture/auth.md) |
+| 用户系统移除决策与匿名边界 | [0014-remove-user-system-for-now.md](docs/20-adr/0014-remove-user-system-for-now.md) |
+| 未来认证、会话、CSRF 与账号管理设计（待定） | [auth.md](docs/10-architecture/auth.md) |
 | 节点认证、gRPC 信任边界与端口拆分 | [distributed.md](docs/10-architecture/distributed.md) |
 | 配置优先级、凭据注入与凭据红线 | [AGENTS.md](AGENTS.md) |
 | 数据模型、DDL 与写入契约 | [data-model.md](docs/10-architecture/data-model.md) |

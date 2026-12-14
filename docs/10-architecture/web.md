@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-11-11
+> 最后更新：2026-12-14
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试，原始数据页面待补。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -10,7 +10,9 @@
 ## 定位与职责
 
 顶层展示与操作界面：通过同源 admin REST API 获取数据与执行操作；不直连数据库，不承载业务规则。
-认证与权限由 admin 承载，前端负责登录态展示、路由守卫、CSRF token 携带与展示时区格式化。
+用户系统暂缓（决策见 [0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)）：
+控制台匿名可访问，无登录页、账号页与路由守卫；前端只负责展示时区格式化与错误态。
+未来用户系统回归时按 [auth.md](auth.md) 重新设计。
 
 前端定位是**内部运维控制台**，不是营销站点：优先保证信息密度、表格稳定性、错误可定位与首屏速度。
 
@@ -72,7 +74,6 @@ app → pages → features → components
 
 | 路由 | 页面 | 主要数据 | 规格 |
 | --- | --- | --- | --- |
-| `/login` | 登录 | `POST /api/auth/login` | [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md) |
 | `/` | 总览 | `GET /api/overview` | [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) |
 | `/channels` | 渠道列表 | `GET /api/channels` | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
 | `/channels/:id` | 渠道详情 | 渠道详情、暂停/恢复 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
@@ -81,11 +82,9 @@ app → pages → features → components
 | `/nodes` | 节点状态 | `GET /api/nodes` | 本页 |
 | `/raw-data` | 原始数据浏览（页面待补） | `GET /api/raw-data/sources` | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
 | `/raw-data/sources/:id` | 原始数据详情（页面待补） | 详情与 raw | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
-| `/settings/users` | 账号管理 | `/api/users` | [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md) |
-| `/settings/profile` | 修改密码 | `POST /api/auth/change-password` | [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md) |
 | `*` | 404 | 无 | 本页 |
 
-- 除 `/login` 外都经过 `RequireAuth`；未登录由服务端返回 401/302，前端路由守卫作为第二道。
+- 用户系统暂缓期间全部页面匿名可访问（ADR 0014）；登录/账号路由已移除，未来回归时按 auth.md 重建。
 - 页面使用路由级 `lazy`；Recharts、原始数据详情与 JsonViewer 独立拆包。
 - 任务详情优先用 `?task=` 侧滑 Sheet，保留列表筛选与滚动位置；如后续需要深链，再加 `/tasks/:id` 页面。
 
@@ -98,7 +97,7 @@ app → pages → features → components
 
 ```text
 ┌──────────────┬────────────────────────────────────┐
-│ Sidebar      │ Topbar：面包屑 / 搜索 / 环境 / 用户 │
+│ Sidebar      │ Topbar：面包屑 / 搜索 / 环境          │
 │ 240 / 64px   ├────────────────────────────────────┤
 │              │ PageHeader：标题 / 操作 / 更新时间   │
 │ 渠道          │                                    │
@@ -133,12 +132,11 @@ app → pages → features → components
 
 ## 核心流程
 
-### 应用启动与认证
+### 应用启动
 
-1. `AuthGate` 请求 `/api/auth/me`，成功则保存当前用户与内存中的 CSRF token。
-2. 失败 401 时跳转 `/login?returnUrl=...`；登录成功后失效 `auth/me` 并按 `returnUrl` 返回。
-3. 写请求从内存取 token，通过 `X-CSRF-TOKEN` 发送；不把 token 写入 localStorage。
-4. 账号被禁用或会话失效时，下一次请求 401 会清理登录态并回到登录页。
+1. 应用直接渲染控制台外壳与路由页面，无登录态检查（ADR 0014）。
+2. 页面数据由 feature hooks 按需拉取；错误走统一错误态。
+3. 用户系统回归后再引入启动时的会话检查与路由守卫。
 
 ### 数据请求与缓存
 
@@ -148,12 +146,11 @@ app → pages → features → components
 - 写操作成功只失效相关列表/详情；不做写操作乐观更新；`409` 重新拉取并提示状态已变化。
 - 查询默认重试 1 次，4xx 不重试；mutation 默认不重试。
 
-### 错误与登录态
+### 错误处理
 
-- `401` 统一清理登录态并跳转登录页；登录接口本身除外。
-- `400 invalid_csrf` 重新获取 `/api/auth/me`，只重试一次。
 - `403`、`404`、`409`、`5xx` 与网络错误使用统一错误组件或 toast；错误信息不暴露堆栈。
-- 页面必须有加载、空、错误、无权限/登录过期状态；不得把错误当空数据。
+- 页面必须有加载、空、错误状态；不得把错误当空数据。
+- 用户系统暂缓期间无 401/CSRF 分支（ADR 0014）；回归后按 auth.md 恢复会话失效处理。
 
 ### 时间展示
 
@@ -166,15 +163,15 @@ app → pages → features → components
 
 ### API 客户端
 
-- `web/src/api/client.ts` 是唯一 HTTP 出口：同源 `/api`、`credentials: 'include'`、JSON 解析、
-  CSRF 注入、错误归一化、取消信号与 401 处理。
+- `web/src/api/client.ts` 是唯一 HTTP 出口：同源 `/api`、JSON 解析、错误归一化与取消信号；
+  用户系统暂缓期间无 CSRF 注入与 401 跳转（ADR 0014）。
 - `web/src/api/errors.ts` 定义 `ApiError`（status、code、message），页面按 code/status 决定展示方式。
 - DTO 类型集中在 `web/src/api/types.ts` 或 `web/src/api/endpoints/`；与 admin 契约保持同名、同语义。
 - 契约稳定后评估由 OpenAPI 生成类型；在此之前手写 DTO，变更时必须同步本文与对应规格。
 
 ### admin 接口依赖
 
-- 认证、账号、渠道、任务、节点与健康检查接口已在 admin 实现；具体行为见 [auth.md](auth.md) 与 [admin.md](admin.md)。
+- 渠道、任务、节点、总览、原始数据与健康检查接口已在 admin 实现；具体行为见 [admin.md](admin.md)。
 - 原始数据浏览与总览端点设计见 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) 与
   [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md)；实现完成前页面使用空态占位，不造 mock 数据。
 - `raw` 只按纯文本/JSON 展示，不渲染 HTML，不使用 `dangerouslySetInnerHTML`；详情提供复制/下载。
@@ -188,13 +185,14 @@ app → pages → features → components
 
 ## 测试与守门
 
-- **纯逻辑**：Vitest 覆盖 `web/src/api/client.ts` 错误映射与 CSRF 重试、`web/src/lib/status.ts` 映射、`web/src/lib/format.ts`、query keys、
+- **纯逻辑**：Vitest 覆盖 `web/src/api/client.ts` 错误映射、`web/src/lib/status.ts` 映射、`web/src/lib/format.ts`、query keys、
   Zustand store 行为。
-- **组件**：当前 18 个测试文件 / 40 个用例，覆盖 `web/src/components/ui`、`web/src/components/data`、布局与反馈组件的渲染、
+- **组件**：覆盖 `web/src/components/ui`、`web/src/components/data`、布局与反馈组件的渲染、
   交互、加载、空、错误与禁用态；每个新增组件必须补同目录测试。
-- **页面 E2E**：默认 Playwright 8 条用例覆盖登录与 `returnUrl`、未登录守卫、总览、渠道暂停与任务取消确认；业务 API 在用例内
-  mock，保持门禁离线。另有 `web/tests/live/` 真实后端用例：真实 Chromium 访问 admin 托管产物，API 直连 admin 与 PostgreSQL，
-  覆盖登录/核心页面、渠道启停和任务取消，通过 `pnpm test:e2e:live` 手动执行。
+- **页面 E2E**：Playwright 离线用例覆盖匿名直达总览、渠道列表/分类筛选/暂停二次确认、渠道详情、
+  任务取消二次确认与节点状态；业务 API 在用例内 mock，保持门禁离线。另有 `web/tests/live/`
+  真实后端用例：真实 Chromium 访问 admin 托管产物，API 直连 admin 与 PostgreSQL，
+  覆盖核心页面、渠道启停和任务取消，通过 `pnpm test:e2e:live` 手动执行。
 - **门禁**：继续使用 `pnpm verify` 与 `./scripts/verify.sh`；首屏体积预算为 450 kB / 140 kB gzip，较骨架期上调 50/20 kB，
   原因是 Router、Query、基础组件与核心页面进入首屏；数字以 [bundle-budget.json](../../web/bundle-budget.json) 为准，脚本见
   [check-bundle-budget.mjs](../../web/scripts/check-bundle-budget.mjs)。
@@ -214,9 +212,8 @@ app → pages → features → components
 ## 相关文档
 
 - [system-overview.md](system-overview.md)：模块边界与数据入口；
-- [auth.md](auth.md)、[admin.md](admin.md)：认证行为与管理 API；
-- [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md)、
-  [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md)、
+- [auth.md](auth.md)、[admin.md](admin.md)：未来认证设计（用户系统待定）与管理 API；
+- [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md)、
   [0003-channel-management.md](../40-specs/0003-channel-management.md)、
   [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md)：页面验收标准；
 - [0012-web-minimal-stack-and-component-tests.md](../20-adr/0012-web-minimal-stack-and-component-tests.md)：前端栈与测试决策；

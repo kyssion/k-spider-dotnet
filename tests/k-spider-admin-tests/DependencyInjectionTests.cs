@@ -38,7 +38,6 @@ public sealed class DependencyInjectionTests
         Assert.IsNotNull(app.Services.GetRequiredService<INodeDirectory>());
         Assert.IsNotNull(app.Services.GetRequiredService<INodeDispatcher>());
         Assert.IsNotNull(app.Services.GetRequiredService<IProbeService>());
-        Assert.IsNotNull(app.Services.GetRequiredService<IUserRepository>());
         Assert.IsNotNull(app.Services.GetRequiredService<ChannelQueryService>());
         Assert.IsNotNull(app.Services.GetRequiredService<OverviewQueryService>());
         Assert.IsNotNull(app.Services.GetRequiredService<RawDataQueryService>());

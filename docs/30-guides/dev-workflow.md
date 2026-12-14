@@ -1,7 +1,7 @@
 # 日常开发流程
 
 > 状态：持续更新
-> 最后更新：2026-11-12
+> 最后更新：2026-12-14
 本文范围：常用命令、端口、脚本行为、脚本选型、进程收尾、提交与推送、环境排错。首次环境准备见
 [getting-started.md](getting-started.md)。
 
@@ -38,7 +38,7 @@
 | 启动 crawler | `dotnet run --project src/k-spider-crawler` |
 | 初始化业务表 | `psql -d k_spider -f db/001_business_tables.sql` |
 | 初始化系统设施表 | `psql -d k_spider -f db/002_sys_tables.sql` |
-| 初始化认证表 | `psql -d k_spider -f db/003_auth_tables.sql` |
+| 初始化认证表（预留，用户系统待定） | `psql -d k_spider -f db/003_auth_tables.sql` |
 
 ## 端口
 
@@ -55,7 +55,7 @@
 
 前端 E2E 需要先构建 `web/dist`（`cd web && pnpm build`，或 `bash scripts/build-web.sh`）；
 Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 admin 已在 5094 运行并连接目标 PostgreSQL；
-`LIVE_BASE_URL`、`LIVE_USERNAME`、`LIVE_PASSWORD` 由环境注入，未设置时用例跳过。
+`LIVE_BASE_URL` 由环境注入（默认 5094）。用户系统暂缓期间 Live 用例匿名执行，无需凭据（ADR 0014）。
 
 ## 脚本行为
 
@@ -117,8 +117,8 @@ lsof -nP -iTCP:5094 -sTCP:LISTEN
 
 ## 数据访问与代理
 
-- 数据库连接串、认证配置与调度参数由各服务配置提供；admin 的 `appsettings.json` 已包含数据库、
-  端点、调度/对账与认证配置键，业务配置随实现补齐；
+- 数据库连接串与调度参数由各服务配置提供；admin 的 `appsettings.json` 已包含数据库、
+  端点与调度/对账配置键，业务配置随实现补齐；用户系统暂缓期间无认证配置键（ADR 0014）；
 - admin 本地启动至少需要 `K_SPIDER__DATABASE__CONNECTIONSTRING`（或等价 appsettings 值）；
   Development 环境也可用 `dotnet user-secrets set "Database:ConnectionString" "<连接串>" --project src/k-spider-admin`
   保存本机默认测试库连接；user secrets 不进入仓库，其他环境仍由部署方注入；
