@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using KSpider.Admin.Hosting;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
@@ -15,6 +16,7 @@ namespace KSpider.Admin.Tests.Live;
 /// <remarks>
 ///     默认门禁排除 <c>TestCategory=Live</c>；运行前注入 <c>K_SPIDER_LIVE_DB</c>（Npgsql 连接串），
 ///     并准备 DDL 与 <c>test-site</c> 联调夹具。测试会短暂暂停/恢复测试渠道，并清理自己插入的任务。
+///     重派/放弃回归用例只依赖 sys_task 表（task_detail 无外键），不需要渠道夹具。
 /// </remarks>
 [TestClass]
 [TestCategory("Live")]
@@ -124,6 +126,109 @@ public sealed class PostgresRepositoryLiveTests
         finally
         {
             await DeleteTaskAsync(connectionString, inserted.Id);
+        }
+    }
+
+    /// <summary>
+    ///     校验 running 任务的条件重派：新 token 生效、fail_count 加一、未知键保留，
+    ///     旧 token 的迟到写入被拒绝（issue-tracker S 的回归用例）。
+    /// </summary>
+    [TestMethod]
+    public async Task TaskRepositoryRedispatchesRunningTaskWithNewToken()
+    {
+        var connectionString = RequireConnectionString();
+        await using var provider = BuildProvider(connectionString);
+        var tasks = provider.GetRequiredService<ITaskRepository>();
+
+        var oldNodeId = Guid.NewGuid();
+        var newNodeId = Guid.NewGuid();
+        var oldToken = $"live-{Guid.NewGuid():N}";
+        var newToken = $"live-{Guid.NewGuid():N}";
+        // task_detail 无外键，channel_id 只是 JSON 内容；本用例不依赖渠道夹具。
+        var inserted = await tasks.InsertAsync(
+            new SysTaskInsert(
+                oldNodeId,
+                "channel_round",
+                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
+                "running",
+                $$"""{"dispatch_token":"{{oldToken}}","fail_count":1,"last_error":"stale","test_keep":"node-value"}"""),
+            CancellationToken.None);
+
+        try
+        {
+            Assert.IsTrue(await tasks.TryRedispatchAsync(
+                inserted.Id,
+                newNodeId,
+                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
+                newToken,
+                CancellationToken.None));
+
+            var updated = await tasks.GetAsync(inserted.Id, CancellationToken.None);
+            Assert.IsNotNull(updated);
+            Assert.AreEqual("pushing", updated.Status);
+            Assert.AreEqual(newNodeId, updated.NodeId);
+            using var extra = JsonDocument.Parse(updated.ExtraJson);
+            Assert.AreEqual(newToken, extra.RootElement.GetProperty("dispatch_token").GetString());
+            Assert.AreEqual(2, extra.RootElement.GetProperty("fail_count").GetInt32());
+            Assert.IsFalse(extra.RootElement.TryGetProperty("last_error", out _), "重派应清除 last_error");
+            Assert.AreEqual("node-value", extra.RootElement.GetProperty("test_keep").GetString());
+
+            // 旧 token 的迟到写入必须被拒绝：状态停留在 pushing，不被旧代次推进。
+            Assert.IsFalse(await tasks.TryMarkPushedAsync(inserted.Id, oldToken, CancellationToken.None));
+            Assert.AreEqual("pushing", (await tasks.GetAsync(inserted.Id, CancellationToken.None))!.Status);
+        }
+        finally
+        {
+            await DeleteTaskAsync(connectionString, inserted.Id);
+        }
+    }
+
+    /// <summary>
+    ///     校验 running 任务达失败上限可收敛为 abandoned；终态任务拒绝放弃与重派且状态不变。
+    /// </summary>
+    [TestMethod]
+    public async Task TaskRepositoryAbandonsRunningTaskAndRejectsTerminal()
+    {
+        var connectionString = RequireConnectionString();
+        await using var provider = BuildProvider(connectionString);
+        var tasks = provider.GetRequiredService<ITaskRepository>();
+
+        var running = await tasks.InsertAsync(
+            new SysTaskInsert(
+                Guid.NewGuid(),
+                "channel_round",
+                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
+                "running",
+                $$"""{"dispatch_token":"live-{{Guid.NewGuid():N}}","fail_count":3}"""),
+            CancellationToken.None);
+        var succeeded = await tasks.InsertAsync(
+            new SysTaskInsert(
+                Guid.NewGuid(),
+                "channel_round",
+                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
+                "success",
+                $$"""{"dispatch_token":"live-{{Guid.NewGuid():N}}","fail_count":0}"""),
+            CancellationToken.None);
+
+        try
+        {
+            Assert.IsTrue(await tasks.TryAbandonAsync(running.Id, "fail limit", CancellationToken.None));
+            Assert.AreEqual("abandoned", (await tasks.GetAsync(running.Id, CancellationToken.None))!.Status);
+
+            // 终态不再是对账对象：放弃与重派都必须拒绝，且不改变状态。
+            Assert.IsFalse(await tasks.TryAbandonAsync(succeeded.Id, "again", CancellationToken.None));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(
+                succeeded.Id,
+                Guid.NewGuid(),
+                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
+                $"live-{Guid.NewGuid():N}",
+                CancellationToken.None));
+            Assert.AreEqual("success", (await tasks.GetAsync(succeeded.Id, CancellationToken.None))!.Status);
+        }
+        finally
+        {
+            await DeleteTaskAsync(connectionString, running.Id);
+            await DeleteTaskAsync(connectionString, succeeded.Id);
         }
     }
 

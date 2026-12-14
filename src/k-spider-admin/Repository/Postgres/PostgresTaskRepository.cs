@@ -2,6 +2,7 @@ using System.Data.Common;
 using System.Text;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
+using KSpider.Admin.Tasks;
 using LinqToDB;
 using LinqToDB.Data;
 
@@ -10,14 +11,26 @@ namespace KSpider.Admin.Repository.Postgres;
 /// <summary>
 ///     sys_task 数据访问；状态迁移使用条件 UPDATE，extra 使用 JSONB 增量合并。
 /// </summary>
+/// <remarks>
+///     SQL 中的状态集合从 <see cref="AdminTaskStatus" /> 枚举派生，与状态机共用同一事实源，
+///     避免 WHERE 状态集合与状态机漂移（曾导致 running 任务无法重派/放弃，见 issue-tracker S）。
+/// </remarks>
 internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory)
     : PostgresRepositoryBase(connectionFactory), ITaskRepository
 {
     private const string TaskColumns =
         "id, node_id, task_type, task_detail::text AS task_detail, status, extra::text AS extra, create_time, update_time";
 
-    private const string NonTerminalStatuses = "'pushing','push_failed','pushed','running','run_failed'";
-    private const string TerminalStatuses = "'success','abandoned','cancelled'";
+    // 状态集合由枚举派生：新增/调整状态时 SQL 与状态机自动保持一致，不再手写字面量。
+    private static readonly string NonTerminalStatuses = string.Join(",",
+        Enum.GetValues<AdminTaskStatus>()
+            .Where(status => !status.IsTerminal())
+            .Select(status => $"'{status.ToDbValue()}'"));
+
+    private static readonly string TerminalStatuses = string.Join(",",
+        Enum.GetValues<AdminTaskStatus>()
+            .Where(status => status.IsTerminal())
+            .Select(status => $"'{status.ToDbValue()}'"));
 
 
     public Task<SysTaskRecord> InsertAsync(SysTaskInsert insert, CancellationToken cancellationToken)
@@ -203,7 +216,9 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         string token,
         CancellationToken cancellationToken)
     {
-        const string sql = """
+        // 重派覆盖全部非终态（含 running）：节点判死后 running 任务必须能重派，否则渠道互斥被永久占住。
+        // “running 仅在探测确认不可达后重派”的约束由对账服务承担；token 轮换保证旧节点迟到写入被拒绝。
+        var sql = $"""
             UPDATE sys_task
             SET node_id=@nodeId::uuid,
                 status='pushing',
@@ -215,7 +230,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                             'fail_count', COALESCE((extra->>'fail_count')::int, 0) + 1,
                             'redispatched_at', to_jsonb(now()))
             WHERE id=@id::bigint
-              AND status IN ('pushing','push_failed','run_failed','pushed')
+              AND status IN ({NonTerminalStatuses})
             """;
 
         return ExecuteAffectedAsync(
@@ -229,7 +244,8 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
 
     public Task<bool> TryAbandonAsync(long id, string reason, CancellationToken cancellationToken)
     {
-        const string sql = """
+        // 放弃同样覆盖全部非终态：running 任务达失败上限后必须能收敛到 abandoned，不能永久滞留。
+        var sql = $"""
             UPDATE sys_task
             SET status='abandoned',
                 update_time=now(),
@@ -237,7 +253,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                     'abandoned_at', to_jsonb(now()),
                     'last_error', @reason::text)
             WHERE id=@id::bigint
-              AND status IN ('pushing','push_failed','run_failed','pushed')
+              AND status IN ({NonTerminalStatuses})
             """;
 
         return ExecuteAffectedAsync(

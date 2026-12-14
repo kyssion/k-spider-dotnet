@@ -1,7 +1,7 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-11-10
+> 最后更新：2026-12-14
 
 已发现但尚未处理的问题，以及**可复现步骤、当前影响、处理方向**。
 
@@ -50,6 +50,7 @@
 | P | `src/k-spider-grpc/` 尚未创建 | 已创建 `src/k-spider-grpc/`（proto 草案 + 生成代码）与 `tests/k-spider-grpc-tests/`；admin / crawler 已引用；字段确认仍待 M2 |
 | Q | CPM 中声明了未引用的 `Npgsql` 版本 | 已确认 admin 数据访问选型：linq2db 6.5.1 + Npgsql 9.0.3（[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；admin 已补引用，`Npgsql` 不再悬空 |
 | R | 前端构建产物尚未接入 admin 托管 | admin 已实现 `wwwroot` 静态托管、静态资源缓存与 SPA fallback；`build-web.sh` 继续复制产物。同源页面 E2E 仍随 M5 页面落地补齐 |
+| S | 重派/放弃 SQL 状态集合缺 `running`，死节点上的 running 任务永远无法重派或放弃，渠道互斥被永久占住 | 状态机与 [distributed.md](../10-architecture/distributed.md)「重派与取消」允许探测判死后 running → pushing / abandoned，但 `PostgresTaskRepository` 两处条件更新的 WHERE 只覆盖 pushing / push_failed / run_failed / pushed；Fake 仓储不检查状态导致单元测试掩盖漂移。已把 SQL 状态集合改为从 `AdminTaskStatus` 枚举派生（与状态机同源），Fake 镜像条件更新与 extra 合并语义；补 4 条离线回归用例（先红后绿）与 2 条 running 重派/放弃 Live 用例；Live 需 `K_SPIDER_LIVE_DB`，修复环境无真实库，Live 未执行 |
 
 ## 如何新增条目
 

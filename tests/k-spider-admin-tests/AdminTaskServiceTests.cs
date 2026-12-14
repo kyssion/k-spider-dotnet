@@ -1,3 +1,4 @@
+using System.Text.Json;
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
@@ -78,6 +79,65 @@ public sealed class AdminTaskServiceTests
     }
 
     [TestMethod]
+    public async Task RedispatchFromRunningRotatesToken()
+    {
+        var (service, repository, _, _) = NewService();
+        // running 任务只由对账在探测确认节点不可达后重派；extra 携带未知键验证 admin 不覆盖节点维护的键。
+        var task = await SeedTaskAsync(
+            repository,
+            "running",
+            failCount: 1,
+            extraJson: """{"dispatch_token":"token-1","fail_count":1,"test_keep":"node-value"}""");
+
+        var result = await service.TryRedispatchAsync(
+            task.Id,
+            NewPlan(),
+            NodeId,
+            3,
+            CancellationToken.None);
+
+        Assert.IsTrue(result.Applied);
+        Assert.IsNotNull(result.Token);
+        var updated = repository.Tasks.Single();
+        Assert.AreEqual("pushing", updated.Status);
+        var extra = AdminJson.Deserialize<TaskExtraView>(updated.ExtraJson);
+        Assert.AreEqual(2, extra!.FailCount);
+        Assert.AreEqual(result.Token.Value.Value, extra.DispatchToken);
+        using var document = JsonDocument.Parse(updated.ExtraJson);
+        Assert.AreEqual("node-value", document.RootElement.GetProperty("test_keep").GetString());
+    }
+
+    [TestMethod]
+    public async Task RedispatchFromTerminalIsInvalid()
+    {
+        var (service, repository, _, _) = NewService();
+        var task = await SeedTaskAsync(repository, "success", failCount: 0);
+
+        var result = await service.TryRedispatchAsync(
+            task.Id,
+            NewPlan(),
+            NodeId,
+            3,
+            CancellationToken.None);
+
+        Assert.AreEqual(TaskTransitionOutcome.InvalidTransition, result.Outcome);
+        Assert.AreEqual("success", repository.Tasks.Single().Status);
+    }
+
+    [TestMethod]
+    public async Task AbandonRunningTaskApplies()
+    {
+        var (service, repository, _, observer) = NewService();
+        var task = await SeedTaskAsync(repository, "running", failCount: 3);
+
+        var result = await service.TryAbandonAsync(task.Id, "fail limit", CancellationToken.None);
+
+        Assert.IsTrue(result.Applied);
+        Assert.AreEqual("abandoned", repository.Tasks.Single().Status);
+        Assert.AreEqual(1, observer.Notifications.Count);
+    }
+
+    [TestMethod]
     public async Task ObserveTerminalNodeResultNotifiesObserverWithoutWritingStatus()
     {
         var (service, repository, _, observer) = NewService();
@@ -128,7 +188,8 @@ public sealed class AdminTaskServiceTests
     private static async Task<SysTaskRecord> SeedTaskAsync(
         FakeTaskRepository repository,
         string status,
-        int failCount)
+        int failCount,
+        string? extraJson = null)
     {
         var record = new SysTaskRecord(
             100,
@@ -136,7 +197,7 @@ public sealed class AdminTaskServiceTests
             TaskTypes.ChannelRound,
             AdminJson.Serialize(new TaskDetail(7, RoundTypes.List, 100)),
             status,
-            AdminJson.Serialize(new { dispatch_token = "token-1", fail_count = failCount }),
+            extraJson ?? AdminJson.Serialize(new { dispatch_token = "token-1", fail_count = failCount }),
             DateTime.UtcNow.AddMinutes(-5),
             DateTime.UtcNow.AddMinutes(-5));
         repository.Seed(record);

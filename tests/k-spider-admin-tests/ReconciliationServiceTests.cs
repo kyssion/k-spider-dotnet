@@ -55,6 +55,18 @@ public sealed class ReconciliationServiceTests
         Assert.AreEqual("abandoned", harness.Repository.Tasks.Single().Status);
     }
 
+    [TestMethod]
+    public async Task DeadRunningTaskAtFailLimitIsAbandoned()
+    {
+        var harness = NewHarness(probeAlive: false);
+        harness.Seed("running", failCount: 3);
+
+        await harness.Service.ReconcileStaleTasksAsync(CancellationToken.None);
+
+        Assert.AreEqual(0, harness.Dispatcher.Dispatches.Count);
+        Assert.AreEqual("abandoned", harness.Repository.Tasks.Single().Status);
+    }
+
     private static Harness NewHarness(bool probeAlive)
     {
         var repository = new FakeTaskRepository();

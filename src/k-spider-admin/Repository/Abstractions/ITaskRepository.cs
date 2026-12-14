@@ -96,8 +96,11 @@ public interface ITaskRepository
     Task<bool> TryCancelAsync(long id, string reason, CancellationToken cancellationToken);
 
     /// <summary>
-    ///     条件重派：更新节点、task_detail、新 token，并把 fail_count 加一。
+    ///     条件重派：任意非终态 → pushing，更新节点、task_detail、新 token，并把 fail_count 加一。
     /// </summary>
+    /// <remarks>
+    ///     running 任务的重派只由对账在探测确认节点不可达后发起；新 token 使旧节点的迟到写入失效。
+    /// </remarks>
     /// <param name="id">任务主键。</param>
     /// <param name="nodeId">新执行节点。</param>
     /// <param name="taskDetailJson">新任务包 JSON。</param>

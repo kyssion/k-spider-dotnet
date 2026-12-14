@@ -1,3 +1,4 @@
+using System.Text.Json;
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
@@ -7,6 +8,14 @@ namespace KSpider.Admin.Tests.TestSupport;
 
 internal sealed class FakeTaskRepository : ITaskRepository
 {
+    // 状态集合从 AdminTaskStatus 枚举派生，与生产 SQL、状态机共用同一事实源。
+    // 条件更新语义必须忠实镜像真实仓储，否则单元测试会掩盖 SQL 漂移（issue-tracker S 的教训）。
+    private static readonly IReadOnlySet<string> NonTerminalStatuses =
+        Enum.GetValues<AdminTaskStatus>()
+            .Where(status => !status.IsTerminal())
+            .Select(status => status.ToDbValue())
+            .ToHashSet();
+
     private readonly Dictionary<long, SysTaskRecord> _tasks = new();
     private long _nextId = 1;
 
@@ -117,7 +126,7 @@ internal sealed class FakeTaskRepository : ITaskRepository
         {
             Status = "cancelled",
             UpdateTime = DateTime.UtcNow,
-        }));
+        }, NonTerminalStatuses));
     }
 
     public Task<bool> TryRedispatchAsync(
@@ -129,20 +138,24 @@ internal sealed class FakeTaskRepository : ITaskRepository
     {
         return Task.FromResult(UpdateIf(id, null, null, task =>
         {
-            var extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson) ?? new TaskExtraView();
+            // 镜像 SQL 的 (extra - 'dispatch_token' - 'last_error') || {...}：
+            // 保留节点维护的未知键，轮换 token，fail_count 加一。
+            var extra = AdminJson.Deserialize<Dictionary<string, JsonElement>>(task.ExtraJson) ?? new();
+            var failCount = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson)?.FailCount ?? 0;
+            extra.Remove("dispatch_token");
+            extra.Remove("last_error");
+            extra["dispatch_token"] = JsonSerializer.SerializeToElement(token);
+            extra["fail_count"] = JsonSerializer.SerializeToElement(failCount + 1);
+            extra["redispatched_at"] = JsonSerializer.SerializeToElement(DateTime.UtcNow);
             return task with
             {
                 NodeId = nodeId,
                 Status = "pushing",
                 TaskDetailJson = taskDetailJson,
-                ExtraJson = AdminJson.Serialize(new
-                {
-                    dispatch_token = token,
-                    fail_count = extra.FailCount + 1,
-                }),
+                ExtraJson = AdminJson.Serialize(extra),
                 UpdateTime = DateTime.UtcNow,
             };
-        }));
+        }, NonTerminalStatuses));
     }
 
     public Task<bool> TryAbandonAsync(long id, string reason, CancellationToken cancellationToken)
@@ -151,7 +164,7 @@ internal sealed class FakeTaskRepository : ITaskRepository
         {
             Status = "abandoned",
             UpdateTime = DateTime.UtcNow,
-        }));
+        }, NonTerminalStatuses));
     }
 
     public Task<int> DeleteTerminalOlderThanAsync(
@@ -188,7 +201,8 @@ internal sealed class FakeTaskRepository : ITaskRepository
         long id,
         string? expectedStatus,
         string? expectedToken,
-        Func<SysTaskRecord, SysTaskRecord> update)
+        Func<SysTaskRecord, SysTaskRecord> update,
+        IReadOnlySet<string>? allowedStatuses = null)
     {
         if (!_tasks.TryGetValue(id, out var task))
         {
@@ -196,6 +210,11 @@ internal sealed class FakeTaskRepository : ITaskRepository
         }
 
         if (expectedStatus is not null && task.Status != expectedStatus)
+        {
+            return false;
+        }
+
+        if (allowedStatuses is not null && !allowedStatuses.Contains(task.Status))
         {
             return false;
         }
