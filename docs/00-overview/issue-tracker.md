@@ -1,7 +1,7 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-12-14
+> 最后更新：2026-12-15
 
 已发现但尚未处理的问题，以及**可复现步骤、当前影响、处理方向**。
 
@@ -50,7 +50,7 @@
 | P | `src/k-spider-grpc/` 尚未创建 | 已创建 `src/k-spider-grpc/`（proto 草案 + 生成代码）与 `tests/k-spider-grpc-tests/`；admin / crawler 已引用；字段确认仍待 M2 |
 | Q | CPM 中声明了未引用的 `Npgsql` 版本 | 已确认 admin 数据访问选型：linq2db 6.5.1 + Npgsql 9.0.3（[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；admin 已补引用，`Npgsql` 不再悬空 |
 | R | 前端构建产物尚未接入 admin 托管 | admin 已实现 `wwwroot` 静态托管、静态资源缓存与 SPA fallback；`build-web.sh` 继续复制产物。同源页面 E2E 仍随 M5 页面落地补齐 |
-| S | 重派/放弃 SQL 状态集合缺 `running`，死节点上的 running 任务永远无法重派或放弃，渠道互斥被永久占住 | 状态机与 [distributed.md](../10-architecture/distributed.md)「重派与取消」允许探测判死后 running → pushing / abandoned，但 `PostgresTaskRepository` 两处条件更新的 WHERE 只覆盖 pushing / push_failed / run_failed / pushed；Fake 仓储不检查状态导致单元测试掩盖漂移。已把 SQL 状态集合改为从 `AdminTaskStatus` 枚举派生（与状态机同源），Fake 镜像条件更新与 extra 合并语义；补 4 条离线回归用例（先红后绿）与 2 条 running 重派/放弃 Live 用例；Live 需 `K_SPIDER_LIVE_DB`，修复环境无真实库，Live 未执行 |
+| S | 重派/放弃 SQL 状态集合缺 `running`，死节点上的 running 任务永远无法重派或放弃，渠道互斥被永久占住 | 状态机与 [distributed.md](../10-architecture/distributed.md)「重派与取消」允许探测判死后 running → pushing / abandoned，但 `PostgresTaskRepository` 两处条件更新的 WHERE 只覆盖 pushing / push_failed / run_failed / pushed；Fake 仓储不检查状态导致单元测试掩盖漂移。已把 SQL 状态集合改为从 `AdminTaskStatus` 枚举派生（与状态机同源），Fake 镜像条件更新与 extra 合并语义；补 4 条离线回归用例（先红后绿）与 2 条 running 重派/放弃 Live 用例；Live 已于 2026-12-15 在开发库（真实 PostgreSQL）执行通过 2/2 |
 | 8 | 页面级 302 未实现：未登录访问受保护页面返回 SPA shell 而非服务端重定向 | 所有者决策用户系统暂缓、移除全部用户控制（[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)）；页面 302 差异随认证移除消解，控制台匿名可访问，规格 0001 取消。未来用户系统回归时按 [auth.md](../10-architecture/auth.md)「未登录行为」契约实现页面拦截 |
 | 9 | 渠道管理页面与规格 0003 存在验收缺口（暂停无二次确认、无分类树/分类筛选、缺 schedule 摘要） | 已补齐：列表与详情暂停均需二次确认（确认前不发请求）、分类树 + 分类筛选写入 URL、schedule 摘要列；离线 E2E 与组件测试覆盖新交互。规格 0003 于 2026-12-14 按所有者指令以当前实现正式确认，转为已实现；「暂停不隐式取消在跑任务」与 409/404 错误码一并确认 |
 
