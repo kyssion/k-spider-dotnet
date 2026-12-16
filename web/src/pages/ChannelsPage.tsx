@@ -1,24 +1,24 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
-import { Button } from '../components/ui/Button'
-import { Dialog } from '../components/ui/Dialog'
-import { DataTable, type DataTableColumn } from '../components/data/DataTable'
+import { Button, RefreshButton } from '../components/ui/Button'
+import { Icon } from '../components/ui/Icon'
+import {
+  DataTable,
+  TableTime,
+  TableToolbar,
+  type DataTableColumn,
+} from '../components/data/DataTable'
 import { Pagination } from '../components/data/Pagination'
 import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { CategoryTree } from '../features/channels/CategoryTree'
+import { PauseChannelDialog } from '../features/channels/PauseChannelDialog'
 import { scheduleSummary } from '../features/channels/schedule'
-import {
-  useChannelCategories,
-  useChannels,
-  usePauseChannel,
-  useResumeChannel,
-} from '../features/channels/queries'
-import { formatDateTime } from '../lib/dates'
-import { usePreferences } from '../stores/preferences'
+import { useChannelCategories, useChannels, useResumeChannel } from '../features/channels/queries'
+import { getChannelStatus } from '../lib/status'
 import type { ChannelView } from '../api/types'
 
 /** 服务端分页固定页大小；admin 对 pageSize 有上限保护。 */
@@ -32,7 +32,6 @@ const PAGE_SIZE = 20
  */
 export function ChannelsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const timeZone = usePreferences((state) => state.timeZone)
   const page = positiveInt(searchParams.get('page'), 1)
   const status = searchParams.get('status') ?? undefined
   const categoryId = positiveIntOrNull(searchParams.get('category'))
@@ -43,9 +42,14 @@ export function ChannelsPage() {
     categoryId: categoryId ?? undefined,
   })
   const categories = useChannelCategories()
-  const pause = usePauseChannel()
+  // 平板和手机收起分类树，标题仍显示 URL 中当前生效的筛选条件。
+  const [categoriesOpen, setCategoriesOpen] = useState(false)
+  const categoryToggle = useRef<HTMLButtonElement>(null)
+  const categoryName =
+    categoryId === null
+      ? '全部渠道'
+      : (categories.data?.find(({ id }) => id === categoryId)?.name ?? `分类 #${categoryId}`)
   const resume = useResumeChannel()
-  const [actionError, setActionError] = useState<string | null>(null)
   // 待确认暂停的渠道；null 表示对话框关闭。
   const [pauseTarget, setPauseTarget] = useState<ChannelView | null>(null)
 
@@ -63,116 +67,94 @@ export function ChannelsPage() {
     setSearchParams(next)
   }
 
-  /** 二次确认后暂停渠道；失败保留对话框与错误信息。 */
-  async function confirmPause() {
-    if (!pauseTarget) {
-      return
-    }
-    setActionError(null)
-    try {
-      await pause.mutateAsync(pauseTarget.id)
-      setPauseTarget(null)
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : '暂停失败')
-    }
-  }
-
-  /** 恢复直接执行（规格只要求暂停二次确认）；错误保留在页面内。 */
-  async function resumeChannel(channel: ChannelView) {
-    setActionError(null)
-    try {
-      await resume.mutateAsync(channel.id)
-    } catch (error) {
-      setActionError(error instanceof Error ? error.message : '恢复失败')
-    }
-  }
-
   /** 渠道列；适配器与写入模式用等宽字体，便于运营核对配置。 */
   const columns: Array<DataTableColumn<ChannelView>> = [
     {
       key: 'name',
       header: '渠道',
+      slot: 'title',
       render: (channel) => (
         <Link
           to={`/channels/${channel.id}`}
-          className="font-medium hover:text-primary hover:underline"
+          className="table-name block hover:text-primary sm:max-w-36 sm:truncate"
+          title={channel.channelName}
         >
           {channel.channelName}
+          <span className="table-meta">#{channel.id}</span>
         </Link>
       ),
     },
     {
-      key: 'id',
-      header: 'ID',
-      render: (channel) => <span className="font-mono text-xs">#{channel.id}</span>,
+      key: 'status',
+      header: '状态',
+      slot: 'status',
+      render: (channel) => <StatusBadge kind="channel" status={channel.status} />,
     },
     {
-      key: 'source',
-      header: '列表适配器',
-      render: (channel) => <Mono>{channel.sourceAdapter}</Mono>,
-    },
-    {
-      key: 'detail',
-      header: '详情适配器',
-      render: (channel) => <Mono>{channel.detailAdapter}</Mono>,
+      key: 'adapters',
+      header: '适配器（列表 / 详情）',
+      render: (channel) => (
+        <div className="min-w-0 font-mono text-xs leading-5 sm:max-w-44">
+          <div className="truncate" title={channel.sourceAdapter}>
+            {channel.sourceAdapter}
+          </div>
+          <div className="truncate text-muted-foreground" title={channel.detailAdapter}>
+            {channel.detailAdapter}
+          </div>
+        </div>
+      ),
     },
     {
       key: 'write',
-      header: '写入',
-      render: (channel) => <BadgeText>{channel.writeMode}</BadgeText>,
-    },
-    {
-      key: 'retention',
-      header: '保留',
+      header: '写入 / 保留',
       render: (channel) => (
-        <span className="text-xs text-muted-foreground">
-          {channel.retentionDays === null ? '永久' : `${channel.retentionDays} 天`}
-        </span>
+        <div className="flex items-baseline gap-2 sm:block">
+          <span className="font-mono text-xs">{channel.writeMode}</span>
+          <span className="table-meta">
+            {channel.retentionDays === null ? '永久' : `${channel.retentionDays} 天`}
+          </span>
+        </div>
       ),
     },
     {
       key: 'schedule',
       header: '调度',
       render: (channel) => (
-        <span className="text-xs text-muted-foreground" title={channel.scheduleJson}>
-          {scheduleSummary(channel.scheduleJson)}
-        </span>
+        <span title={channel.scheduleJson}>{scheduleSummary(channel.scheduleJson)}</span>
       ),
-    },
-    {
-      key: 'status',
-      header: '状态',
-      render: (channel) => <StatusBadge kind="channel" status={channel.status} />,
     },
     {
       key: 'updated',
       header: '更新时间',
-      render: (channel) => (
-        <span className="text-xs text-muted-foreground">
-          {formatDateTime(channel.updateTime, timeZone)}
-        </span>
-      ),
+      slot: 'time',
+      render: (channel) => <TableTime value={channel.updateTime} />,
     },
     {
       key: 'actions',
       header: '操作',
+      slot: 'actions',
       render: (channel) =>
         channel.status === 'active' ? (
           <Button
             size="sm"
             variant="outline"
-            disabled={pause.isPending || resume.isPending}
-            onClick={() => setPauseTarget(channel)}
+            disabled={resume.isPending}
+            onClick={() => {
+              resume.reset()
+              setPauseTarget(channel)
+            }}
           >
+            <Icon name="pause" />
             暂停
           </Button>
         ) : channel.status === 'paused' ? (
           <Button
             size="sm"
             variant="secondary"
-            disabled={pause.isPending || resume.isPending}
-            onClick={() => void resumeChannel(channel)}
+            disabled={resume.isPending}
+            onClick={() => resume.mutate(channel.id)}
           >
+            <Icon name="play" />
             恢复
           </Button>
         ) : (
@@ -182,53 +164,96 @@ export function ChannelsPage() {
   ]
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 xl:space-y-5">
       <PageHeader
-        title="渠道"
-        description="管理数据渠道、适配器与调度状态。"
+        title="渠道管理"
+        description="按分类查看渠道配置与调度状态"
         actions={
-          <Button variant="outline" size="sm" onClick={() => void channels.refetch()}>
-            刷新
-          </Button>
+          <RefreshButton
+            busy={channels.isFetching || categories.isFetching}
+            onClick={() => {
+              void channels.refetch()
+              void categories.refetch()
+            }}
+          />
         }
       />
 
-      <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
-        <Card className="h-fit p-2">
-          {categories.isLoading ? (
-            <LoadingState label="正在加载分类…" />
-          ) : categories.isError ? (
-            <ErrorState
-              message={categories.error.message}
-              onRetry={() => void categories.refetch()}
-            />
-          ) : (
-            <CategoryTree
-              categories={categories.data ?? []}
-              selectedId={categoryId}
-              onSelect={(id) => updateParam('category', id === null ? null : String(id))}
-            />
-          )}
+      <div className="grid items-start gap-4 lg:grid-cols-[184px_minmax(0,1fr)] xl:grid-cols-[208px_minmax(0,1fr)] xl:gap-5">
+        <Card>
+          <div className="panel-head hidden border-b lg:flex">
+            <div className="panel-title">
+              <Icon name="folder" />
+              渠道分类
+            </div>
+          </div>
+          <button
+            type="button"
+            ref={categoryToggle}
+            className="panel-head w-full flex-nowrap rounded-lg hover:bg-muted lg:hidden"
+            aria-expanded={categoriesOpen || categories.isError}
+            disabled={categories.isError}
+            aria-controls="channel-categories"
+            onClick={() => setCategoriesOpen(!categoriesOpen)}
+          >
+            <span className="panel-title shrink-0">
+              <Icon name="folder" />
+              渠道分类
+            </span>
+            <span className="ml-auto truncate text-sm text-primary">{categoryName}</span>
+            {!categories.isError && (
+              <Icon
+                name="chevron-down"
+                className={`shrink-0 transition-transform ${categoriesOpen ? 'rotate-180' : ''}`}
+              />
+            )}
+          </button>
+          <div
+            id="channel-categories"
+            className={
+              categoriesOpen || categories.isError ? 'border-t lg:border-0' : 'hidden lg:block'
+            }
+          >
+            {categories.isLoading ? (
+              <LoadingState label="正在加载分类…" />
+            ) : categories.isError ? (
+              <ErrorState
+                message={categories.error.message}
+                onRetry={() => void categories.refetch()}
+              />
+            ) : (
+              <CategoryTree
+                categories={categories.data ?? []}
+                selectedId={categoryId}
+                onSelect={(id) => {
+                  updateParam('category', id === null ? null : String(id))
+                  if (categoriesOpen) {
+                    setCategoriesOpen(false)
+                    categoryToggle.current?.focus({ preventScroll: true })
+                  }
+                }}
+              />
+            )}
+          </div>
         </Card>
 
-        <Card>
-          <div className="flex flex-wrap items-center gap-2 border-b p-3">
-            <label className="text-xs text-muted-foreground" htmlFor="channel-status">
-              状态
-            </label>
-            <select
-              id="channel-status"
-              value={status ?? ''}
-              onChange={(event) => updateParam('status', event.target.value || null)}
-              className="h-8 rounded-md border bg-background px-2 text-xs"
-            >
-              <option value="">全部</option>
-              <option value="active">启用</option>
-              <option value="paused">暂停</option>
-              <option value="retired">退役</option>
-            </select>
-            {actionError ? <span className="text-xs text-destructive">{actionError}</span> : null}
-          </div>
+        <Card className="overflow-hidden">
+          <TableToolbar
+            label="渠道列表"
+            icon="layers"
+            total={channels.data?.total}
+            filter={{
+              value: status,
+              options: ['active', 'paused', 'retired'],
+              labelFor: getChannelStatus,
+              onChange: (value) => updateParam('status', value),
+            }}
+          />
+          {resume.error && (
+            <p role="alert" className="px-5 pb-3 text-sm text-destructive">
+              {resume.error.message}
+            </p>
+          )}
 
           {channels.isLoading ? (
             <LoadingState />
@@ -240,7 +265,12 @@ export function ChannelsPage() {
                 columns={columns}
                 rows={channels.data?.items ?? []}
                 rowKey={(channel) => channel.id}
-                emptyTitle="没有符合条件的渠道"
+                emptyTitle={status || categoryId ? '没有符合条件的渠道' : '暂无渠道'}
+                emptyDescription={
+                  status || categoryId
+                    ? '试试其他分类或状态'
+                    : '配置数据渠道后，可在此查看调度并管理启停'
+                }
                 ariaLabel="渠道列表"
               />
               <Pagination
@@ -254,41 +284,10 @@ export function ChannelsPage() {
         </Card>
       </div>
 
-      <Dialog
-        open={pauseTarget !== null}
-        title={pauseTarget ? `暂停渠道「${pauseTarget.channelName}」` : '暂停渠道'}
-        onClose={() => setPauseTarget(null)}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setPauseTarget(null)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={pause.isPending} onClick={() => void confirmPause()}>
-              确认暂停
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-2 text-sm">
-          <p>暂停后调度不再为该渠道派发新任务；已在跑的任务不会被隐式取消。</p>
-          {actionError ? <p className="text-xs text-destructive">{actionError}</p> : null}
-        </div>
-      </Dialog>
+      {pauseTarget && (
+        <PauseChannelDialog channel={pauseTarget} onClose={() => setPauseTarget(null)} />
+      )}
     </div>
-  )
-}
-
-/** 等宽文本；用于 adapter/write_mode 等配置值。 */
-function Mono({ children }: { children: string }) {
-  return <span className="font-mono text-xs text-muted-foreground">{children}</span>
-}
-
-/** 轻量配置徽标；不引入额外 Badge 变体。 */
-function BadgeText({ children }: { children: string }) {
-  return (
-    <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-      {children}
-    </span>
   )
 }
 

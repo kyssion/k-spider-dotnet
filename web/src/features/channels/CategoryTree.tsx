@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import type { ChannelCategoryView } from '../../api/types'
 import { cn } from '../../lib/cn'
+import { Icon } from '../../components/ui/Icon'
 
 /** 分类树属性；selectedId 为 null 表示不限分类。 */
 export interface CategoryTreeProps {
@@ -43,7 +44,7 @@ export function CategoryTree({ categories, selectedId, onSelect }: CategoryTreeP
   const roots = useMemo(() => buildTree(categories), [categories])
 
   return (
-    <nav aria-label="渠道分类" className="space-y-0.5">
+    <nav aria-label="渠道分类" className="max-h-56 space-y-1 overflow-auto p-3 lg:max-h-[70vh]">
       <TreeButton
         label="全部渠道"
         depth={0}
@@ -51,7 +52,7 @@ export function CategoryTree({ categories, selectedId, onSelect }: CategoryTreeP
         onClick={() => onSelect(null)}
       />
       {roots.length === 0 ? (
-        <p className="px-3 py-2 text-xs text-muted-foreground">暂无分类</p>
+        <p className="px-3 py-4 text-center text-[13px] text-muted-foreground">暂无分类</p>
       ) : (
         roots.map((node) => (
           <TreeBranch
@@ -119,12 +120,16 @@ function TreeButton({
       onClick={onClick}
       style={{ paddingLeft: `${12 + depth * 16}px` }}
       className={cn(
-        'block w-full rounded-md py-1.5 pr-3 text-left text-xs transition-colors',
-        'hover:bg-accent hover:text-accent-foreground',
-        active ? 'bg-accent font-medium text-accent-foreground' : 'text-muted-foreground',
+        'flex w-full items-center gap-2 rounded-md py-2.5 pr-3 text-left text-[13px] transition-colors',
+        active
+          ? 'bg-secondary font-medium text-primary'
+          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
       )}
     >
-      {label}
+      <Icon name={depth ? 'folder' : 'layers'} className="shrink-0" />
+      <span className="truncate" title={label}>
+        {label}
+      </span>
     </button>
   )
 }

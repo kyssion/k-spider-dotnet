@@ -2,17 +2,23 @@ import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
-import { Button } from '../components/ui/Button'
+import { Button, RefreshButton } from '../components/ui/Button'
+import { Icon } from '../components/ui/Icon'
 import { Dialog } from '../components/ui/Dialog'
-import { DataTable, type DataTableColumn } from '../components/data/DataTable'
+import {
+  DataTable,
+  TableTime,
+  TableToolbar,
+  type DataTableColumn,
+} from '../components/data/DataTable'
 import { Pagination } from '../components/data/Pagination'
 import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
-import { useCancelTask, useTasks } from '../features/tasks/queries'
-import { formatDateTime } from '../lib/dates'
-import { truncate } from '../lib/format'
-import { usePreferences } from '../stores/preferences'
+import { useCancelTask, useTask, useTasks } from '../features/tasks/queries'
+import { isApiError } from '../api/errors'
+import { formatJson, truncate } from '../lib/format'
+import { getTaskStatus, TASK_STATUSES } from '../lib/status'
 import type { TaskView } from '../api/types'
 
 /** 服务端分页固定页大小。 */
@@ -23,33 +29,37 @@ const TERMINAL = new Set(['success', 'abandoned', 'cancelled'])
 /**
  * 任务列表页。
  *
- * 支持按状态筛选、分页与取消；详情/取消共用一个对话框，
- * `?task=` 用于从总览最近失败直接定位当前页任务。
+ * 支持按状态筛选、分页与取消；详情/取消共用一个右侧抽屉，
+ * `?task=` 用于从总览直接定位最近失败的任务。
  */
 export function TasksPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const timeZone = usePreferences((state) => state.timeZone)
   const page = positiveInt(searchParams.get('page'), 1)
   const status = searchParams.get('status') ?? undefined
-  const taskParam = searchParams.get('task')
+  const taskId = positiveInt(searchParams.get('task'), 0)
   const tasks = useTasks({ page, pageSize: PAGE_SIZE, status })
   const cancel = useCancelTask()
   // 用户手动点开的任务；URL 指定的任务只作为派生值，二者合并为 activeTask。
   const [selected, setSelected] = useState<TaskView | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  // URL 指定的任务只在当前页数据中查找；找不到不强行打开空详情。
-  const requestedTask = taskParam
-    ? (tasks.data?.items.find((item) => item.id === Number(taskParam)) ?? null)
-    : null
-  const activeTask = selected ?? requestedTask
+  // 总览按更新时间排序，列表按 ID 排序。等本页返回后再补查，避免重复请求或误用翻页占位数据。
+  const onPage = tasks.isPlaceholderData
+    ? undefined
+    : tasks.data?.items.find((item) => item.id === taskId)
+  const detail = useTask(
+    !taskId || onPage || tasks.isPending || tasks.isPlaceholderData ? null : taskId,
+  )
+  const activeTask = selected ?? onPage ?? (detail.isError ? null : detail.data)
 
   /** 关闭对话框并清掉 URL 中的 task，避免刷新后重复弹出。 */
   function closeDialog() {
     setSelected(null)
+    setActionError(null)
     if (searchParams.has('task')) {
       const next = new URLSearchParams(searchParams)
       next.delete('task')
-      setSearchParams(next)
+      // 关闭后退回总览时，不应再经过刚关闭的抽屉。
+      setSearchParams(next, { replace: true })
     }
   }
 
@@ -86,18 +96,19 @@ export function TasksPage() {
     {
       key: 'id',
       header: '任务',
-      render: (task) => <span className="font-mono text-xs">#{task.id}</span>,
-    },
-    {
-      key: 'type',
-      header: '类型',
-      render: (task) => <span className="text-xs">{task.taskType}</span>,
+      slot: 'title',
+      render: (task) => (
+        <>
+          <span className="table-name font-mono">#{task.id}</span>
+          <span className="table-meta">{task.taskType}</span>
+        </>
+      ),
     },
     {
       key: 'node',
       header: '节点',
       render: (task) => (
-        <span className="font-mono text-[11px] text-muted-foreground">
+        <span className="font-mono text-xs" title={task.nodeId}>
           {task.nodeId.slice(0, 8)}
         </span>
       ),
@@ -105,6 +116,7 @@ export function TasksPage() {
     {
       key: 'status',
       header: '状态',
+      slot: 'status',
       render: (task) => <StatusBadge kind="task" status={task.status} />,
     },
     {
@@ -112,7 +124,7 @@ export function TasksPage() {
       header: '任务包',
       render: (task) => (
         <span
-          className="block max-w-[24rem] truncate font-mono text-[11px] text-muted-foreground"
+          className="block truncate font-mono text-xs text-muted-foreground sm:max-w-[22vw]"
           title={task.taskDetailJson}
         >
           {truncate(task.taskDetailJson, 90)}
@@ -121,28 +133,36 @@ export function TasksPage() {
     },
     {
       key: 'failure',
-      header: '失败',
-      render: (task) => <span className="tabular-nums text-xs">{failCount(task.extraJson)}</span>,
+      header: '失败次数',
+      render: (task) => failCount(task.extraJson),
     },
     {
       key: 'updated',
       header: '更新时间',
-      render: (task) => (
-        <span className="text-xs text-muted-foreground">
-          {formatDateTime(task.updateTime, timeZone)}
-        </span>
-      ),
+      slot: 'time',
+      render: (task) => <TableTime value={task.updateTime} />,
     },
     {
       key: 'actions',
       header: '操作',
+      slot: 'actions',
       render: (task) => (
-        <div className="flex gap-1.5">
-          <Button variant="ghost" size="sm" onClick={() => setSelected(task)}>
+        <div className="flex justify-end gap-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-primary"
+            onClick={() => setSelected(task)}
+          >
             详情
           </Button>
           {TERMINAL.has(task.status) ? null : (
-            <Button variant="outline" size="sm" onClick={() => setSelected(task)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="text-destructive hover:border-destructive hover:text-destructive"
+              onClick={() => setSelected(task)}
+            >
               取消
             </Button>
           )}
@@ -152,45 +172,25 @@ export function TasksPage() {
   ]
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 xl:space-y-5">
       <PageHeader
-        title="任务"
-        description="查看任务状态、进度与失败原因。"
-        actions={
-          <Button variant="outline" size="sm" onClick={() => void tasks.refetch()}>
-            刷新
-          </Button>
-        }
+        title="任务管理"
+        description="跟踪任务进度，查看执行详情与失败原因"
+        actions={<RefreshButton busy={tasks.isFetching} onClick={() => void tasks.refetch()} />}
       />
 
-      <Card>
-        <div className="flex flex-wrap items-center gap-2 border-b p-3">
-          <label className="text-xs text-muted-foreground" htmlFor="task-status">
-            状态
-          </label>
-          <select
-            id="task-status"
-            value={status ?? ''}
-            onChange={(event) => updateParam('status', event.target.value || null)}
-            className="h-8 rounded-md border bg-background px-2 text-xs"
-          >
-            <option value="">全部</option>
-            {[
-              ['pushing', '推送中'],
-              ['push_failed', '推送失败'],
-              ['pushed', '已推送'],
-              ['running', '运行中'],
-              ['run_failed', '运行失败'],
-              ['success', '成功'],
-              ['abandoned', '已放弃'],
-              ['cancelled', '已取消'],
-            ].map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </div>
+      <Card className="overflow-hidden">
+        <TableToolbar
+          label="任务列表"
+          icon="list"
+          total={tasks.data?.total}
+          filter={{
+            value: status,
+            options: TASK_STATUSES,
+            labelFor: getTaskStatus,
+            onChange: (value) => updateParam('status', value),
+          }}
+        />
 
         {tasks.isLoading ? (
           <LoadingState />
@@ -202,7 +202,10 @@ export function TasksPage() {
               columns={columns}
               rows={tasks.data?.items ?? []}
               rowKey={(task) => task.id}
-              emptyTitle="没有符合条件的任务"
+              emptyTitle={status ? '没有符合条件的任务' : '暂无任务'}
+              emptyDescription={
+                status ? '切换其他状态或选择全部状态' : '渠道开始调度后，任务记录会显示在这里'
+              }
               ariaLabel="任务列表"
             />
             <Pagination
@@ -216,15 +219,22 @@ export function TasksPage() {
       </Card>
 
       <Dialog
-        open={activeTask !== null}
-        title={activeTask ? `任务 #${activeTask.id}` : '任务详情'}
+        open={selected !== null || taskId > 0}
+        placement="right"
+        busy={cancel.isPending}
+        title={`任务 #${activeTask?.id ?? taskId}`}
         onClose={closeDialog}
         footer={
-          activeTask && !TERMINAL.has(activeTask.status) ? (
-            <>
-              <Button variant="ghost" onClick={closeDialog}>
-                关闭
-              </Button>
+          <>
+            {actionError && (
+              <p role="alert" className="w-full text-sm break-words text-destructive">
+                {actionError}
+              </p>
+            )}
+            <Button variant="ghost" disabled={cancel.isPending} onClick={closeDialog}>
+              关闭
+            </Button>
+            {activeTask && !TERMINAL.has(activeTask.status) && (
               <Button
                 variant="danger"
                 loading={cancel.isPending}
@@ -232,31 +242,43 @@ export function TasksPage() {
               >
                 确认取消
               </Button>
-            </>
-          ) : (
-            <Button variant="ghost" onClick={closeDialog}>
-              关闭
-            </Button>
-          )
+            )}
+          </>
         }
       >
         {activeTask ? (
-          <div className="space-y-3 text-sm">
-            <div className="flex items-center gap-2">
+          <div className="space-y-5">
+            <div className="flex items-center gap-3">
               <StatusBadge kind="task" status={activeTask.status} />
-              <span className="text-xs text-muted-foreground">{activeTask.taskType}</span>
+              <span className="font-mono text-[13px] text-muted-foreground">
+                {activeTask.taskType}
+              </span>
             </div>
-            <Info
-              label="节点"
-              value={<span className="font-mono text-xs">{activeTask.nodeId}</span>}
-            />
-            <Info label="创建时间" value={formatDateTime(activeTask.createTime, timeZone)} />
-            <Info label="更新时间" value={formatDateTime(activeTask.updateTime, timeZone)} />
+            <div className="space-y-2 border-y py-4">
+              <Info
+                label="节点"
+                value={<span className="font-mono text-xs">{activeTask.nodeId}</span>}
+              />
+              <Info label="创建时间" value={<TableTime value={activeTask.createTime} absolute />} />
+              <Info label="更新时间" value={<TableTime value={activeTask.updateTime} absolute />} />
+              <Info label="失败次数" value={failCount(activeTask.extraJson)} />
+            </div>
             <JsonBlock title="task_detail" value={activeTask.taskDetailJson} />
             <JsonBlock title="extra" value={activeTask.extraJson} />
-            {actionError ? <p className="text-xs text-destructive">{actionError}</p> : null}
           </div>
-        ) : null}
+        ) : detail.isError ? (
+          <ErrorState
+            title="任务详情加载失败"
+            message={
+              isApiError(detail.error) && detail.error.status === 404
+                ? '任务不存在或已被移除'
+                : detail.error.message
+            }
+            onRetry={() => void detail.refetch()}
+          />
+        ) : (
+          <LoadingState label="正在加载任务详情…" />
+        )}
       </Dialog>
     </div>
   )
@@ -265,9 +287,9 @@ export function TasksPage() {
 /** 对话框字段行。 */
 function Info({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-3">
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className="text-right text-xs">{value}</span>
+    <div className="flex items-center justify-between gap-3 text-[13px]">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className="text-right break-all">{value}</span>
     </div>
   )
 }
@@ -276,21 +298,13 @@ function Info({ label, value }: { label: string; value: ReactNode }) {
 function JsonBlock({ title, value }: { title: string; value: string }) {
   return (
     <div>
-      <p className="mb-1 text-xs font-medium">{title}</p>
-      <pre className="max-h-44 overflow-auto rounded-md bg-muted p-3 font-mono text-[11px] leading-5 text-muted-foreground">
-        {prettyJson(value)}
-      </pre>
+      <p className="mb-2 flex items-center gap-2 font-mono text-[13px] font-medium">
+        <Icon name="code" className="text-primary" />
+        {title}
+      </p>
+      <pre className="code-block">{formatJson(value)}</pre>
     </div>
   )
-}
-
-/** 美化 JSON；失败时原样展示。 */
-function prettyJson(value: string): string {
-  try {
-    return JSON.stringify(JSON.parse(value) as unknown, null, 2)
-  } catch {
-    return value
-  }
 }
 
 /** 从 extra 解析 fail_count；脏数据回退 0。 */
@@ -306,5 +320,5 @@ function failCount(extraJson: string): number {
 /** 解析正整数 URL 参数；非法值回退默认页。 */
 function positiveInt(value: string | null, fallback: number): number {
   const parsed = Number(value)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback
 }

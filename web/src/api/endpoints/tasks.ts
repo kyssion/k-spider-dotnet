@@ -25,6 +25,15 @@ export function listTasks(filters: TaskListFilters): Promise<PageResponse<TaskVi
 }
 
 /**
+ * 按主键读取任务，不受列表分页与状态筛选限制。
+ * @param id 任务主键。
+ * @returns 与列表行同形的最新任务详情。
+ */
+export function getTask(id: number): Promise<TaskView> {
+  return apiRequest<TaskView>(`/api/tasks/${id}`)
+}
+
+/**
  * 人工取消任务；终态任务会被后端拒绝。
  * @param id 任务主键。
  * @param reason 取消原因；为空时后端使用默认文案。

@@ -21,6 +21,7 @@ export const queryKeys = {
     /** 任务相关全部查询的前缀，取消任务后统一失效。 */
     all: ['tasks'] as const,
     list: (filters: TaskListFilters) => ['tasks', 'list', filters] as const,
+    detail: (id: number | null) => ['tasks', 'detail', id] as const,
   },
   nodes: ['nodes'] as const,
 }

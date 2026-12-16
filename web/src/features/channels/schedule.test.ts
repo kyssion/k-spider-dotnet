@@ -16,6 +16,7 @@ describe('scheduleSummary', () => {
   })
 
   it('缺键或非法间隔展示未知调度', () => {
+    expect(scheduleSummary('null')).toBe('未知调度')
     expect(scheduleSummary('{}')).toBe('未知调度')
     expect(scheduleSummary('{"enabled":true,"interval_seconds":0}')).toBe('未知调度')
     expect(scheduleSummary('{"enabled":true,"interval_seconds":"60"}')).toBe('未知调度')

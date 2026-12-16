@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-14
+> 最后更新：2026-12-16
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试，原始数据页面待补。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -85,8 +85,8 @@ app → pages → features → components
 | `*` | 404 | 无 | 本页 |
 
 - 用户系统暂缓期间全部页面匿名可访问（ADR 0014）；登录/账号路由已移除，未来回归时按 auth.md 重建。
-- 页面使用路由级 `lazy`；Recharts、原始数据详情与 JsonViewer 独立拆包。
-- 任务详情优先用 `?task=` 侧滑 Sheet，保留列表筛选与滚动位置；如后续需要深链，再加 `/tasks/:id` 页面。
+- 当前总览用 CSS 绘制环图；后续引入复杂图表或原始数据详情时按路由拆包，避免加重首屏。
+- `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
 
 ### UI 设计系统
 
@@ -96,36 +96,35 @@ app → pages → features → components
 **布局**：
 
 ```text
-┌──────────────┬────────────────────────────────────┐
-│ Sidebar      │ Topbar：面包屑 / 搜索 / 环境          │
-│ 240 / 64px   ├────────────────────────────────────┤
-│              │ PageHeader：标题 / 操作 / 更新时间   │
-│ 渠道          │                                    │
-│ 任务          │ 内容区：卡片 / 表格 / 图表          │
-│ 节点          │ padding 24–32px                    │
-│ 原始数据      │                                    │
-│ 设置          │                                    │
-└──────────────┴────────────────────────────────────┘
+┌──────────┬────────────────────────────────────┐
+│ KSpider  │ 控制台 / 当前位置      展示时区 / 主题 │
+│ 总览     ├────────────────────────────────────┤
+│ 渠道     │ PageHeader：标题 / 更新时间 / 操作    │
+│ 任务     │                                    │
+│ 节点     │ 内容区：指标 / 状态分布 / 明细表格    │
+└──────────┴────────────────────────────────────┘
 ```
 
-- 桌面端侧栏可折叠到 64px；小于 1024px 改为抽屉；表格横向滚动而不是压缩列。
-- 总览使用 12 栅格：KPI 卡片 + 趋势/分布图 + 最近任务 + 节点状态。
-- 字体：系统 UI 字体栈；ID、record_key、时间与 JSON 使用等宽字体与 `tabular-nums`。
+- 桌面端侧栏可折叠到 64px；小于 1024px 时导航移入顶栏，渠道分类收起为筛选栏；小于 768px 时导航改为抽屉。
+- 宽表在卡片内横向滚动，操作列固定在右侧。小于 640px 时每行按标题、状态、字段与操作纵向排列，沿用同一份表格数据和操作入口。
+- 总览按指标、任务分布与节点概况、最近失败三层组织。环图与图例共用快照计数，节点插画只作装饰；
+  展示边界见 [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md)「验收标准」。
+- 字体：系统 UI 字体栈；ID 与 JSON 使用等宽字体，时间与计数使用等宽数字 `tabular-nums`。
 - 间距 4px 基准、8px 节奏；圆角 8–12px；阴影只用于浮层与卡片层级。
 
 **组件分层**：
 
-- `ui/`：Button、Input、Select、Badge、Dialog、Sheet、Tooltip、Tabs、Switch、Toast；
-- `layout/`：AppShell、Sidebar、Topbar、PageHeader、Breadcrumb；
-- `data/`：DataTable、Pagination、FilterBar、StatusBadge、JsonViewer、CopyButton；
-- `feedback/`：EmptyState、ErrorState、Skeleton、ConfirmDialog、LoadingOverlay。
+- `ui/`：Button、RefreshButton、Input、Badge、Card、Icon、Dialog（含抽屉）；
+- `layout/`：AppShell（导航、面包屑、时区与主题）、PageHeader；
+- `data/`：DataTable、TableToolbar、TableTime、Pagination、StatusBadge；
+- `feedback/`：EmptyState、ErrorState、LoadingState。
 
 **状态表达**：任务状态、渠道状态与节点状态统一映射为颜色 + 文案 + 图标/圆点；禁止只靠颜色区分。
 暗色主题通过 `data-theme` 切换，保留跟随系统选项；状态色与图表色共用令牌。
 
 **交互与可访问性**：
 
-- 所有可操作元素可键盘到达，焦点环使用 `--ring`；Dialog/Sheet 做焦点回收与 `Esc` 关闭。
+- 所有可操作元素可键盘到达，焦点环使用 `--ring`；弹窗和抽屉支持 `Esc` 关闭与焦点回收。确认写入期间锁定关闭和重复提交，失败后在原处重试。
 - 图标按钮必须有 `aria-label`；表格有 caption/aria 描述；表单错误与字段关联。
 - 动效 150–200ms，尊重 `prefers-reduced-motion`；不使用无意义动画。
 - 颜色对比度满足 WCAG AA；暗色主题单独检查。

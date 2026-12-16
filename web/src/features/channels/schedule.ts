@@ -25,11 +25,15 @@ function formatInterval(seconds: number): string | null {
  * @returns 摘要：停用 / 每 N 时间 / 未知调度 / 无效 JSON。
  */
 export function scheduleSummary(scheduleJson: string): string {
-  let parsed: { enabled?: unknown; interval_seconds?: unknown }
+  let parsed: { enabled?: unknown; interval_seconds?: unknown } | null
   try {
     parsed = JSON.parse(scheduleJson) as { enabled?: unknown; interval_seconds?: unknown }
   } catch {
     return '无效 JSON'
+  }
+  // JSON 的 null 是合法文本但不含调度配置，不能影响整张表或详情页。
+  if (parsed === null) {
+    return '未知调度'
   }
   if (parsed.enabled === false) {
     return '已停用'

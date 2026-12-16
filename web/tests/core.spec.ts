@@ -17,7 +17,7 @@ const OVERVIEW = {
       cancelled: 0,
     },
   },
-  nodes: { total: 1, online: 1, offline: 0 },
+  nodes: { total: 3, online: 2, offline: 1 },
   recentFailures: [
     {
       taskId: 7,
@@ -80,14 +80,14 @@ const TASKS = {
 }
 
 /** 注入渠道页所需的列表与分类 mock；返回记录到的渠道请求 URL。 */
-async function mockChannelApis(page: import('@playwright/test').Page) {
+async function mockChannelApis(page: import('@playwright/test').Page, channels = CHANNELS) {
   const channelRequests: string[] = []
   await page.route(/\/api\/channels(\?.*)?$/, (route) => {
     channelRequests.push(route.request().url())
     return route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(CHANNELS),
+      body: JSON.stringify(channels),
     })
   })
   await page.route('**/api/channel-categories', (route) =>
@@ -101,26 +101,192 @@ async function mockChannelApis(page: import('@playwright/test').Page) {
 }
 
 test('匿名用户可以直达总览', async ({ page }) => {
-  await page.route('**/api/overview', (route) =>
-    route.fulfill({
+  let reads = 0
+  await page.route('**/api/overview', (route) => {
+    reads++
+    return route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(OVERVIEW),
-    }),
-  )
+    })
+  })
 
   await page.goto('/')
 
   await expect(page.getByRole('heading', { name: '总览' })).toBeVisible()
   await expect(page.getByText('非终态任务')).toBeVisible()
+  await expect(page.getByRole('link', { name: /非终态任务/ })).toContainText(/非终态任务\s*2/)
   await expect(page.getByText('最近失败任务')).toBeVisible()
+  await expect(page.getByText('更新于', { exact: false })).toContainText('20:00:00')
+  await page.getByRole('combobox', { name: '展示时区' }).selectOption('UTC')
+  await expect(page.getByText('更新于', { exact: false })).toContainText('12:00:00')
+  expect(reads).toBe(1)
+  const nodes = page.getByRole('region', { name: '节点概况' })
+  await expect(nodes).toContainText(/在线节点\s*2\s*\/\s*3/)
+  await expect(nodes).toContainText(/离线节点\s*1/)
+  await expect(page.getByRole('link', { name: '查看节点' })).toHaveAttribute('href', '/nodes')
+  await expect(page.getByRole('link', { name: '#7' })).toHaveAttribute(
+    'href',
+    '/tasks?status=push_failed&task=7',
+  )
+  await page.route(/\/api\/tasks\?/, (route) => route.fulfill({ json: TASKS }))
+  await page.getByRole('link', { name: /^运行中\s*1$/ }).click()
+  await expect(page).toHaveURL(/\/tasks\?status=running$/)
+  await expect(page.getByRole('combobox', { name: '状态' })).toHaveValue('running')
+})
+
+test('总览失败任务进入详情，关闭后保留状态筛选', async ({ page }) => {
+  let detailReads = 0
+  await page.route('**/api/tasks/7', (route) => {
+    detailReads++
+    return route.fulfill({ status: 404, json: { error: 'not_found' } })
+  })
+  await page.route('**/api/overview', (route) => route.fulfill({ json: OVERVIEW }))
+  await page.route(/\/api\/tasks\?.*status=push_failed/, (route) =>
+    route.fulfill({
+      json: {
+        ...TASKS,
+        items: [
+          {
+            ...TASKS.items[0],
+            id: 7,
+            status: 'push_failed',
+            extraJson: '{"fail_count":1,"last_error":"network down"}',
+          },
+        ],
+      },
+    }),
+  )
+  await page.goto('/')
+  await page.getByRole('link', { name: '#7' }).click()
+  const task = page.getByRole('dialog', { name: '任务 #7' })
+  await expect(task).toContainText('network down')
+  expect(detailReads).toBe(0)
+  await page.keyboard.press('Escape')
+  await expect(task).toBeHidden()
+  await expect(page).toHaveURL(/\/tasks\?status=push_failed$/)
+  await expect(page.getByRole('combobox', { name: '状态' })).toHaveValue('push_failed')
+  await page.goBack()
+  await expect(page.getByRole('heading', { name: '总览' })).toBeVisible()
+})
+
+test('失败任务已移出当前页时按 ID 重试，终态不显示取消操作', async ({ page }) => {
+  await page.route('**/api/overview', (route) => route.fulfill({ json: OVERVIEW }))
+  await page.route(/\/api\/tasks\?.*status=push_failed/, (route) =>
+    route.fulfill({
+      json: { ...TASKS, items: [{ ...TASKS.items[0], id: 21, status: 'push_failed' }] },
+    }),
+  )
+  // 任务可能在总览生成后已重试成功，详情以单条查询为准，不能套用列表首行的操作。
+  let reads = 0
+  await page.route('**/api/tasks/7', (route) => {
+    reads++
+    return reads === 1
+      ? route.fulfill({ status: 404, json: { error: 'not_found' } })
+      : route.fulfill({ json: { ...TASKS.items[0], id: 7, status: 'success' } })
+  })
+  await page.goto('/')
+  await page.getByRole('link', { name: '#7' }).click()
+  const task = page.getByRole('dialog', { name: '任务 #7' })
+  await expect(task.getByRole('alert')).toContainText('任务不存在')
+  await expect(task.getByRole('button', { name: '确认取消' })).toHaveCount(0)
+  await task.getByRole('button', { name: '重试' }).click()
+  await expect(task.getByText('成功', { exact: true })).toBeVisible()
+  await expect(task.getByRole('button', { name: '确认取消' })).toHaveCount(0)
+  expect(reads).toBe(2)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/\/tasks\?status=push_failed$/)
+  await expect(page.getByText('#21', { exact: true })).toBeVisible()
+})
+
+test('刷新失败保留上次快照并提示数据未更新', async ({ page }) => {
+  await page.route('**/api/overview', (route) => route.fulfill({ json: OVERVIEW }))
+  await page.goto('/')
+  const failures = page.getByRole('table', { name: '最近失败任务' })
+  await expect(failures).toContainText('network down')
+  await page.route('**/api/overview', (route) =>
+    route.fulfill({ status: 404, json: { error: 'not_found', message: '读取失败' } }),
+  )
+  await page.getByRole('button', { name: '刷新' }).click()
+  await expect(page.getByRole('alert')).toContainText('当前显示上次快照')
+  await expect(failures).toContainText('network down')
+  await expect(page.getByRole('link', { name: /任务总数/ })).toContainText(/任务总数\s*3/)
+})
+
+test('总览请求失败保留错误，重试成功才显示空快照', async ({ page }) => {
+  // 等浏览器呈现加载态后才放行首次响应，避免依赖网络时延。
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let recover = false
+  await page.route('**/api/overview', async (route) => {
+    await pending
+    return recover
+      ? route.fulfill({
+          json: {
+            ...OVERVIEW,
+            channels: { total: 0, active: 0, paused: 0, retired: 0 },
+            tasks: { total: 0, byStatus: {} },
+            nodes: { total: 0, online: 0, offline: 0 },
+            recentFailures: [],
+          },
+        })
+      : route.fulfill({ status: 404, json: { error: 'not_found', message: '总览暂不可用' } })
+  })
+  await page.goto('/')
+  await expect(page.getByRole('status')).toContainText('正在加载总览')
+  await expect(page.getByRole('button', { name: '刷新' })).toBeDisabled()
+  release()
+  await expect(page.getByText('总览暂不可用')).toBeVisible()
+  const channelTotal = page.getByRole('link', { name: /渠道总数/ })
+  await expect(channelTotal).toContainText(/渠道总数\s*—\s*启用/)
+  await expect(page.getByText('暂无失败任务')).toHaveCount(0)
+  recover = true
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(page.getByText('暂无失败任务')).toBeVisible()
+  await expect(channelTotal).toContainText(/渠道总数\s*0\s*启用/)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('窄屏导航可键盘关闭并跳转，宽表不撑开页面', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 })
+  await page.route('**/api/overview', (route) => route.fulfill({ json: OVERVIEW }))
+  await mockChannelApis(page)
+  await page.goto('/')
+  const menu = page.getByRole('button', { name: '打开导航' })
+  const drawer = page.getByRole('dialog', { name: '控制台' })
+  await menu.click()
+  await expect(drawer).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toBeFocused()
+  await menu.click()
+  await drawer.getByRole('link', { name: '渠道' }).click()
+  await expect(drawer).toBeHidden()
+  await expect(page.getByText('测试渠道')).toBeVisible()
+  const category = page.getByRole('button', { name: /渠道分类/ })
+  await category.click()
+  await page.getByRole('button', { name: '测试模块' }).click()
+  await expect(category).toHaveAttribute('aria-expanded', 'false')
+  await expect(category).toHaveText(/测试模块/)
+  await expect(category).toBeFocused()
+  await expect(page).toHaveURL(/category=2/)
+  await expect(page.getByRole('button', { name: '暂停' })).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375)
 })
 
 test('渠道列表展示调度摘要且暂停需要二次确认', async ({ page }) => {
-  await mockChannelApis(page)
-  let paused = false
+  const channel = { ...CHANNELS.items[0] }
+  await mockChannelApis(page, { ...CHANNELS, items: [channel] })
+  const writes: string[] = []
   await page.route(/\/api\/channels\/1\/pause$/, (route) => {
-    paused = true
+    writes.push(`${route.request().method()} pause`)
+    channel.status = 'paused'
+    return route.fulfill({ status: 204 })
+  })
+  await page.route(/\/api\/channels\/1\/resume$/, (route) => {
+    writes.push(`${route.request().method()} resume`)
+    channel.status = 'active'
     return route.fulfill({ status: 204 })
   })
 
@@ -134,10 +300,14 @@ test('渠道列表展示调度摘要且暂停需要二次确认', async ({ page 
   await page.getByRole('button', { name: '暂停' }).click()
   // 确认前不得发起暂停请求。
   await expect(page.getByRole('dialog', { name: '暂停渠道「测试渠道」' })).toBeVisible()
-  expect(paused).toBe(false)
+  expect(writes).toEqual([])
 
   await page.getByRole('button', { name: '确认暂停' }).click()
-  await expect.poll(() => paused).toBe(true)
+  await expect.poll(() => writes).toEqual(['POST pause'])
+  await expect(page.getByRole('dialog')).toBeHidden()
+  await page.getByRole('button', { name: '恢复' }).click()
+  await expect(page.getByRole('button', { name: '暂停' })).toBeEnabled()
+  expect(writes).toEqual(['POST pause', 'POST resume'])
 })
 
 test('渠道分类筛选写入 URL 并按分类请求', async ({ page }) => {
@@ -169,6 +339,12 @@ test('取消任务需要二次确认', async ({ page }) => {
   await page.goto('/tasks')
 
   await expect(page.getByRole('heading', { name: '任务' })).toBeVisible()
+  const details = page.getByRole('button', { name: '详情' })
+  await details.click()
+  await expect(page.getByRole('dialog')).toContainText('channel_id')
+  await page.keyboard.press('Escape')
+  await expect(details).toBeFocused()
+  expect(cancelled).toBe(false)
   await page.getByRole('button', { name: '取消' }).click()
   await expect(page.getByRole('dialog', { name: '任务 #1' })).toBeVisible()
   await page.getByRole('button', { name: '确认取消' }).click()

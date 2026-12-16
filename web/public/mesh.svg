@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 224 148" fill="none">
+  <defs>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#3883fc" stop-opacity=".52"/>
+      <stop offset="1" stop-color="#3883fc" stop-opacity="0"/>
+    </linearGradient>
+    <path id="wave" d="M-5 38C64-1 112 124 229 46"/>
+    <path id="arc" d="M-5 80C98 114 104 5 229 89"/>
+    <g id="band">
+      <use xlink:href="#wave"/>
+      <use xlink:href="#wave" y="5"/>
+      <use xlink:href="#wave" y="10"/>
+      <use xlink:href="#wave" y="15"/>
+      <use xlink:href="#wave" y="20"/>
+      <use xlink:href="#wave" y="25"/>
+      <use xlink:href="#wave" y="30"/>
+      <use xlink:href="#wave" y="35"/>
+    </g>
+  </defs>
+  <g stroke="url(#blue)" stroke-width=".8">
+    <use xlink:href="#band"/>
+    <use xlink:href="#band" y="40" opacity=".3"/>
+    <use xlink:href="#arc"/>
+    <use xlink:href="#arc" y="6"/>
+    <use xlink:href="#arc" y="12"/>
+    <use xlink:href="#arc" y="18"/>
+    <use xlink:href="#arc" y="24"/>
+    <use xlink:href="#arc" y="30"/>
+  </g>
+  <g fill="#4c93fa">
+    <circle cx="19" cy="31" r="2.6"/>
+    <circle cx="74" cy="53" r="1.8"/>
+    <circle cx="149" cy="51" r="2.6"/>
+    <circle cx="196" cy="64" r="2"/>
+  </g>
+</svg>

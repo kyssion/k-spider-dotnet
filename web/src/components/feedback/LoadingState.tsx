@@ -8,8 +8,11 @@ export interface LoadingStateProps {
 /** 统一加载态。 */
 export function LoadingState({ label = '加载中…' }: LoadingStateProps) {
   return (
-    <div className="flex items-center justify-center gap-2 px-6 py-10 text-sm text-muted-foreground">
-      <Icon name="loader" className="h-4 w-4 animate-spin" />
+    <div
+      className="flex min-h-40 items-center justify-center gap-2 px-4 py-8 text-sm text-muted-foreground"
+      role="status"
+    >
+      <Icon name="loader" className="size-5 animate-spin text-primary" />
       <span>{label}</span>
     </div>
   )

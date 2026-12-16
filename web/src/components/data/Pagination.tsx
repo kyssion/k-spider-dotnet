@@ -15,7 +15,7 @@ export function Pagination({ page, pageSize, total, onPageChange }: PaginationPr
   const currentPage = Math.min(Math.max(1, page), totalPages)
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-[13px] text-muted-foreground sm:px-5">
       <span>
         第 {currentPage} / {totalPages} 页，共 {total} 条
       </span>
@@ -28,7 +28,7 @@ export function Pagination({ page, pageSize, total, onPageChange }: PaginationPr
           onClick={() => onPageChange(currentPage - 1)}
         >
           <Icon name="chevron-left" className="h-3.5 w-3.5" />
-          上一页
+          <span className="hidden sm:inline">上一页</span>
         </Button>
         <Button
           variant="outline"
@@ -37,7 +37,7 @@ export function Pagination({ page, pageSize, total, onPageChange }: PaginationPr
           disabled={currentPage >= totalPages}
           onClick={() => onPageChange(currentPage + 1)}
         >
-          下一页
+          <span className="hidden sm:inline">下一页</span>
           <Icon name="chevron-right" className="h-3.5 w-3.5" />
         </Button>
       </div>

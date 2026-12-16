@@ -23,6 +23,9 @@ const TASK_STATUS: Record<string, StatusMeta> = {
   cancelled: { label: '已取消', tone: 'neutral' },
 }
 
+/** 服务端的任务状态全集；即使空快照省略计数，筛选和图例也应保留相同的入口。 */
+export const TASK_STATUSES = Object.keys(TASK_STATUS)
+
 /** 渠道状态映射；retired 是终态，不允许恢复。 */
 const CHANNEL_STATUS: Record<string, StatusMeta> = {
   active: { label: '启用', tone: 'success' },

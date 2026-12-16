@@ -1,9 +1,20 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { Button } from './Button'
+import { Button, RefreshButton } from './Button'
 
 describe('Button', () => {
+  it('刷新中阻止重复请求，完成后恢复可用', async () => {
+    const onClick = vi.fn()
+    const { rerender } = render(<RefreshButton busy onClick={onClick} />)
+    const refresh = screen.getByRole('button', { name: '刷新' })
+    await userEvent.click(refresh)
+    expect(onClick).not.toHaveBeenCalled()
+    rerender(<RefreshButton busy={false} onClick={onClick} />)
+    await userEvent.click(refresh)
+    expect(onClick).toHaveBeenCalledOnce()
+  })
+
   it('renders text and handles click', async () => {
     const onClick = vi.fn()
     render(<Button onClick={onClick}>保存</Button>)

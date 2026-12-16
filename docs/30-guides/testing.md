@@ -1,7 +1,7 @@
 # 测试与门禁
 
 > 状态：持续更新
-> 最后更新：2026-12-14
+> 最后更新：2026-12-16
 本文范围：测试分层、当前与目标门禁、Live 用例、夹具、验证闭环。命令清单见 [dev-workflow.md](dev-workflow.md)。
 
 说明「什么测试放在哪里、哪些进出门禁、哪些只能手动跑」。红线「不得删除、跳过或弱化测试」见
@@ -39,7 +39,7 @@
 | 编译质量 | `TreatWarningsAsErrors` + 分析器 + `EnforceCodeStyleInBuild`（v2 项目） | 保持 |
 | 依赖可复现 | CPM + `nuget.config` + 传递依赖钉版 | 保持 |
 | 前端静态门禁 | `tsc --noEmit` + ESLint + Prettier + Vitest（纯逻辑 + 组件）+ 体积预算 | 保持；新增组件继续补测试 |
-| 前端 E2E | Playwright 7 条离线路径 + 3 条真实后端 Live 路径（手动） | 保留离线门禁；Live 用例不进入默认门禁 |
+| 前端 E2E | Playwright 12 条离线路径 + 3 条真实后端 Live 路径（手动） | 保留离线门禁；Live 用例不进入默认门禁 |
 | 依赖审计 | 后端 NuGet 审计随 restore / build；CI 跑 `pnpm audit` | 保持 |
 | 注释一致性 | 后端 XML 文档生成 + 前端 ESLint jsdoc | 保持；语义描述按 DoD 评审 |
 | 文档 / 技能 | 4 个文档检查 + 技能清单 | 保持 |

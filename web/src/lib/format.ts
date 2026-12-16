@@ -8,6 +8,19 @@ export function formatNumber(value: number): string {
 }
 
 /**
+ * 渠道和任务详情仅按纯文本展示 JSON，非法内容仍需可见以便排障。
+ * @param value 接口返回的原始文本。
+ * @returns 缩进后的 JSON，解析失败时保留原文。
+ */
+export function formatJson(value: string): string {
+  try {
+    return JSON.stringify(JSON.parse(value) as unknown, null, 2)
+  } catch {
+    return value
+  }
+}
+
+/**
  * 原始载荷大小按 B/KB/MB 展示；用于判断列表是否过大。
  * @param value 字节数。
  * @returns 带单位的可读大小。

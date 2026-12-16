@@ -4,13 +4,14 @@ import { Icon } from '../components/ui/Icon'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
 import { Button } from '../components/ui/Button'
-import { Dialog } from '../components/ui/Dialog'
 import { StatusBadge } from '../components/data/StatusBadge'
+import { TableTime } from '../components/data/DataTable'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
-import { useChannel, usePauseChannel, useResumeChannel } from '../features/channels/queries'
-import { formatDateTime } from '../lib/dates'
-import { usePreferences } from '../stores/preferences'
+import { useChannel, useResumeChannel } from '../features/channels/queries'
+import { PauseChannelDialog } from '../features/channels/PauseChannelDialog'
+import { scheduleSummary } from '../features/channels/schedule'
+import { formatJson } from '../lib/format'
 
 /**
  * 渠道详情页。
@@ -22,10 +23,7 @@ export function ChannelDetailPage() {
   // 路由 id 不可信：非数字时 useChannel 会禁用查询，页面落到“渠道不存在”。
   const id = Number(params.id)
   const channel = useChannel(id)
-  const pause = usePauseChannel()
   const resume = useResumeChannel()
-  const timeZone = usePreferences((state) => state.timeZone)
-  const [actionError, setActionError] = useState<string | null>(null)
   // 暂停二次确认对话框开关。
   const [confirmPause, setConfirmPause] = useState(false)
 
@@ -40,111 +38,72 @@ export function ChannelDetailPage() {
   }
 
   const data = channel.data
-  const busy = pause.isPending || resume.isPending
-
-  /** 二次确认后暂停；恢复直接执行。失败时保留页面并显示错误。 */
-  async function runPause() {
-    setActionError(null)
-    try {
-      await pause.mutateAsync(data.id)
-      setConfirmPause(false)
-    } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : '暂停失败')
-    }
-  }
-
-  /** 恢复渠道；失败保留页面错误。 */
-  async function runResume() {
-    setActionError(null)
-    try {
-      await resume.mutateAsync(data.id)
-    } catch (caught) {
-      setActionError(caught instanceof Error ? caught.message : '恢复失败')
-    }
-  }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 xl:space-y-5">
       <PageHeader
         title={data.channelName}
         description={`渠道 #${data.id}`}
         actions={
-          <div className="flex items-center gap-2">
-            <Link
-              className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-              to="/channels"
-            >
+          <div className="flex items-center gap-5">
+            <Link className="panel-link" to="/channels">
               <Icon name="arrow-left" className="h-3.5 w-3.5" />
               返回列表
             </Link>
             {data.status === 'active' ? (
               <Button
-                size="sm"
                 variant="outline"
-                disabled={busy}
+                disabled={resume.isPending}
                 onClick={() => setConfirmPause(true)}
               >
+                <Icon name="pause" />
                 暂停
               </Button>
             ) : data.status === 'paused' ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => void runResume()}
-              >
-                恢复
+              <Button loading={resume.isPending} onClick={() => resume.mutate(data.id)}>
+                {!resume.isPending && <Icon name="play" />}恢复
               </Button>
             ) : null}
           </div>
         }
       />
 
-      {actionError ? <p className="text-xs text-destructive">{actionError}</p> : null}
+      {resume.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {resume.error.message}
+        </p>
+      )}
 
-      <div className="grid gap-4 xl:grid-cols-[0.9fr_1.1fr]">
-        <Card className="p-4">
-          <h2 className="text-sm font-semibold">基本信息</h2>
-          <dl className="mt-3 space-y-3 text-sm">
+      <div className="grid items-start gap-4 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] xl:gap-5">
+        <Card>
+          <div className="panel-head border-b">
+            <h2 className="panel-title">
+              <Icon name="layers" />
+              基本信息
+            </h2>
+          </div>
+          <dl className="divide-y px-5 py-1">
             <Info label="状态" value={<StatusBadge kind="channel" status={data.status} />} />
             <Info label="列表适配器" value={<Mono>{data.sourceAdapter}</Mono>} />
             <Info label="详情适配器" value={<Mono>{data.detailAdapter}</Mono>} />
             <Info label="写入模式" value={<Mono>{data.writeMode}</Mono>} />
+            <Info label="调度间隔" value={scheduleSummary(data.scheduleJson)} />
             <Info
               label="保留期"
               value={data.retentionDays === null ? '永久' : `${data.retentionDays} 天`}
             />
-            <Info label="创建时间" value={formatDateTime(data.createTime, timeZone)} />
-            <Info label="更新时间" value={formatDateTime(data.updateTime, timeZone)} />
+            <Info label="创建时间" value={<TableTime value={data.createTime} absolute />} />
+            <Info label="更新时间" value={<TableTime value={data.updateTime} absolute />} />
           </dl>
         </Card>
 
-        <div className="space-y-4">
-          <JsonCard title="schedule" value={data.scheduleJson} />
-          <JsonCard title="extra" value={data.extraJson} />
+        <div className="min-w-0 space-y-4 xl:space-y-5">
+          <JsonCard title="调度配置" field="schedule" value={data.scheduleJson} />
+          <JsonCard title="扩展信息" field="extra" value={data.extraJson} />
         </div>
       </div>
 
-      <Dialog
-        open={confirmPause}
-        title={`暂停渠道「${data.channelName}」`}
-        onClose={() => setConfirmPause(false)}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setConfirmPause(false)}>
-              取消
-            </Button>
-            <Button variant="danger" loading={pause.isPending} onClick={() => void runPause()}>
-              确认暂停
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-2 text-sm">
-          <p>暂停后调度不再为该渠道派发新任务；已在跑的任务不会被隐式取消。</p>
-          {actionError ? <p className="text-xs text-destructive">{actionError}</p> : null}
-        </div>
-      </Dialog>
+      {confirmPause && <PauseChannelDialog channel={data} onClose={() => setConfirmPause(false)} />}
     </div>
   )
 }
@@ -152,9 +111,9 @@ export function ChannelDetailPage() {
 /** 详情字段行；label 与 value 分列，宽屏下保持右侧对齐。 */
 function Info({ label, value }: { label: string; value: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4">
-      <dt className="text-xs text-muted-foreground">{label}</dt>
-      <dd className="text-right text-xs">{value}</dd>
+    <div className="flex items-center justify-between gap-4 py-3.5 text-[13px]">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="text-right break-all">{value}</dd>
     </div>
   )
 }
@@ -165,22 +124,17 @@ function Mono({ children }: { children: string }) {
 }
 
 /** JSON 卡片；只做纯文本展示，不渲染 HTML。 */
-function JsonCard({ title, value }: { title: string; value: string }) {
+function JsonCard({ title, field, value }: { title: string; field: string; value: string }) {
   return (
-    <Card className="overflow-hidden">
-      <div className="border-b px-4 py-3 text-sm font-semibold">{title}</div>
-      <pre className="max-h-80 overflow-auto p-4 font-mono text-xs leading-5 text-muted-foreground">
-        {prettyJson(value)}
-      </pre>
+    <Card className="px-5 pb-5">
+      <div className="flex items-center justify-between py-4">
+        <h2 className="panel-title">
+          <Icon name="code" />
+          {title}
+        </h2>
+        <span className="font-mono text-xs text-muted-foreground">{field}</span>
+      </div>
+      <pre className="code-block">{formatJson(value)}</pre>
     </Card>
   )
-}
-
-/** 尽量美化 JSON；解析失败时原样展示，避免页面崩溃。 */
-function prettyJson(value: string): string {
-  try {
-    return JSON.stringify(JSON.parse(value) as unknown, null, 2)
-  } catch {
-    return value
-  }
 }

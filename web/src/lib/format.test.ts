@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { formatBytes, formatNumber, truncate } from './format'
+import { formatBytes, formatJson, formatNumber, truncate } from './format'
 
 describe('format', () => {
+  it('配置以缩进 JSON 展示，无法解析时保留完整原文', () => {
+    expect(formatJson('{"enabled":false}')).toBe('{\n  "enabled": false\n}')
+    expect(formatJson('{"source":')).toBe('{"source":')
+  })
+
   it('formats numbers and bytes', () => {
     expect(formatNumber(1200)).toBe('1,200')
     expect(formatBytes(12)).toBe('12 B')

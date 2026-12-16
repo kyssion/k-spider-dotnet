@@ -1,7 +1,8 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import { DataTable, type DataTableColumn } from './DataTable'
+import { getTaskStatus } from '../../lib/status'
+import { DataTable, TableTime, TableToolbar, type DataTableColumn } from './DataTable'
 
 interface Row {
   id: number
@@ -14,6 +15,39 @@ const columns: Array<DataTableColumn<Row>> = [
 ]
 
 describe('DataTable', () => {
+  it('状态筛选回传服务端编码，选择全部清除筛选', async () => {
+    const onChange = vi.fn()
+    const user = userEvent.setup()
+    render(
+      <TableToolbar
+        label="任务列表"
+        icon="list"
+        total={1200}
+        filter={{
+          options: ['running', 'run_failed'],
+          value: 'running',
+          labelFor: getTaskStatus,
+          onChange,
+        }}
+      />,
+    )
+    const filter = screen.getByRole('combobox', { name: '状态' })
+    expect(filter).toHaveDisplayValue('运行中')
+    expect(screen.getByText('1,200')).toBeInTheDocument()
+    await user.selectOptions(filter, '运行失败')
+    await user.selectOptions(filter, '全部状态')
+    expect(onChange).toHaveBeenNthCalledWith(1, 'run_failed')
+    expect(onChange).toHaveBeenNthCalledWith(2, '')
+  })
+
+  it('更新时间保留原始 UTC 与本地绝对时间', () => {
+    const { rerender } = render(<TableTime value="2026-11-10T23:00:00Z" />)
+    const time = screen.getByTitle('2026/11/11 07:00:00')
+    expect(time).toHaveAttribute('datetime', '2026-11-10T23:00:00Z')
+    rerender(<TableTime value="2026-11-10T23:00:00Z" absolute />)
+    expect(screen.getByText('2026/11/11 07:00:00')).toHaveAttribute('title', '2026-11-10T23:00:00Z')
+  })
+
   it('renders headers and rows', () => {
     render(
       <DataTable

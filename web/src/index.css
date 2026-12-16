@@ -1,122 +1,57 @@
 @import 'tailwindcss';
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+/* 短屏优先保留首屏读数，桌面的大间距只在纵向空间充足时启用。 */
+@custom-variant compact (@media (width >= 48rem) and (height < 48rem));
+@custom-variant roomy (@media (width >= 80rem) and (height >= 54rem));
 
-/* 亮色主题令牌：页面、卡片、语义色与图表色都从这里派生。 */
+/* 首帧跟随系统；App 解析本地偏好后，原生控件、图表和界面使用同一种配色。 */
 :root {
-  --background: oklch(0.985 0.002 247.839);
-  --foreground: oklch(0.129 0.042 264.695);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.129 0.042 264.695);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.129 0.042 264.695);
-  --primary: oklch(0.546 0.245 262.881);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: oklch(0.208 0.042 261.752);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.554 0.046 257.417);
-  --accent: oklch(0.968 0.007 247.896);
-  --accent-foreground: oklch(0.208 0.042 261.752);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.985 0 0);
-  --success: oklch(0.596 0.145 163.225);
-  --success-foreground: oklch(0.985 0 0);
-  --warning: oklch(0.681 0.162 75.834);
-  --warning-foreground: oklch(0.208 0.042 261.752);
-  --info: oklch(0.588 0.158 241.966);
-  --info-foreground: oklch(0.985 0 0);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
-  --ring: oklch(0.704 0.04 256.788);
-  --sidebar: oklch(0.975 0.004 247.896);
-  --sidebar-foreground: oklch(0.208 0.042 261.752);
-  --sidebar-border: oklch(0.929 0.013 255.508);
-  --chart-1: oklch(0.546 0.245 262.881);
-  --chart-2: oklch(0.596 0.145 163.225);
-  --chart-3: oklch(0.681 0.162 75.834);
-  --chart-4: oklch(0.588 0.158 241.966);
-  --chart-5: oklch(0.577 0.245 27.325);
-  --radius: 0.5rem;
+  color-scheme: light dark;
+  --background: light-dark(oklch(0.973 0.007 260), oklch(0.178 0.023 262));
+  --foreground: light-dark(oklch(0.242 0.04 262), oklch(0.964 0.009 260));
+  --card: light-dark(white, oklch(0.225 0.028 262));
+  --card-foreground: var(--foreground);
+  --popover: var(--card);
+  --popover-foreground: var(--foreground);
+  --primary: light-dark(oklch(0.516 0.214 261), oklch(0.752 0.132 258));
+  --action: oklch(0.534 0.223 262);
+  --primary-foreground: white;
+  --secondary: light-dark(oklch(0.94 0.026 261), oklch(0.315 0.072 262));
+  --secondary-foreground: var(--primary);
+  --muted: light-dark(oklch(0.969 0.008 260), oklch(0.268 0.03 262));
+  --muted-foreground: light-dark(oklch(0.493 0.039 260), oklch(0.738 0.034 260));
+  --accent: light-dark(oklch(0.958 0.018 261), oklch(0.292 0.046 262));
+  --accent-foreground: var(--primary);
+  --destructive: light-dark(oklch(0.542 0.21 21), oklch(0.758 0.144 20));
+  --destructive-foreground: white;
+  --success: light-dark(oklch(0.469 0.098 168), oklch(0.778 0.135 168));
+  --warning: light-dark(oklch(0.49 0.121 52), oklch(0.817 0.145 76));
+  --info: light-dark(oklch(0.48 0.117 231), oklch(0.756 0.118 229));
+  --border: light-dark(oklch(0.916 0.013 260), oklch(0.325 0.029 262));
+  --input: light-dark(oklch(0.874 0.019 260), oklch(0.393 0.038 262));
+  --ring: var(--primary);
+  --sidebar: light-dark(white, oklch(0.202 0.025 262));
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --track: light-dark(#e6edf8, #303e57);
+  --chart-1: light-dark(#367afa, #629bff);
+  --chart-2: light-dark(#12b591, #33d7ad);
+  --chart-3: light-dark(#f69a36, #ffb656);
+  --chart-4: light-dark(#36b7ed, #59cefb);
+  --chart-5: light-dark(#ef6065, #ff7d82);
+  --violet: light-dark(#7955ef, #a18aff);
+  --radius: 0.75rem;
 }
 
-/* 手动深色主题：由 App 写入 data-theme，优先级高于系统偏好。 */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
 :root[data-theme='dark'] {
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.208 0.042 266.008);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --popover: oklch(0.208 0.042 266.008);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.623 0.214 259.815);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.279 0.041 260.031);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
-  --accent-foreground: oklch(0.984 0.003 247.858);
-  --destructive: oklch(0.704 0.191 22.216);
-  --destructive-foreground: oklch(0.985 0 0);
-  --success: oklch(0.696 0.17 162.48);
-  --success-foreground: oklch(0.129 0.042 264.695);
-  --warning: oklch(0.769 0.188 70.08);
-  --warning-foreground: oklch(0.129 0.042 264.695);
-  --info: oklch(0.685 0.169 237.323);
-  --info-foreground: oklch(0.129 0.042 264.695);
-  --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 16%);
-  --ring: oklch(0.546 0.245 262.881);
-  --sidebar: oklch(0.168 0.038 264.695);
-  --sidebar-foreground: oklch(0.984 0.003 247.858);
-  --sidebar-border: oklch(1 0 0 / 12%);
-  --chart-1: oklch(0.623 0.214 259.815);
-  --chart-2: oklch(0.696 0.17 162.48);
-  --chart-3: oklch(0.769 0.188 70.08);
-  --chart-4: oklch(0.685 0.169 237.323);
-  --chart-5: oklch(0.704 0.191 22.216);
+  color-scheme: dark;
 }
 
-/* 未显式选择主题时跟随系统；选择 light/dark 后由 data-theme 覆盖。 */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) {
-    --background: oklch(0.129 0.042 264.695);
-    --foreground: oklch(0.984 0.003 247.858);
-    --card: oklch(0.208 0.042 266.008);
-    --card-foreground: oklch(0.984 0.003 247.858);
-    --popover: oklch(0.208 0.042 266.008);
-    --popover-foreground: oklch(0.984 0.003 247.858);
-    --primary: oklch(0.623 0.214 259.815);
-    --primary-foreground: oklch(0.985 0 0);
-    --secondary: oklch(0.279 0.041 260.031);
-    --secondary-foreground: oklch(0.984 0.003 247.858);
-    --muted: oklch(0.279 0.041 260.031);
-    --muted-foreground: oklch(0.704 0.04 256.788);
-    --accent: oklch(0.279 0.041 260.031);
-    --accent-foreground: oklch(0.984 0.003 247.858);
-    --destructive: oklch(0.704 0.191 22.216);
-    --destructive-foreground: oklch(0.985 0 0);
-    --success: oklch(0.696 0.17 162.48);
-    --success-foreground: oklch(0.129 0.042 264.695);
-    --warning: oklch(0.769 0.188 70.08);
-    --warning-foreground: oklch(0.129 0.042 264.695);
-    --info: oklch(0.685 0.169 237.323);
-    --info-foreground: oklch(0.129 0.042 264.695);
-    --border: oklch(1 0 0 / 12%);
-    --input: oklch(1 0 0 / 16%);
-    --ring: oklch(0.546 0.245 262.881);
-    --sidebar: oklch(0.168 0.038 264.695);
-    --sidebar-foreground: oklch(0.984 0.003 247.858);
-    --sidebar-border: oklch(1 0 0 / 12%);
-    --chart-1: oklch(0.623 0.214 259.815);
-    --chart-2: oklch(0.696 0.17 162.48);
-    --chart-3: oklch(0.769 0.188 70.08);
-    --chart-4: oklch(0.685 0.169 237.323);
-    --chart-5: oklch(0.704 0.191 22.216);
-  }
-}
-
-/* 把 CSS 变量暴露给 Tailwind，组件可以直接使用 bg-card / text-success 等语义类。 */
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -125,6 +60,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-action: var(--action);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -135,11 +71,8 @@
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
-  --color-success-foreground: var(--success-foreground);
   --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
   --color-info: var(--info);
-  --color-info-foreground: var(--info-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -151,25 +84,242 @@
   --color-chart-3: var(--chart-3);
   --color-chart-4: var(--chart-4);
   --color-chart-5: var(--chart-5);
+  --color-violet: var(--violet);
   --radius-lg: var(--radius);
 }
 
-* {
-  border-color: var(--border);
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
+      'Microsoft YaHei', sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+
+  button:enabled,
+  select {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  a {
+    transition:
+      color 160ms,
+      background-color 160ms;
+  }
+
+  select {
+    @apply h-9 appearance-none rounded-md border border-input bg-card pl-3 pr-9 text-sm hover:border-primary;
+  }
+
+  /* 使用原生模态层约束键盘焦点，打开时禁止滚动背景。 */
+  body:has(dialog[open]) {
+    overflow: hidden;
+  }
+
+  dialog::backdrop {
+    background: rgb(5 14 35 / 44%);
+    backdrop-filter: blur(3px);
+  }
+
+  dialog[open] {
+    animation: reveal 180ms ease-out;
+  }
+
+  dialog[data-placement='left'] {
+    --enter: translateX(-24px);
+  }
+
+  dialog[data-placement='right'] {
+    --enter: translateX(24px);
+  }
 }
 
-/* 全局基础排版；具体页面间距由布局组件控制。 */
-body {
-  @apply bg-background text-foreground antialiased;
-  font-family:
-    -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB',
-    'Microsoft YaHei', sans-serif;
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: var(--enter, translateY(6px));
+  }
 }
 
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
+@layer components {
+  .panel {
+    @apply min-w-0 rounded-lg border bg-card text-card-foreground;
+    box-shadow: 0 2px 5px light-dark(rgb(24 46 83 / 4%), rgb(0 0 0 / 9%));
+  }
+
+  .panel-head {
+    @apply flex min-h-13 flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5 roomy:min-h-14;
+  }
+
+  .panel-title {
+    @apply flex items-center gap-2 text-[15px] font-semibold;
+  }
+
+  .panel-title > svg {
+    @apply size-[18px] text-primary;
+  }
+
+  .panel-link {
+    @apply inline-flex items-center gap-1 text-[13px] font-medium text-primary hover:underline;
+  }
+
+  .panel-link > svg {
+    @apply size-3.5;
+  }
+
+  .picker {
+    @apply relative inline-flex items-center;
+  }
+
+  .picker > svg:last-child {
+    @apply pointer-events-none absolute right-3 size-3.5 text-muted-foreground;
+  }
+
+  .cluster {
+    position: relative;
+    isolation: isolate;
+    background:
+      radial-gradient(ellipse at 82% 76%, light-dark(#d3e7ff, #153369), transparent 72%),
+      linear-gradient(118deg, var(--card) 10%, light-dark(#edf4ff, #132848));
+  }
+
+  /* 装饰层随可用宽度缩放，窄面板左侧仍留出足够的读数空间。 */
+  .cluster::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 24px 0 0;
+    background: url('/cluster.svg') right center / min(87%, 382px) auto no-repeat;
+    mask: linear-gradient(to right, transparent 30%, black 52%);
+  }
+
+  .task-ring {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    max-width: clamp(136px, min(12vw, 18vh), 172px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+  }
+
+  .table-name {
+    @apply text-sm font-medium text-foreground;
+  }
+
+  .table-meta {
+    @apply mt-0.5 block font-mono text-xs text-muted-foreground;
+  }
+
+  /* 窄屏时副指标可能分行；落在行首的分隔线裁在容器外，避免孤立在上一行。 */
+  .metric-detail {
+    @apply mt-1 flex flex-wrap gap-x-2 overflow-hidden text-xs text-muted-foreground xl:gap-x-4;
+  }
+
+  .metric-detail > span + span {
+    position: relative;
+  }
+
+  .metric-detail > span + span::before {
+    content: '';
+    position: absolute;
+    inset: 2px auto 2px -4px;
+    border-left: 1px solid var(--border);
+    @media (width >= 80rem) {
+      left: -8px;
+    }
+  }
+
+  :where(.data-table) td {
+    @apply whitespace-nowrap px-3 py-3.5 first:pl-5 last:pr-5;
+  }
+
+  .data-table [data-slot='actions'] {
+    @apply text-right sm:sticky sm:right-0;
+  }
+
+  /* 横向滚动时，固定列需要不透明底色遮住下层内容。 */
+  @media (width >= 40rem) {
+    .data-table [data-slot='actions'] {
+      box-shadow: -6px 0 10px -10px var(--muted-foreground);
+    }
+
+    .data-table td[data-slot='actions'] {
+      @apply bg-card;
+    }
+
+    .data-table th[data-slot='actions'],
+    .data-table tr:hover td[data-slot='actions'] {
+      @apply bg-muted;
+    }
+  }
+
+  /* 手机将单行排成一条记录；保留原生表头供读屏器关联，字段就近显示列名。 */
+  @media (width < 40rem) {
+    .records,
+    .records tbody {
+      display: block;
+    }
+
+    .records thead {
+      @apply sr-only;
+    }
+
+    .records tbody tr {
+      @apply grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4;
+    }
+
+    .records tbody td {
+      @apply min-w-0 whitespace-normal p-0;
+    }
+
+    .records [data-slot='title'] {
+      @apply col-start-1 row-start-1 break-all font-medium;
+    }
+
+    .records [data-slot='status'] {
+      @apply col-start-2 row-start-1 justify-self-end;
+    }
+
+    .records td:not([data-slot]) {
+      @apply col-span-2 flex items-baseline justify-between gap-3 text-right break-all;
+    }
+
+    .records [data-slot='time'] {
+      @apply text-xs;
+    }
+  }
+
+  .code-block {
+    @apply max-h-72 overflow-auto rounded-[8px] border bg-muted/60 p-4 font-mono text-[13px] leading-6;
+  }
+
+  /* 外圈仅是仪表刻度；真正的占比由任务快照决定。 */
+  .task-ring::before {
+    content: '';
+    position: absolute;
+    inset: -6%;
+    border-radius: 50%;
+    background: repeating-conic-gradient(var(--input) 0 0.7deg, transparent 0.7deg 5deg);
+    mask: radial-gradient(closest-side, transparent 95%, black 96%);
+  }
 }
 
-.font-mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation: none !important;
+  }
 }

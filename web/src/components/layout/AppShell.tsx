@@ -1,155 +1,215 @@
-import type { ReactNode } from 'react'
-import { Icon, type IconName } from '../ui/Icon'
-import { NavLink } from 'react-router-dom'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Link, NavLink, useLocation } from 'react-router-dom'
+import { cn } from '../../lib/cn'
 import { themeLabel } from '../../lib/theme'
 import { usePreferences } from '../../stores/preferences'
-import { cn } from '../../lib/cn'
 import { Button } from '../ui/Button'
+import { Dialog } from '../ui/Dialog'
+import { Icon, type IconName } from '../ui/Icon'
 
-/** 主导航；新增页面时同步 router。用户系统暂缓期间无账号入口（ADR 0014）。 */
-const NAV_ITEMS: Array<{ to: string; label: string; icon: IconName; end: boolean }> = [
-  { to: '/', label: '总览', icon: 'gauge', end: true },
-  { to: '/channels', label: '渠道', icon: 'radio', end: false },
-  { to: '/tasks', label: '任务', icon: 'activity', end: false },
-  { to: '/nodes', label: '节点', icon: 'server', end: false },
+/** 侧栏、横排和抽屉共用同一组路由与图标；渠道详情沿用渠道高亮。 */
+const NAV_ITEMS: Array<{ to: string; label: string; icon: IconName }> = [
+  { to: '/', label: '总览', icon: 'grid' },
+  { to: '/channels', label: '渠道', icon: 'layers' },
+  { to: '/tasks', label: '任务', icon: 'list' },
+  { to: '/nodes', label: '节点', icon: 'server' },
 ]
 
-/** 布局属性；只承载内容，无用户态。 */
+/** 布局只管理本地偏好和导航，无需业务数据。 */
 export interface AppShellProps {
   children: ReactNode
 }
 
-/**
- * 控制台外壳：侧栏、顶栏与内容区。
- *
- * 侧栏折叠、主题与时区都是本地 UI 偏好；服务端数据不进入该组件。
- * 移动端用横向导航兜底，桌面端保留可折叠侧栏。
- */
-export function AppShell({ children }: AppShellProps) {
-  const collapsed = usePreferences((state) => state.sidebarCollapsed)
-  const toggleSidebar = usePreferences((state) => state.toggleSidebar)
-  const theme = usePreferences((state) => state.theme)
-  const cycleTheme = usePreferences((state) => state.cycleTheme)
-  const timeZone = usePreferences((state) => state.timeZone)
-  const setTimeZone = usePreferences((state) => state.setTimeZone)
+/** 统一品牌入口；折叠时保留图形和可访问名称。 */
+function Brand({ compact = false }: { compact?: boolean }) {
+  return (
+    <Link to="/" aria-label="KSpider 控制台" className="inline-flex items-center gap-2.5">
+      <img src="/kspider.svg" alt="" width="34" height="34" />
+      {!compact && <span className="text-[21px] font-bold tracking-tight">KSpider</span>}
+    </Link>
+  )
+}
 
-  // 主题按钮图标与文案都来自同一个偏好值，避免按钮显示与实际主题不一致。
-  const themeIcon: IconName = theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor'
+/** 横排导航在中等宽度下保留四个入口；折叠只影响桌面侧栏。 */
+function Navigation({
+  compact,
+  horizontal,
+  onNavigate,
+}: {
+  compact?: boolean
+  horizontal?: boolean
+  onNavigate?: () => void
+}) {
+  return (
+    <nav aria-label="主导航" className={cn('flex', horizontal ? 'gap-1' : 'flex-col gap-1.5')}>
+      {NAV_ITEMS.map(({ to, label, icon }) => (
+        <NavLink
+          key={to}
+          to={to}
+          end={to === '/'}
+          title={compact ? label : undefined}
+          aria-label={label}
+          onClick={onNavigate}
+          className={({ isActive }) =>
+            cn(
+              'flex items-center rounded-[8px] font-medium',
+              horizontal ? 'h-9 gap-2 px-3 text-sm' : 'h-11 gap-3.5 px-4 text-[15px]',
+              compact && 'justify-center px-0',
+              isActive
+                ? 'bg-secondary text-primary'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+            )
+          }
+        >
+          <Icon name={icon} className={horizontal ? 'size-[17px]' : 'size-[19px]'} />
+          {!compact && label}
+        </NavLink>
+      ))}
+    </nav>
+  )
+}
+
+/** 控制台外壳：桌面侧栏、平板顶栏和手机抽屉在同一处切换。 */
+export function AppShell({ children }: AppShellProps) {
+  const { sidebarCollapsed, toggleSidebar, theme, cycleTheme, timeZone, setTimeZone } =
+    usePreferences()
+  const { pathname } = useLocation()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const section = `/${pathname.split('/')[1]}`
+  const current = NAV_ITEMS.find(({ to }) => to === section)
+  const isDetail = section === '/channels' && pathname.split('/')[2]
+  const themeIcon = theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor'
+
+  // 从手机转到宽屏后立即释放原生模态层，防止抽屉继续拦截导航。
+  useEffect(() => {
+    if (!menuOpen) return
+    const wide = window.matchMedia('(min-width: 48rem)')
+    const close = () => setMenuOpen(false)
+    wide.addEventListener('change', close)
+    return () => wide.removeEventListener('change', close)
+  }, [menuOpen])
 
   return (
-    <div className="flex min-h-screen bg-background text-foreground">
+    <div className="min-h-dvh lg:flex">
       <aside
         className={cn(
-          'hidden shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground lg:flex',
-          collapsed ? 'w-16' : 'w-60',
+          'sticky top-0 hidden h-dvh shrink-0 flex-col overflow-y-auto border-r bg-sidebar lg:flex',
+          sidebarCollapsed ? 'w-16' : 'w-52 xl:w-56',
         )}
       >
-        <div className="flex h-14 items-center gap-2 border-b px-4">
-          <span className="grid h-8 w-8 place-items-center rounded-md bg-primary text-sm font-bold text-primary-foreground">
-            K
-          </span>
-          {!collapsed ? (
-            <span className="truncate text-sm font-semibold">KSpider 控制台</span>
-          ) : null}
+        <div
+          className={cn(
+            'flex h-16 shrink-0 items-center compact:h-14',
+            sidebarCollapsed ? 'justify-center' : 'px-6',
+          )}
+        >
+          <Brand compact={sidebarCollapsed} />
         </div>
-        <nav className="flex-1 space-y-1 p-2">
-          {NAV_ITEMS.map((item) => {
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                title={collapsed ? item.label : undefined}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors',
-                    'hover:bg-accent hover:text-accent-foreground',
-                    isActive
-                      ? 'bg-accent font-medium text-accent-foreground'
-                      : 'text-muted-foreground',
-                    collapsed ? 'justify-center px-2' : undefined,
-                  )
-                }
-              >
-                <Icon name={item.icon} className="h-4 w-4 shrink-0" />
-                {!collapsed ? <span>{item.label}</span> : null}
-              </NavLink>
-            )
-          })}
-        </nav>
-        <div className="border-t p-2">
-          <Button
-            variant="ghost"
-            size={collapsed ? 'icon' : 'sm'}
-            className={collapsed ? undefined : 'w-full justify-start'}
-            onClick={toggleSidebar}
-            aria-label={collapsed ? '展开侧栏' : '收起侧栏'}
-          >
-            {collapsed ? (
-              <Icon name="chevron-right" />
-            ) : (
-              <>
-                <Icon name="chevron-left" />
-                收起侧栏
-              </>
-            )}
-          </Button>
+        <div className={sidebarCollapsed ? 'px-2 py-6' : 'px-4 py-6'}>
+          {!sidebarCollapsed && (
+            <p className="mb-3 px-4 text-xs font-medium text-muted-foreground">工作空间</p>
+          )}
+          <Navigation compact={sidebarCollapsed} />
+        </div>
+        <div className="mt-auto">
+          {!sidebarCollapsed && (
+            <img src="/mesh.svg" alt="" className="w-full opacity-70 dark:opacity-50" />
+          )}
+          <div className="border-t p-3">
+            <Button
+              variant="ghost"
+              className={cn(
+                'w-full text-muted-foreground',
+                !sidebarCollapsed && 'justify-start gap-3',
+              )}
+              onClick={toggleSidebar}
+              title={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+              aria-label={sidebarCollapsed ? '展开侧栏' : '收起侧栏'}
+            >
+              <Icon name="panel" className="size-[18px] shrink-0" />
+              {!sidebarCollapsed && '收起侧栏'}
+            </Button>
+          </div>
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between gap-3 border-b bg-card/80 px-4 backdrop-blur">
-          <div className="flex items-center gap-2">
-            <span className="text-sm font-medium text-muted-foreground">控制台</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            {/* 时区只影响展示；切换后页面用它重新格式化时间，不重新请求数据。 */}
-            <select
-              aria-label="展示时区"
-              value={timeZone}
-              onChange={(event) => setTimeZone(event.target.value)}
-              className="h-8 rounded-md border bg-background px-2 text-xs text-muted-foreground"
+      <div className="min-w-0 flex-1">
+        <header className="flex h-16 items-center justify-between gap-2 border-b bg-sidebar px-4 sm:px-6 xl:px-8 compact:h-14">
+          <div className="flex items-center gap-2 lg:hidden">
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label="打开导航"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen(true)}
+              className="-ml-2 md:hidden"
             >
-              <option value="Asia/Shanghai">Asia/Shanghai</option>
-              <option value="UTC">UTC</option>
-              <option value="America/New_York">America/New_York</option>
-            </select>
+              <Icon name="menu" className="size-5" />
+            </Button>
+            <Brand />
+          </div>
+          <div className="hidden md:block lg:hidden">
+            <Navigation horizontal />
+          </div>
+          <div className="hidden items-center gap-2.5 text-sm text-muted-foreground lg:flex">
+            <Link className="hover:text-primary" to="/">
+              控制台
+            </Link>
+            <Icon name="chevron-right" className="size-3.5" />
+            {isDetail && (
+              <>
+                <Link className="hover:text-primary" to="/channels">
+                  渠道
+                </Link>
+                <Icon name="chevron-right" className="size-3.5" />
+              </>
+            )}
+            <span className="font-medium text-foreground">
+              {isDetail ? '渠道详情' : current?.label}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1 text-muted-foreground sm:gap-3">
+            <div className="picker">
+              <Icon name="globe" className="pointer-events-none absolute left-2.5 size-[17px]" />
+              <select
+                aria-label="展示时区"
+                title={`展示时区：${timeZone}`}
+                value={timeZone}
+                onChange={(event) => setTimeZone(event.target.value)}
+                className="w-9 border-0 bg-transparent px-0 text-[13px] text-transparent hover:bg-muted sm:w-auto sm:pr-9 sm:pl-9 sm:text-muted-foreground"
+              >
+                {['Asia/Shanghai', 'UTC', 'America/New_York'].map((zone) => (
+                  <option className="bg-card text-foreground" key={zone}>
+                    {zone}
+                  </option>
+                ))}
+              </select>
+              <Icon name="chevron-down" className="hidden sm:block" />
+            </div>
+            <div className="h-5 border-l" />
             <Button
               variant="ghost"
               size="sm"
+              className="px-2"
               onClick={cycleTheme}
+              title={`切换主题（当前：${themeLabel(theme)}）`}
               aria-label={`主题：${themeLabel(theme)}`}
             >
-              <Icon name={themeIcon} />
-              <span className="hidden sm:inline">{themeLabel(theme)}</span>
+              <Icon name={themeIcon} className="size-[18px]" />
+              <span className="hidden lg:inline">{themeLabel(theme)}</span>
             </Button>
           </div>
         </header>
 
-        <nav className="flex gap-1 overflow-x-auto border-b bg-card px-3 py-2 lg:hidden">
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.end}
-              className={({ isActive }) =>
-                cn(
-                  'whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs',
-                  isActive
-                    ? 'bg-accent font-medium text-accent-foreground'
-                    : 'text-muted-foreground',
-                )
-              }
-            >
-              {item.label}
-            </NavLink>
-          ))}
-        </nav>
-
-        <main className="flex-1 p-4 sm:p-6">
-          <div className="mx-auto w-full max-w-[1600px] space-y-6">{children}</div>
+        <main className="mx-auto w-full max-w-[1600px] p-4 sm:px-6 sm:py-5 xl:px-8 compact:py-3 roomy:py-7">
+          {children}
         </main>
       </div>
+
+      <Dialog open={menuOpen} placement="left" title="控制台" onClose={() => setMenuOpen(false)}>
+        <Navigation onNavigate={() => setMenuOpen(false)} />
+      </Dialog>
     </div>
   )
 }
