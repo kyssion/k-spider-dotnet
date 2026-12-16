@@ -5,6 +5,8 @@ import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
+import { defaultDetail, splitExtra, mergeExtra } from './crawl'
+import { CrawlFields } from './CrawlFields'
 import { useAdapters, useWriteConfiguration } from './queries'
 
 /** 表单始终针对打开时的快照，刷新列表不会重置未提交字段。 */
@@ -213,8 +215,21 @@ function ChannelFields({
   const [status, setStatus] = useState(item?.status ?? 'paused')
   const [source, setSource] = useState(item?.sourceAdapter ?? sources[0]?.code ?? '')
   const [detail, setDetail] = useState(
-    item && item.detailAdapter !== item.sourceAdapter ? item.detailAdapter : '',
+    item
+      ? item.detailAdapter !== item.sourceAdapter
+        ? item.detailAdapter
+        : ''
+      : defaultDetail(source),
   )
+  const { rule, extra } = splitExtra(item?.extraJson ?? '{}')
+  const configured = !!defaultDetail(source)
+  const compatible = configured
+    ? details.filter((a) =>
+        source === 'stats.zxfb.list'
+          ? a.code === 'stats.zxfb.detail'
+          : ['web.html.detail', 'web.json.detail'].includes(a.code),
+      )
+    : details
   const sourceHelp = sources.find((option) => option.code === source)?.description
   const detailHelp = details.find((option) => option.code === detail)?.description
   return (
@@ -238,20 +253,26 @@ function ChannelFields({
         name="source"
         required
         value={source}
-        onChange={(e) => setSource(e.target.value)}
+        onChange={(e) => {
+          setSource(e.target.value)
+          setDetail(defaultDetail(e.target.value))
+        }}
       >
         {options(sources, item?.sourceAdapter)}
       </Select>
       <Select
         label="详情适配器"
         name="detail"
+        required={configured}
         value={detail}
         onChange={(e) => setDetail(e.target.value)}
       >
-        <option value="">沿用列表适配器</option>
+        {!configured && <option value="">沿用列表适配器</option>}
         {options(
-          details,
-          item?.detailAdapter === item?.sourceAdapter ? undefined : item?.detailAdapter,
+          compatible,
+          source === item?.sourceAdapter && item.detailAdapter !== item.sourceAdapter
+            ? item.detailAdapter
+            : undefined,
         )}
       </Select>
       {(sourceHelp || detailHelp) && (
@@ -260,6 +281,15 @@ function ChannelFields({
           {sourceHelp && <p className="mt-2 break-all whitespace-pre-wrap">列表 · {sourceHelp}</p>}
           {detailHelp && <p className="mt-2 break-all whitespace-pre-wrap">详情 · {detailHelp}</p>}
         </details>
+      )}
+      {configured && (
+        <CrawlFields
+          key={source}
+          source={source}
+          detail={detail}
+          legacy={source === item?.sourceAdapter}
+          initial={source === item?.sourceAdapter ? rule : undefined}
+        />
       )}
       <div className="grid grid-cols-2 gap-3">
         <Select label="写入模式" name="mode" defaultValue={item?.writeMode ?? 'overwrite'}>
@@ -322,13 +352,13 @@ function ChannelFields({
         hint="渠道启用且开启调度后才会定时建单"
       />
       <label className="block space-y-1.5">
-        扩展参数（JSON 对象）
+        其他扩展参数（JSON 对象）
         <textarea
           className="block w-full rounded-md border bg-background p-3 font-mono text-xs"
           rows={5}
           name="extra"
           required
-          defaultValue={item?.extraJson ?? '{}'}
+          defaultValue={extra}
         />
       </label>
       <p className="text-xs text-muted-foreground">凭据只填写引用名，请勿在扩展参数中保存密钥。</p>
@@ -361,15 +391,7 @@ function readChange(editor: Editor, data: FormData): ConfigurationWrite {
         sortNo: Number(field('sort')),
       },
     }
-  const extraJson = field('extra')
-  let extra: unknown
-  try {
-    extra = JSON.parse(extraJson)
-  } catch {
-    throw new Error('扩展参数不是有效的 JSON')
-  }
-  if (!extra || typeof extra !== 'object' || Array.isArray(extra))
-    throw new Error('扩展参数必须是 JSON 对象')
+  const extraJson = mergeExtra(field('extra'), data)
   const scheduleJson = JSON.stringify({
     enabled: data.has('enabled'),
     interval_seconds: Number(field('interval')) || undefined,

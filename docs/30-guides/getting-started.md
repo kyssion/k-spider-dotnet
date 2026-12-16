@@ -61,14 +61,28 @@ crawler 不监听 HTTP，启动时自动同步已编入的适配器。空清单�
 
 ## 采集国家统计局最新发布
 
-以下操作会访问公开站点并保存数据。使用独立联调库，先按上文启动两个服务和控制台。建议首次在 admin 终端设置 `K_SPIDER__Admin__Scheduler__DefaultBatchLimit=1` 后启动，限制首轮验证规模。非默认 gRPC 地址通过 crawler 终端的 `K_SPIDER__Crawler__AdminAddress` 指定。
+以下操作会访问公开站点并保存数据。使用独立联调库，先按上文启动两个服务和控制台。非默认 gRPC 地址通过 crawler 终端的 `K_SPIDER__Crawler__AdminAddress` 指定。
 
 1. 在「适配器」搜索“国家统计局”，核对列表和详情均有同一个在线节点支持。单独同步目录不会接单。
-2. 在「渠道」新建分类“国家统计局”，选中该分类并新建“最新发布”。列表选择 `stats.zxfb.list`，详情明确选择 `stats.zxfb.detail`。写入选“跳过重复”，扩展参数保持 `{}`。
+2. 在「渠道」新建分类“国家统计局”，选中该分类并新建“最新发布”。列表选择 `stats.zxfb.list`，详情选择 `stats.zxfb.detail`，点击“填入统计局预设”。将每轮批量上限设为 1，写入选“跳过重复”。确认表单显示有在线节点可执行。
 3. 将渠道状态设为“启用”，勾选“启用定时调度”，间隔填 3600 秒并保存。等待调度后从「任务」查看执行状态。
 4. 在渠道详情点“浏览资源”，打开有详情的条目，从“阅读内容”选择对应发布稿。可逐段阅读 HTML 原文或下载完整文件。验证结束后如需停止后续采集，在「渠道」暂停。
 
 范围和已验证边界见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。
+
+## 使用通用采集规则
+
+按 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」配置 crawler 的允许域名并重启节点。示例中保留统计局，并允许新浪滚动列表和财经详情。只添加实际需要的域名。
+
+```bash
+export K_SPIDER__Crawler__AllowedHosts__0=www.stats.gov.cn
+export K_SPIDER__Crawler__AllowedHosts__1=feed.mix.sina.com.cn
+export K_SPIDER__Crawler__AllowedHosts__2=finance.sina.com.cn
+```
+
+选择“通用 JSON 列表”和“通用 HTML 详情”。可按 [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 的 Mixed 示例配置，列表数组填 `$.result.data`，详情链接字段填 `url`，详情域名填 `finance.sina.com.cn`，正文选择器填 `#artibody`。该示例基于仓库内的历史响应，开启调度前需核对当前站点结构。
+
+如果本机网络把公开站点映射为 198.18.0.0/15，确认处于可信的透明代理环境后，可仅在启动 crawler 的终端设置 `K_SPIDER__Crawler__AllowFakeIp=true`。无需改变渠道 URL。
 
 ## 首次验证
 

@@ -10,6 +10,8 @@ import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { useChannel, useResumeChannel } from '../features/channels/queries'
 import { PauseChannelDialog } from '../features/channels/PauseChannelDialog'
+import { splitExtra, statsPreset } from '../features/channels/crawl'
+import { ExecutionHint } from '../features/channels/CrawlFields'
 import { scheduleSummary } from '../features/channels/schedule'
 import { formatJson } from '../lib/format'
 
@@ -38,6 +40,8 @@ export function ChannelDetailPage() {
   }
 
   const data = channel.data
+  const { rule } = splitExtra(data.extraJson)
+  const crawl = rule ?? (data.sourceAdapter === 'stats.zxfb.list' ? statsPreset : undefined)
 
   return (
     <div className="space-y-4 xl:space-y-5">
@@ -110,6 +114,26 @@ export function ChannelDetailPage() {
                 </Link>
               }
             />
+            {crawl && (
+              <>
+                <Info label="列表入口" value={<Mono>{crawl.list_url}</Mono>} />
+                <Info
+                  label="采集范围"
+                  value={`最多 ${crawl.max_pages ?? 1} 页 · ${crawl.batch_limit ? '每轮 ' + crawl.batch_limit + ' 条' : '默认批量'}`}
+                />
+                <Info
+                  label="任务分配"
+                  value={
+                    <ExecutionHint
+                      source={data.sourceAdapter}
+                      detail={data.detailAdapter}
+                      url={crawl.list_url}
+                      host={crawl.detail_host ?? ''}
+                    />
+                  }
+                />
+              </>
+            )}
             <Info label="写入模式" value={<Mono>{data.writeMode}</Mono>} />
             <Info label="调度间隔" value={scheduleSummary(data.scheduleJson)} />
             <Info

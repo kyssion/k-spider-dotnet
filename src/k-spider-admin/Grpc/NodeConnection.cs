@@ -26,6 +26,8 @@ public sealed class NodeConnection : IDisposable
     private readonly CancellationTokenSource _closed = new();
     private readonly TimeProvider _timeProvider;
     private readonly FrozenSet<string>? _adapterCodes;
+    private readonly uint _executionVersion;
+    private readonly FrozenSet<string>? _allowedHosts;
     private long _lastSeenUtcTicks;
     private int _runningTasks;
 
@@ -38,18 +40,24 @@ public sealed class NodeConnection : IDisposable
     /// <param name="writer">gRPC 下行写入器。</param>
     /// <param name="timeProvider">可测试时钟。</param>
     /// <param name="adapterCodes">本连接自报的不可变能力集，旧客户端未上报时为 null。</param>
+    /// <param name="executionVersion">节点支持的任务快照版本。</param>
+    /// <param name="allowedHosts">本次连接允许访问的精确域名。</param>
     public NodeConnection(
         Guid nodeId,
         string nodeType,
         string? deviceJson,
         IServerStreamWriter<GrpcScheduler.AdminMessage> writer,
         TimeProvider timeProvider,
-        FrozenSet<string>? adapterCodes = null)
+        FrozenSet<string>? adapterCodes = null,
+        uint executionVersion = 0,
+        FrozenSet<string>? allowedHosts = null)
     {
         NodeId = nodeId;
         NodeType = nodeType;
         DeviceJson = deviceJson;
         _adapterCodes = adapterCodes;
+        _executionVersion = executionVersion;
+        _allowedHosts = allowedHosts;
         _writer = writer;
         _timeProvider = timeProvider;
         Touch(0);
@@ -88,7 +96,7 @@ public sealed class NodeConnection : IDisposable
             NodeType,
             Volatile.Read(ref _runningTasks),
             new DateTimeOffset(new DateTime(ticks, DateTimeKind.Utc)),
-            _adapterCodes);
+            _adapterCodes, _executionVersion, _allowedHosts);
     }
 
     /// <summary>

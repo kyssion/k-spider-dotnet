@@ -56,8 +56,12 @@ public class SchedulerContractTests
         Assert.IsNotNull(empty.AdapterCapabilities);
         Assert.IsEmpty(empty.AdapterCapabilities.Codes);
         register.AdapterCapabilities.Codes.Add(["feed", "article"]);
+        register.AdapterCapabilities.ExecutionVersion = 1;
+        register.AdapterCapabilities.AllowedHosts.Add(["www.stats.gov.cn", "finance.sina.com.cn"]);
         var parsed = NodeMessage.Parser.ParseFrom(new NodeMessage { Register = register }.ToByteArray());
         Assert.AreEqual(register.AdapterCapabilities.Codes, parsed.Register.AdapterCapabilities.Codes);
+        Assert.AreEqual(1u, parsed.Register.AdapterCapabilities.ExecutionVersion);
+        Assert.AreEqual(register.AdapterCapabilities.AllowedHosts, parsed.Register.AdapterCapabilities.AllowedHosts);
     }
 
     [TestMethod]

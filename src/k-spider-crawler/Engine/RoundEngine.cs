@@ -1,3 +1,6 @@
+using System.Text.Json;
+using KSpider.Grpc.Execution;
+using KSpider.Crawler.Parser;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Kernel;
 using KSpider.Crawler.Repository;
@@ -10,11 +13,19 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     internal async Task RunAsync(Dispatch task, CancellationToken ct)
     {
         var round = await repository.LoadAsync(task, ct);
-        var (list, parser) = bindings.List(round);
-        var page = await gateway.GetAsync(list.Address, ct);
-        ct.ThrowIfCancellationRequested();
-        var rows = parser.ReadList(page);
-        await repository.SaveListAsync(round, list.KeyPrefix, rows, ct);
+        if (round.Crawl is { } rule)
+        {
+            var rows = await DiscoverAsync(round, rule, ct);
+            var prefix = round.Source == "stats.zxfb.list" ? "stats.zxfb" : "web";
+            await repository.SaveListAsync(round, prefix, rows, ct);
+        }
+        else
+        {
+            var (list, parser) = bindings.List(round);
+            var page = await gateway.GetAsync(list.Address, ct);
+            ct.ThrowIfCancellationRequested();
+            await repository.SaveListAsync(round, list.KeyPrefix, parser.ReadList(page), ct);
+        }
 
         // 存量待办也参与回填，避免列表滚动后丢失上轮中断的资源。
         long afterId = 0;
@@ -30,13 +41,9 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
 
             // 只向前推进，即使某条记录在长任务中到达重试时间，也留给下一轮。
             afterId = source.Id;
-            var (detail, validator) = bindings.Detail(source.Detail);
             try
             {
-                var address = detail.GetAddress(source.Raw);
-                var raw = await gateway.GetAsync(address, ct);
-                ct.ThrowIfCancellationRequested();
-                validator.ValidateDetail(raw);
+                var (address, raw) = await FetchDetailAsync(source, ct);
                 await repository.SaveDetailAsync(task, source, address, raw, ct);
             }
             catch (InvalidDataException ex)
@@ -58,6 +65,73 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
     }
 
+    /// <summary>统一按页面顺序去重。skip 需要先排除库内已有行，不能直接用批次上限截断发现列表。</summary>
+    private async Task<List<Listing>> DiscoverAsync(ChannelRound round, CrawlRule rule, CancellationToken ct)
+    {
+        var parser = bindings.Rules(round.Source);
+        bindings.Rules(round.Detail);
+        var rows = new List<Listing>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var bytes = 0;
+        var retained = 0;
+        for (var number = 1; number <= rule.MaxPages; number++)
+        {
+            var page = rule.Page(number);
+            var raw = await gateway.GetAsync(page, ct, rule);
+            bytes += raw.Length;
+            if (bytes > 32 * 1024 * 1024)
+            {
+                throw new InvalidDataException("列表响应累计超限");
+            }
+            var before = rows.Count;
+            foreach (var row in parser.Read(raw, rule, page))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (seen.Add(row.Address.AbsoluteUri))
+                {
+                    // 嵌套 HTML 条目可能重复包含同一段页面，另行限制实际保留的字节数。
+                    retained += row.Raw.Length;
+                    if (retained > 32 * 1024 * 1024)
+                    {
+                        throw new InvalidDataException("列表条目累计超限");
+                    }
+                    rows.Add(row);
+                    if (rows.Count == 10000 || round.Mode != "skip" && rows.Count == round.Limit)
+                    {
+                        return rows;
+                    }
+                }
+            }
+            if (rows.Count == before)
+            {
+                break;
+            }
+        }
+        return rows.Count == 0 ? throw new InvalidDataException("列表未发现允许的资源") : rows;
+    }
+
+    /// <summary>重试时按发现页和资源快照解析，保留之前的详情格式及目标域名限制。</summary>
+    private async Task<(Uri Address, byte[] Raw)> FetchDetailAsync(Resource source, CancellationToken ct)
+    {
+        if (source.RuleJson is null)
+        {
+            var (detail, validator) = bindings.Detail(source.Detail);
+            var target = detail.GetAddress(source.Raw);
+            var body = await gateway.GetAsync(target, ct);
+            ct.ThrowIfCancellationRequested();
+            validator.ValidateDetail(body);
+            return (target, body);
+        }
+        var rule = JsonSerializer.Deserialize<CrawlRule>(source.RuleJson, ChannelExecution.Json)
+            ?? throw new InvalidOperationException("资源规则无效");
+        new ChannelExecution(ChannelExecution.CurrentVersion, source.Source, source.Detail, source.Mode, rule).Validate();
+        var address = bindings.Rules(source.Source).Resolve(source.Raw, rule);
+        var raw = await gateway.GetAsync(address, ct, rule);
+        ct.ThrowIfCancellationRequested();
+        bindings.Rules(source.Detail).Validate(raw, rule.DetailPath);
+        return (address, raw);
+    }
+
     /// <summary>对外错误只包含阶段和状态码，避免响应、请求参数或数据库连接信息进入日志。</summary>
     internal static string Describe(Exception ex) => ex switch
     {
@@ -65,7 +139,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         HttpRequestException => "来源连接异常、响应超限或冷却中",
         InvalidDataException => "页面缺失或内容无效",
         KDbException => "数据库操作失败",
-        InvalidOperationException => "渠道、任务或适配器配置不可用",
+        InvalidOperationException or FormatException or JsonException => "渠道、任务或适配器配置不可用",
         _ => "采集执行异常",
     };
 }

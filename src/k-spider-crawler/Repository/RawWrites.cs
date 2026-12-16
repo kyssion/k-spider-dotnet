@@ -1,3 +1,5 @@
+using System.Text.Json;
+using KSpider.Grpc.Execution;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Parser;
 using LinqToDB.Data;
@@ -5,7 +7,8 @@ using LinqToDB.Data;
 namespace KSpider.Crawler.Repository;
 
 /// <summary>详情始终依赖资源行的快照，避免配置调整改变已入库资源的写入语义。</summary>
-internal sealed record Resource(long Id, long ChannelId, string Key, string Detail, string Mode, byte[] Raw);
+internal sealed record Resource(long Id, long ChannelId, string Key, string Detail, string Mode, byte[] Raw,
+    string Source, string? RuleJson);
 
 internal sealed partial class RoundRepository
 {
@@ -14,9 +17,9 @@ internal sealed partial class RoundRepository
     {
         const string insert = """
             INSERT INTO data_source AS current_row
-                (channel_id,record_key,adapter,raw,detail_adapter,write_mode,update_time)
-            SELECT @channel,incoming.key,@source,incoming.raw,@detail,@mode,now()
-            FROM unnest(@keys::text[],@payloads::bytea[]) WITH ORDINALITY AS incoming(key,raw,pos)
+                (channel_id,record_key,adapter,raw,detail_adapter,write_mode,extra,update_time)
+            SELECT @channel,incoming.key,@source,incoming.raw,@detail,@mode,incoming.snapshot::jsonb,now()
+            FROM unnest(@keys::text[],@payloads::bytea[],@extras::text[]) WITH ORDINALITY AS incoming(key,raw,snapshot,pos)
             WHERE (@mode<>'append' OR incoming.pos<=@limit)
               AND (@mode='overwrite' OR NOT EXISTS (
                 SELECT 1 FROM data_source s WHERE s.channel_id=@channel AND s.record_key=incoming.key))
@@ -27,16 +30,24 @@ internal sealed partial class RoundRepository
             ON CONFLICT (channel_id,record_key) DO UPDATE SET
               raw=excluded.raw, adapter=excluded.adapter, detail_adapter=excluded.detail_adapter,
               write_mode=excluded.write_mode, update_time=now(),
+              extra=(current_row.extra-'crawl') || excluded.extra,
               exec_status=CASE WHEN current_row.exec_status='failed' THEN 'failed' ELSE 'pending' END
             """;
         var sql = insert + " " + Conflict(round.Mode, overwrite);
         var keys = rows.Select(row => round.Key(prefix, row.Address)).ToArray();
         var payloads = rows.Select(row => row.Raw).ToArray();
+        // 保留实际发现页作为相对链接基址。每页只生成一次 JSON，避免重复序列化大批条目。
+        var extras = rows.Select(row => row.Page?.AbsoluteUri ?? "").Distinct().ToDictionary(page => page,
+            page => round.Crawl is null ? "{}" : JsonSerializer.Serialize(new
+            {
+                crawl = round.Crawl with { ListUrl = page.Length > 0 ? page : round.Crawl.ListUrl },
+            }, ChannelExecution.Json));
+        var snapshots = rows.Select(row => extras[row.Page?.AbsoluteUri ?? ""]).ToArray();
         return BatchAsync(round.Dispatch, db => db.ExecuteAsync(sql, ct,
             new DataParameter("channel", round.ChannelId), new DataParameter("source", round.Source),
             new DataParameter("detail", round.Detail), new DataParameter("mode", round.Mode),
             new DataParameter("keys", keys), new DataParameter("payloads", payloads),
-            new DataParameter("limit", round.Limit)), ct);
+            new DataParameter("extras", snapshots), new DataParameter("limit", round.Limit)), ct);
     }
 
     private static string Conflict(string mode, string overwrite) => mode switch
@@ -57,12 +68,13 @@ internal sealed partial class RoundRepository
               AND (exec_status IN ('pending','running') OR
                 (exec_status='failed' AND COALESCE((extra->>'next_retry_at')::timestamptz,now())<=now()))
               ORDER BY id LIMIT 1 FOR UPDATE)
-            RETURNING id,channel_id,record_key,detail_adapter,write_mode,raw
+            RETURNING id,channel_id,record_key,detail_adapter,write_mode,raw,adapter,(extra->'crawl')::text
             """;
         return BatchAsync(round.Dispatch, async db =>
         {
             var rows = await db.QueryToListAsync(reader => new Resource(reader.GetInt64(0), reader.GetInt64(1),
-                reader.GetString(2), reader.GetString(3), reader.GetString(4), (byte[])reader.GetValue(5)),
+                reader.GetString(2), reader.GetString(3), reader.GetString(4), (byte[])reader.GetValue(5),
+                reader.GetString(6), reader.IsDBNull(7) ? null : reader.GetString(7)),
                 sql, ct, new DataParameter("channel", round.ChannelId), new DataParameter("afterId", afterId));
             return rows.SingleOrDefault();
         }, ct);

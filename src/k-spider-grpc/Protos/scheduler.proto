@@ -32,12 +32,15 @@ message Register {
   string node_id = 1;
   string node_type = 2;
   string device_json = 3;
-  // 省略表示未上报，空消息表示明确没有适配器。仅用于目录展示。
+  // 省略表示未上报，空消息表示明确没有适配器。新任务需要匹配执行能力。
   AdapterCapabilities adapter_capabilities = 4;
 }
 
 message AdapterCapabilities {
   repeated string codes = 1;
+  // 0 表示只支持旧任务。域名为当前部署允许访问的精确主机名。
+  uint32 execution_version = 2;
+  repeated string allowed_hosts = 3;
 }
 
 message RegisterAck {

@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using System.Net;
+using KSpider.Grpc.Execution;
 
 namespace KSpider.Crawler.Kernel;
 
 /// <summary>一个宿主内同一主机共用排队、间隔与冷却，失败时不切换身份或重试跳转。</summary>
-internal sealed class HttpGateway(HttpClient client, TimeProvider clock) : IDisposable
+internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDomains? domains = null) : IDisposable
 {
+    private readonly CrawlDomains _domains = domains ?? new();
     private const int MaxBytes = 8 * 1024 * 1024;
     private readonly ConcurrentDictionary<string, HostGate> _hosts = new(StringComparer.OrdinalIgnoreCase);
 
@@ -17,9 +19,11 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock) : IDisp
         public void Dispose() => Mutex.Dispose();
     }
 
-    internal static HttpClient CreateClient() => new(new SocketsHttpHandler
+    internal static HttpClient CreateClient(CrawlDomains domains) => new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
+        UseProxy = false,
+        ConnectCallback = domains.ConnectAsync,
         UseCookies = false,
         AutomaticDecompression = DecompressionMethods.All,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
@@ -29,8 +33,12 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock) : IDisp
         MaxResponseContentBufferSize = MaxBytes,
     };
 
-    internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct)
+    internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct, CrawlRule? rule = null)
     {
+        if (!CrawlRule.IsPublicUrl(address) || !_domains.Hosts.Contains(address.Host))
+        {
+            throw new InvalidOperationException("当前节点未允许该请求地址");
+        }
         var gate = _hosts.GetOrAdd(address.Host, static _ => new HostGate());
         await gate.Mutex.WaitAsync(ct);
         try
@@ -45,8 +53,11 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock) : IDisp
                 await Task.Delay(wait, clock, ct);
             }
             ct.ThrowIfCancellationRequested();
-            gate.Next = clock.GetUtcNow().AddSeconds(1);
-            using var response = await client.GetAsync(address, ct);
+            gate.Next = clock.GetUtcNow().AddMilliseconds(rule?.IntervalMs ?? 1000);
+            // 本机排队和冷却不计入渠道请求超时。
+            using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            request.CancelAfter(TimeSpan.FromSeconds(rule?.TimeoutSeconds ?? 30));
+            using var response = await client.GetAsync(address, request.Token);
             if (response.StatusCode != HttpStatusCode.OK)
             {
                 var retry = response.Headers.RetryAfter;

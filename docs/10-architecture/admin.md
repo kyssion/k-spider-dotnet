@@ -56,7 +56,7 @@ k-spider-admin/
 ### 调度
 
 `SchedulerLoop` 周期读取 active 渠道，解析 `channel.schedule`（当前实现只支持 `enabled` + `interval_seconds`，
-未知键失败），按最近运行时间判断到期；选在线 crawler 节点后创建 `sys_task`（`pushing` + 新 token）并下发
+未知键失败），按最近运行时间判断到期；按 [distributed.md](distributed.md)「渠道任务执行配置」选择在线 crawler 节点后创建 `sys_task`（`pushing` + 新 token）并下发
 `task_dispatch`。下发成功置 `pushed`，失败置 `push_failed`；同渠道互斥由内存 guard 承担，启动时从非终态任务恢复。到期时若互斥仍被占用，复核原任务是否已终结或已被终态清理，补偿断线丢失的完成通知。
 
 ### 对账与节点判死
@@ -104,16 +104,18 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 
 统计局渠道复用下述目录与配置接口，采集任务边界见 [distributed.md](distributed.md)「首条渠道执行边界」。
 
-`GET /api/crawler-adapters/catalog` 提供只读视图。响应 `items` 数组按类型与编码排序，每项包含 code、name、type、parserCode、description（可空，包含参数说明）、updateTime、channels（id、channelName、asSource、asDetail）和 supportingNodeIds。相同渠道在两个角色引用同一编码时合并。顶层 onlineCount、reportedCount 分别统计在线和已报告的 crawler。节点信息按 [distributed.md](distributed.md)「节点适配器能力」聚合，无能力时仍可查看历史条目。渠道选项接口保留原字段并附带 description。目录无写端点。
+`GET /api/crawler-adapters/catalog` 提供只读视图。响应 `items` 数组按类型与编码排序，每项包含 code、name、type、parserCode、description（可空，包含参数说明）、updateTime、channels（id、channelName、asSource、asDetail）和 supportingNodeIds。相同渠道在两个角色引用同一编码时合并。顶层 onlineCount、reportedCount 分别统计在线和已报告的 crawler。节点信息按 [distributed.md](distributed.md)「节点适配器能力」聚合，无能力时仍可查看历史条目。渠道选项接口保留原字段并附带 description。目录无写端点。附加的 executionNodes 提供在线节点 nodeId、executionVersion 和 allowedHosts，供配置时检查同一节点能否执行。
 
 ### 配置维护
+
+渠道配置保存和任务规划共用 [crawler.md](crawler.md)「渠道采集规则」校验。无节点时可先保存，无效规则返回 validation。
 
 [0015-channel-configuration-and-reading.md](../20-adr/0015-channel-configuration-and-reading.md) 扩展既有查询与启停。以下路径以 `/api` 为前缀，沿用匿名边界，仅在隔离环境开放。
 
 - `GET /crawler-adapters` 返回目录数组（code、name、type）；列表选 source，详情选 detail 或与列表同码。原有未登记编码允许原位保留。
 - `/channel-categories` 与 `/channels` 集合 POST 新增，成员 `/{id}` PUT 完整更新、DELETE 删除。新增返回 201 和 `{id}`，其他写入成功返回 204。两个集合都支持 GET，分类返回树节点数组，渠道返回分页。GET `/{id}` 按主键读取单项。
 - 分类输入 parentId（根为 null）、name（非空单段）、sortNo（整数）、status（active / disabled）。服务端接管 path，新建或改名取名称为路径段，移动沿用原段，事务内更新后代路径。分类状态仅作组织标记。只删无子分类且无渠道的分类。
-- 渠道输入 categoryId、channelName、sourceAdapter、detailAdapter、writeMode、retentionDays、status、scheduleJson、extraJson，字段与查询同名，JSON 均为对象文本。调度沿用本文「调度」，扩展参数只存凭据引用。新建为 active / paused，退役经 PUT 设置 retired，不能重新编辑。只删无资源、无现存任务引用的渠道。既有暂停、恢复与编辑退役互斥。
+- 渠道输入 categoryId、channelName、sourceAdapter、detailAdapter、writeMode、retentionDays、status、scheduleJson、extraJson，字段与查询同名，JSON 均为对象文本。调度沿用本文「调度」，扩展参数中的凭据仅允许引用，采集规则不得含密钥。新建为 active / paused，退役经 PUT 设置 retired，不能重新编辑。只删无资源、无现存任务引用的渠道。既有暂停、恢复与编辑退役互斥。
 - 输入不合法返回 400 validation，目标不存在返回 404 not_found，路径或同类渠道重名、成环、关联冲突与退役后修改返回 409 conflict。错误沿用 ApiError；不回显请求体。
 
 ## 配置

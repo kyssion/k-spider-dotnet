@@ -1,3 +1,5 @@
+using KSpider.Grpc.Execution;
+
 namespace KSpider.Admin.Tasks.Abstractions;
 
 /// <summary>
@@ -7,11 +9,13 @@ namespace KSpider.Admin.Tasks.Abstractions;
 /// <param name="TaskType">任务类型。</param>
 /// <param name="TaskDetailJson">任务包 JSON。</param>
 /// <param name="DispatchToken">派发 token。</param>
+/// <param name="Execution">选点时使用的能力要求，只用于发送前核对最新连接。</param>
 public sealed record DispatchRequest(
     long TaskId,
     string TaskType,
     string TaskDetailJson,
-    DispatchToken DispatchToken);
+    DispatchToken DispatchToken,
+    ChannelExecution? Execution = null);
 
 /// <summary>
 ///     一次取消请求。

@@ -8,7 +8,7 @@
 
 ## 定位与职责
 
-admin 是中央调度器与集群维护工具，crawler 是执行节点。admin 读 `channel.schedule` 规划渠道轮任务包并按节点负载派发；crawler 只执行收到的任务包，不自行发现渠道、不自行定时。调度现场全在库（`sys_node` / `sys_task`），admin 重启后靠节点重连与对账恢复。
+admin 是中央调度器与集群维护工具，crawler 是执行节点。admin 读 `channel.schedule` 规划渠道轮任务包并按执行能力和负载派发；crawler 只执行收到的任务包，不自行发现渠道、不自行定时。调度现场全在库（`sys_node` / `sys_task`），admin 重启后靠节点重连与对账恢复。
 
 设计取舍：admin 单机 + 自动重启优先于主从；节点即牲口，无本地持久状态，随时可杀可换；不做优雅下线（draining），异常退出靠任务重派收敛。process 将来以 `node_type='process'` 接入同一套节点与任务机制。
 
@@ -73,7 +73,7 @@ WHERE id=@task
 
 ### 派发
 
-admin 读 `channel.schedule` 生成渠道轮任务包 → 按心跳负载快照选节点（简单均衡）→ 落 `sys_task`（`pushing` + 新 token）→ 流上 `task_dispatch` → 成功置 `pushed`，失败置 `push_failed`。同一渠道同一时刻只派发一个任务（admin 内存互斥 + 重启后从非终态恢复互斥映射）；同源站跨渠道的 QPS 叠加由 crawler 的 host 级限流兜底。
+admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任务执行配置」选节点→ 落 `sys_task`（`pushing` + 新 token）→ 流上 `task_dispatch` → 成功置 `pushed`，失败置 `push_failed`。同一渠道同一时刻只派发一个任务（admin 内存互斥 + 重启后从非终态恢复互斥映射）；同源站跨渠道的 QPS 叠加由 crawler 的 host 级限流兜底。
 
 调度首次建单在同一条 SQL 中锁定并复核渠道仍为 active，防止配置删除、退役或暂停成功后按旧快照建单。已建任务的处理规则不变。
 
@@ -127,7 +127,13 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 按 [0016-adapter-registry.md](../20-adr/0016-adapter-registry.md) 扩展 Register，其他草案范围维持原状。第 4 字段 `adapter_capabilities` 为可选消息，包含第 1 字段 `repeated string codes`。省略表示未报告，显式空消息表示没有适配器。只接受 crawler 声明，重复、空白或带首尾空白的编码返回 InvalidArgument。编码按大小写精确匹配。
 
-能力仅存于当前连接，重连整份替换，下线即失效。只统计 admin 内存中在线的 crawler。存在匹配即显示支持节点；没有匹配时分别区分零在线、仍有节点未报告、所有节点均已报告且不支持。能力不参与派发、重派或存储镜像。
+能力仅存于当前连接，重连整份替换，下线即失效。只统计 admin 内存中在线的 crawler。存在匹配即显示支持节点；没有匹配时分别区分零在线、仍有节点未报告、所有节点均已报告且不支持。能力不写入节点表。依据 [0018-channel-execution.md](../20-adr/0018-channel-execution.md)，AdapterCapabilities 增加第 2 字段 `uint32 execution_version` 与第 3 字段 `repeated string allowed_hosts`。版本 0 表示不能读取新任务快照。
+
+### 渠道任务执行配置
+
+新任务在 `task_detail.execution` 写入 version（1）、source_adapter、detail_adapter、write_mode 及可选 crawl（见 [crawler.md](crawler.md)「渠道采集规则」），batch_limit 为本次实际上限。其他扩展字段不随任务分发。建立任务时复核渠道更新时间。任务重派沿用已保存的 JSON，不重新读取渠道参数，crawler 只复核渠道状态、归属及代次。
+
+首次派发和重派要求同一在线节点声明对应执行版本、两种适配器及所需域名。筛选后仍按运行任务数、节点 ID 排序。无匹配则等待，首次不建空单，重派不消耗额度。重派仍排除先前失败的节点，发送前复核当前连接。原有无 execution 的存量任务走原选点和渠道读取路径。
 
 ### 监听端点
 

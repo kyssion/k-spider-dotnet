@@ -1,3 +1,4 @@
+using KSpider.Grpc.Execution;
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using KSpider.Admin.Tasks;
@@ -32,13 +33,17 @@ public sealed class NodeConnectionRegistry(TimeProvider timeProvider) : INodeDir
     /// <param name="deviceJson">节点自报硬件 JSON，可为空。</param>
     /// <param name="writer">当前 gRPC 流的下行写入器。</param>
     /// <param name="adapterCodes">未报告为 null；旧连接被替换前先校验新连接的能力。</param>
+    /// <param name="executionVersion">节点支持的任务快照版本。</param>
+    /// <param name="allowedHosts">本次连接允许访问的精确域名。</param>
     /// <returns>新建立的连接对象。</returns>
     public NodeConnection Register(
         Guid nodeId,
         string nodeType,
         string? deviceJson,
         IServerStreamWriter<GrpcScheduler.AdminMessage> writer,
-        IReadOnlyCollection<string>? adapterCodes = null)
+        IReadOnlyCollection<string>? adapterCodes = null,
+        uint executionVersion = 0,
+        IReadOnlyCollection<string>? allowedHosts = null)
     {
         FrozenSet<string>? capabilities = null;
         if (adapterCodes is not null)
@@ -51,7 +56,13 @@ public sealed class NodeConnectionRegistry(TimeProvider timeProvider) : INodeDir
             }
         }
 
-        var connection = new NodeConnection(nodeId, nodeType, deviceJson, writer, timeProvider, capabilities);
+        var hosts = allowedHosts?.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        if ((executionVersion > 0 && capabilities is null) || hosts?.Any(host => !CrawlRule.IsDomain(host)) == true)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "执行能力缺少适配器或包含无效域名"));
+        }
+        var connection = new NodeConnection(nodeId, nodeType, deviceJson, writer, timeProvider, capabilities,
+            executionVersion, hosts);
 
         while (true)
         {

@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.RegularExpressions;
 using HtmlAgilityPack;
 using KSpider.Crawler.Adapter;
@@ -6,7 +5,7 @@ using KSpider.Crawler.Adapter;
 namespace KSpider.Crawler.Parser;
 
 /// <summary>原始条目与规范链接只在本轮配对，资源表不重复存储解析产物。</summary>
-internal sealed record Listing(Uri Address, byte[] Raw);
+internal sealed record Listing(Uri Address, byte[] Raw, Uri? Page = null);
 
 internal interface IListParser : ICrawlerParser
 {
@@ -20,28 +19,21 @@ internal interface IDetailParser : ICrawlerParser
 
 /// <summary>只解释站点结构和链接，保留统计数据、格式与业务时间供后续消费方使用。</summary>
 [CrawlerParser(Code)]
-internal sealed partial class ReleaseParser : IListParser, IDetailParser
+internal sealed partial class ReleaseParser : HtmlRuleParser, IListParser, IDetailParser
 {
-    internal const string Code = "stats.zxfb.html";
-    private static readonly UTF8Encoding Utf8 = new(false, true);
+    internal new const string Code = "stats.zxfb.html";
 
     // 站内相对路径和完整地址最终都必须是同一栏目下的静态稿件。
     [GeneratedRegex(@"\A/sj/zxfb/[0-9]{6}/t[0-9]{8}_[0-9]+\.html\z")]
     private static partial Regex ArticlePath();
 
-    private static HtmlNode Parse(byte[] raw)
-    {
-        var document = new HtmlDocument();
-        try
-        {
-            document.LoadHtml(Utf8.GetString(raw));
-            return document.DocumentNode;
-        }
-        catch (DecoderFallbackException exception)
-        {
-            throw new InvalidDataException("发布页不是有效的 UTF-8", exception);
-        }
-    }
+    // 显式规则也只能选择本站同栏稿件，并沿用去查询参数的历史键。
+    protected override Uri? Normalize(Uri address) => Canonical(address);
+
+    private static Uri? Canonical(Uri address) =>
+        address.Scheme == Uri.UriSchemeHttps && address.IsDefaultPort && address.UserInfo.Length == 0 &&
+        address.Host == ReleaseList.Home.Host && ArticlePath().IsMatch(address.AbsolutePath)
+            ? new Uri(ReleaseList.Home, address.AbsolutePath) : null;
 
     private static Uri? Target(HtmlNode item)
     {
@@ -49,11 +41,9 @@ internal sealed partial class ReleaseParser : IListParser, IDetailParser
         {
             var href = anchor.GetAttributeValue("href", "");
             if (Uri.TryCreate(ReleaseList.Home, href, out var target) &&
-                target.Scheme == Uri.UriSchemeHttps && target.IsDefaultPort &&
-                target.UserInfo.Length == 0 && target.Host == ReleaseList.Home.Host &&
-                ArticlePath().IsMatch(target.AbsolutePath))
+                Canonical(target) is { } article)
             {
-                return new Uri(ReleaseList.Home, target.AbsolutePath);
+                return article;
             }
         }
         return null;
@@ -80,14 +70,6 @@ internal sealed partial class ReleaseParser : IListParser, IDetailParser
         return rows.Count == 0 ? throw new InvalidDataException("列表未找到可识别的发布稿") : rows;
     }
 
-    public void ValidateDetail(byte[] html)
-    {
-        var bodies = Parse(html).Descendants("div").Where(node => node.HasClass("trs_editor_view"));
-        if (!bodies.Any(body => body.Descendants("#text").Any(text =>
-                text.ParentNode.Name is not ("style" or "script") &&
-                !string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(text.InnerText)))))
-        {
-            throw new InvalidDataException("发布稿缺少正文，未保存详情");
-        }
-    }
+    /// <summary>兼容旧入口，正文检查与配置预设共用相同约束。</summary>
+    public void ValidateDetail(byte[] html) => Validate(html, "div.trs_editor_view");
 }

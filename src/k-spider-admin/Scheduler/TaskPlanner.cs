@@ -1,3 +1,4 @@
+using KSpider.Grpc.Execution;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
 using Microsoft.Extensions.Options;
@@ -9,7 +10,7 @@ namespace KSpider.Admin.Scheduler;
 /// </summary>
 /// <remarks>
 ///     当前只生成列表轮；详情回填轮与平台任务随 crawler/process 实现补入。
-///     batch_limit 暂用全局默认值，渠道级覆盖在 channel.extra 键表定稿后接入。
+///     仅冻结执行所需参数，避免把渠道的其他扩展分发给节点。
 /// </remarks>
 /// <param name="options">调度配置。</param>
 public sealed class TaskPlanner(IOptions<SchedulerOptions> options)
@@ -23,11 +24,13 @@ public sealed class TaskPlanner(IOptions<SchedulerOptions> options)
     /// <returns>可直接交给 admin 任务生命周期创建的任务计划。</returns>
     public TaskPlan CreateListRound(ChannelRecord channel)
     {
+        var execution = ChannelExecution.FromChannel(channel.SourceAdapter, channel.DetailAdapter,
+            channel.WriteMode, channel.ExtraJson);
         var detail = new TaskDetail(
             channel.Id,
             RoundTypes.List,
-            _options.DefaultBatchLimit);
+            execution.Crawl?.BatchLimit ?? _options.DefaultBatchLimit, Execution: execution);
 
-        return new TaskPlan(channel.Id, TaskTypes.ChannelRound, detail);
+        return new TaskPlan(channel.Id, TaskTypes.ChannelRound, detail, channel.UpdateTime);
     }
 }

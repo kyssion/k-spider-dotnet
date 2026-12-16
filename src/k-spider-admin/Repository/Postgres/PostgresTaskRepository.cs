@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using System.Text;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Exceptions;
@@ -40,7 +41,8 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             INSERT INTO sys_task (node_id, task_type, task_detail, status, extra)
             SELECT @nodeId::uuid, @taskType::text, @taskDetail::jsonb, @status::text, @extra::jsonb
             WHERE @channelId::bigint IS NULL OR EXISTS (
-                SELECT 1 FROM channel WHERE id=@channelId AND status='active' FOR SHARE
+                SELECT 1 FROM channel WHERE id=@channelId AND status='active'
+                  AND (@expected::timestamptz IS NULL OR update_time=@expected::timestamptz) FOR SHARE
             )
             RETURNING id, node_id, task_type, task_detail::text AS task_detail, status, extra::text AS extra, create_time, update_time
             """;
@@ -56,7 +58,9 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 Parameter("taskDetail", insert.TaskDetailJson),
                 Parameter("status", insert.Status),
                 Parameter("extra", insert.ExtraJson),
-                Parameter("channelId", insert.RequiredChannelId));
+                Parameter("channelId", insert.RequiredChannelId),
+                // 跨驱动传递完整 UTC 微秒，避免默认 timestamp 绑定受会话时区或精度影响。
+                Parameter("expected", insert.RequiredChannelUpdateTime?.ToString("O", CultureInfo.InvariantCulture)));
 
             return rows.Count > 0
                 ? rows[0]
@@ -227,7 +231,6 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             UPDATE sys_task
             SET node_id=@nodeId::uuid,
                 status='pushing',
-                task_detail=@taskDetail::jsonb,
                 update_time=now(),
                 extra = (extra - 'dispatch_token' - 'last_error') ||
                         jsonb_build_object(
@@ -235,6 +238,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                             'fail_count', COALESCE((extra->>'fail_count')::int, 0) + 1,
                             'redispatched_at', to_jsonb(now()))
             WHERE id=@id::bigint
+              AND task_detail=@taskDetail::jsonb
               AND status IN ({NonTerminalStatuses})
             """;
 

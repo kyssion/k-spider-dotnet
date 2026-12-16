@@ -1,3 +1,4 @@
+using KSpider.Grpc.Execution;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Parser;
 using KSpider.Crawler.Common;
@@ -9,7 +10,7 @@ internal sealed record Dispatch(long Id, Guid Node, string Token);
 
 /// <summary>取自持久任务和渠道的一次配置快照。重派后创建时间保持不变。</summary>
 internal sealed record ChannelRound(Dispatch Dispatch, DateTime Created, long ChannelId, int Limit,
-    string Source, string Detail, string Mode)
+    string Source, string Detail, string Mode, CrawlRule? Crawl = null)
 {
     /// <summary>同一轮的所有条目共用任务窗口，重派不引入新的采样时间。</summary>
     internal string Key(string prefix, Uri address)
@@ -24,6 +25,11 @@ internal sealed record ChannelRound(Dispatch Dispatch, DateTime Created, long Ch
 /// <summary>按代码目录同时验证请求端点和解析器，避免错配时先写入不能回填的资源。</summary>
 internal sealed class ChannelBindings(AdapterRegistry registry)
 {
+    /// <summary>规则按列表、详情角色独立选择解析器，支持两页使用不同格式。</summary>
+    internal RuleParser Rules(string code) =>
+        Activator.CreateInstance(registry.Resolve(code).Parser) as RuleParser
+        ?? throw new InvalidOperationException("适配器不支持声明式规则");
+
     internal (IListEndpoint Endpoint, IListParser Parser) List(ChannelRound round)
     {
         var binding = registry.Resolve(round.Source);

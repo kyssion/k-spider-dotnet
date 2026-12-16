@@ -2,7 +2,7 @@ using KSpider.Crawler.Parser;
 
 namespace KSpider.Crawler.Adapter;
 
-/// <summary>引擎只使用适配器提供的固定入口，渠道参数不能直接指定请求地址。</summary>
+/// <summary>兼容无采集规则的渠道，使用适配器提供的默认入口。</summary>
 internal interface IListEndpoint : ISourceAdapter
 {
     Uri Address { get; }
@@ -19,7 +19,7 @@ internal interface IDetailEndpoint : IDetailAdapter
 /// <summary>只轮询最新发布首页，不推算翻页地址或历史路径。</summary>
 [CrawlerAdapter(Code = "stats.zxfb.list", Type = AdapterType.Source, Name = "国家统计局 · 最新发布列表",
     ParserCode = ReleaseParser.Code, Description = "采集国家统计局最新发布首页的稿件链接。",
-    ParameterHelp = "搭配 stats.zxfb.detail，扩展参数填 {}，建议每小时采集一次，写入模式选 skip。")]
+    ParameterHelp = "搭配 stats.zxfb.detail，支持统计局预设。省略规则时使用首页，建议每小时采集一次，写入模式选 skip。")]
 internal sealed class ReleaseList : IListEndpoint
 {
     internal static readonly Uri Home = new("https://www.stats.gov.cn/sj/zxfb/");

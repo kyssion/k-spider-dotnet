@@ -1,4 +1,5 @@
 using System.Globalization;
+using KSpider.Grpc.Execution;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Tasks.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -48,7 +49,7 @@ public sealed class GrpcNodeDispatcher(
             },
         };
 
-        return SendAsync(nodeId, message, "task_dispatch", cancellationToken);
+        return SendAsync(nodeId, message, "task_dispatch", cancellationToken, request.Execution);
     }
 
     /// <summary>
@@ -102,9 +103,11 @@ public sealed class GrpcNodeDispatcher(
         Guid nodeId,
         GrpcScheduler.AdminMessage message,
         string messageType,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ChannelExecution? execution = null)
     {
-        if (!registry.TryGetConnection(nodeId, out var connection))
+        if (!registry.TryGetConnection(nodeId, out var connection) ||
+            (execution is not null && !connection.Snapshot().CanExecute(execution)))
         {
             // 节点不在线不是异常：调用方会把任务置为 push_failed 或等待下一轮对账。
             return false;

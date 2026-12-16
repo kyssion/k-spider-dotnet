@@ -217,3 +217,93 @@ test('资源列表区分加载失败和空数据，重试沿用筛选', async ({
   await expect(page.getByText('暂无资源')).toBeVisible()
   expect(calls).toBe(2)
 })
+
+test('配置 JSON 分页与 HTML 详情，按同一节点匹配能力', async ({ page }) => {
+  await directory(page)
+  const options = [
+    { code: 'web.json.list', type: 'source', name: 'JSON 列表' },
+    { code: 'web.json.detail', type: 'detail', name: 'JSON 详情' },
+    { code: 'web.html.detail', type: 'detail', name: 'HTML 详情' },
+  ]
+  await page.route('**/api/crawler-adapters', (route) => route.fulfill({ json: options }))
+  await page.route('**/api/crawler-adapters/catalog', (route) =>
+    route.fulfill({
+      json: {
+        onlineCount: 2,
+        reportedCount: 2,
+        items: options.map((item) => ({
+          ...item,
+          supportingNodeIds: item.type === 'source' ? ['a', 'b'] : ['a'],
+        })),
+        executionNodes: [
+          {
+            nodeId: 'a',
+            executionVersion: 1,
+            allowedHosts: ['feed.example.org', 'news.example.org'],
+          },
+          {
+            nodeId: 'b',
+            executionVersion: 1,
+            allowedHosts: ['feed.example.org', 'other.example.org'],
+          },
+        ],
+      },
+    }),
+  )
+  let extraJson = ''
+  await page.route('**/api/channels', (route) => {
+    const input = route.request().postDataJSON()
+    extraJson = input.extraJson
+    expect(input.sourceAdapter).toBe('web.json.list')
+    expect(input.detailAdapter).toBe('web.html.detail')
+    return route.fulfill({ status: 201, json: { id: 9 } })
+  })
+  await page.route('**/api/channels/9', (route) =>
+    route.fulfill({
+      json: {
+        ...channel,
+        id: 9,
+        sourceAdapter: 'web.json.list',
+        detailAdapter: 'web.html.detail',
+        extraJson,
+      },
+    }),
+  )
+  await page.goto('/channels?category=3')
+  await page.getByRole('button', { name: '新建渠道' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('渠道名称').fill('组合采集')
+  await form.getByLabel('详情适配器').selectOption('web.html.detail')
+  await form.getByLabel('列表入口 URL').fill('https://feed.example.org/page/1')
+  await form.getByLabel('列表数组路径').fill('$.result.data')
+  await form.getByLabel('详情链接字段').fill('url')
+  await form.getByLabel('详情正文选择器').fill('#body')
+  await form.getByLabel('详情域名').fill('other.example.org')
+  await expect(form.getByText(/暂无匹配节点/)).toBeVisible()
+  await form.getByLabel('详情域名').fill('news.example.org')
+  await expect(form.getByText('1 个在线节点可执行')).toBeVisible()
+  await form.getByLabel('最多页数').fill('2')
+  await form.getByLabel('每轮批量上限').fill('5')
+  await form.getByLabel('分页地址模板').fill('https://feed.example.org/page/2')
+  await form.getByText('保存', { exact: true }).click()
+  await expect(form.getByRole('alert')).toContainText('{page}')
+  await form.getByLabel('分页地址模板').fill('https://feed.example.org/page/{page}')
+  await form.getByText('保存', { exact: true }).click()
+  await expect(form).toHaveCount(0)
+  expect(JSON.parse(extraJson)).toEqual({
+    crawl: {
+      list_url: 'https://feed.example.org/page/1',
+      item_path: '$.result.data',
+      link_path: 'url',
+      detail_path: '#body',
+      detail_host: 'news.example.org',
+      page_url: 'https://feed.example.org/page/{page}',
+      max_pages: 2,
+      batch_limit: 5,
+      interval_ms: 1000,
+      timeout_seconds: 30,
+    },
+  })
+  await expect(page.getByText('最多 2 页 · 每轮 5 条')).toBeVisible()
+  await expect(page.getByText('1 个在线节点可执行')).toBeVisible()
+})

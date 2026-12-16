@@ -136,6 +136,11 @@ internal sealed class FakeTaskRepository : ITaskRepository
         string token,
         CancellationToken cancellationToken)
     {
+        if (!_tasks.TryGetValue(id, out var existing) || !JsonElement.DeepEquals(
+            JsonSerializer.Deserialize<JsonElement>(existing.TaskDetailJson), JsonSerializer.Deserialize<JsonElement>(taskDetailJson)))
+        {
+            return Task.FromResult(false);
+        }
         return Task.FromResult(UpdateIf(id, null, null, task =>
         {
             // 镜像 SQL 的 (extra - 'dispatch_token' - 'last_error') || {...}：
@@ -151,7 +156,6 @@ internal sealed class FakeTaskRepository : ITaskRepository
             {
                 NodeId = nodeId,
                 Status = "pushing",
-                TaskDetailJson = taskDetailJson,
                 ExtraJson = AdminJson.Serialize(extra),
                 UpdateTime = DateTime.UtcNow,
             };

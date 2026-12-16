@@ -68,7 +68,7 @@ public sealed class AdminTaskService(
             plan.DetailJson(),
             AdminTaskStatus.Pushing.ToDbValue(),
             AdminJson.Serialize(new TaskExtraWrite(token.Value, 0)),
-            plan.ChannelId);
+            plan.ChannelId, plan.ChannelUpdatedAt);
 
         var task = await tasks.InsertAsync(insert, cancellationToken);
         AdminLog.TaskCreated(logger, task.Id, plan.ChannelId, nodeId, plan.TaskType, token.Value);
@@ -216,7 +216,7 @@ public sealed class AdminTaskService(
     ///     </para>
     /// </remarks>
     /// <param name="taskId">任务主键。</param>
-    /// <param name="plan">新的任务计划；用于更新 task_detail。</param>
+    /// <param name="plan">原任务计划，用于渠道归属日志。执行参数沿用持久快照。</param>
     /// <param name="nodeId">新执行节点。</param>
     /// <param name="maxFailCount">允许的最大失败次数。</param>
     /// <param name="cancellationToken">取消令牌。</param>
@@ -254,7 +254,7 @@ public sealed class AdminTaskService(
         var applied = await tasks.TryRedispatchAsync(
             taskId,
             nodeId,
-            plan.DetailJson(),
+            task.TaskDetailJson,
             token.Value,
             cancellationToken);
         if (!applied)

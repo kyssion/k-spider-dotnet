@@ -140,6 +140,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0015-channel-configuration-and-reading.md](0015-channel-configuration-and-reading.md) | 渠道配置维护与采集数据只读分离 | 已确认 |
 | [0016-adapter-registry.md](0016-adapter-registry.md) | 适配器代码注册、自动同步与节点能力展示 | 已确认 |
 | [0017-stats-channel.md](0017-stats-channel.md) | 国家统计局首条渠道与列表内回填 | 已确认 |
+| [0018-channel-execution.md](0018-channel-execution.md) | 渠道采集规则、快照与按能力派发 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

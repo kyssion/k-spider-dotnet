@@ -90,6 +90,8 @@ app → pages → features → components
 - `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
 
 渠道配置维护沿用渠道页，写入和目录接口见 [admin.md](admin.md)「配置维护」，交互见 [0005-channel-configuration.md](../40-specs/0005-channel-configuration.md)。
+渠道表单提供统计局预设与通用采集规则编辑、适配器组合和在线匹配数量。规格见 [0008-channel-execution.md](../40-specs/0008-channel-execution.md)。
+
 原始数据页按分类与渠道进入资源列表，阅读时保留列表查询串；详情分页独立，切换资源不沿用上一条内容。超长 UTF-8 文本可以按段阅读，HTML 仅作为原文显示。复制与下载覆盖完整载荷。
 
 ### UI 设计系统

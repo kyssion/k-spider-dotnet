@@ -17,7 +17,7 @@ public sealed class SchedulerOptions
     public int TickSeconds { get; set; } = 5;
 
     /// <summary>
-    ///     默认任务包批量上限；渠道级覆盖在 channel.extra 键表定稿后接入。
+    ///     未指定渠道批量上限时使用的默认值。
     /// </summary>
     [Range(1, 100_000)]
     public int DefaultBatchLimit { get; set; } = 1000;

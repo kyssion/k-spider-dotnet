@@ -99,7 +99,11 @@ public sealed class PostgresRepositoryLiveTests
             Assert.AreEqual(WriteStatus.Conflict, (await channels.SaveChannelAsync(null, input, ct)).Status);
             var insert = new SysTaskInsert(Guid.NewGuid(), "channel_round",
                 JsonSerializer.Serialize(new { channel_id = channel.Value }), "success", "{}", channel);
-            task = (await tasks.InsertAsync(insert, ct)).Id;
+            var active = await channels.GetAsync(channel.Value, ct);
+            Assert.IsNotNull(active);
+            await Assert.ThrowsExactlyAsync<ChannelUnavailableException>(() =>
+                tasks.InsertAsync(insert with { RequiredChannelUpdateTime = active.UpdateTime.AddSeconds(-1) }, ct));
+            task = (await tasks.InsertAsync(insert with { RequiredChannelUpdateTime = active.UpdateTime }, ct)).Id;
             Assert.AreEqual(WriteStatus.Conflict, (await channels.DeleteChannelAsync(channel.Value, ct)).Status);
             Assert.AreEqual(WriteStatus.Applied, (await channels.SaveChannelAsync(channel, input with { Status = "retired" }, ct)).Status);
             Assert.IsFalse(await channels.UpdateStatusAsync(channel.Value, "active", ct));
@@ -216,6 +220,9 @@ public sealed class PostgresRepositoryLiveTests
 
         try
         {
+            // 重派只轮换归属和代次，不能把其他批次的参数写进当前任务。
+            Assert.IsFalse(await tasks.TryRedispatchAsync(inserted.Id, newNodeId,
+                """{"channel_id":999999,"round_type":"list","batch_limit":2}""", newToken, CancellationToken.None));
             Assert.IsTrue(await tasks.TryRedispatchAsync(
                 inserted.Id,
                 newNodeId,

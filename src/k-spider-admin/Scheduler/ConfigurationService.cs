@@ -1,3 +1,4 @@
+using KSpider.Grpc.Execution;
 using System.Text.Json;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
@@ -41,15 +42,15 @@ public sealed class ConfigurationService(IChannelRepository channels)
         try
         {
             ChannelSchedule.Parse(input.ScheduleJson ?? "");
-            using var extra = JsonDocument.Parse(input.ExtraJson ?? "");
-            if (extra.RootElement.ValueKind != JsonValueKind.Object)
-            {
-                return Invalid("扩展参数必须是 JSON 对象");
-            }
+            ChannelExecution.FromChannel(input.SourceAdapter, input.DetailAdapter, input.WriteMode, input.ExtraJson ?? "");
         }
-        catch (Exception exception) when (exception is JsonException or FormatException)
+        catch (FormatException exception)
         {
-            return Invalid("请检查调度间隔和扩展参数 JSON");
+            return Invalid(exception.Message);
+        }
+        catch (JsonException)
+        {
+            return Invalid("请检查调度间隔、扩展参数 JSON 及采集规则的字段名称和类型");
         }
 
         var previous = id is null ? null : await channels.GetAsync(id.Value, cancellationToken);

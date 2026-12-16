@@ -77,3 +77,62 @@ it('历史渠道保留未登记编码与扩展参数，退役需要明确确认'
     },
   })
 })
+
+it('历史统计局渠道按需启用预设，勾选前不会写入规则', async () => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const { user, write, saved } = openEditor({
+    kind: 'channel',
+    item: { ...channel, sourceAdapter: 'stats.zxfb.list', detailAdapter: 'stats.zxfb.detail' },
+  })
+  await user.click(await screen.findByText('填入统计局预设'))
+  expect(screen.getByLabelText('列表入口 URL')).toHaveValue('https://www.stats.gov.cn/sj/zxfb/')
+  expect(screen.getByLabelText('列表条目选择器')).toHaveValue('div.list-content ul li')
+  await user.click(screen.getByLabelText('自定义统计局采集规则'))
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  expect(write.mock.calls[0][0]).toMatchObject({ input: { extraJson: channel.extraJson } })
+})
+
+it('编辑混合规则时回显原值并无损保留扩展字段', async () => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const crawl = {
+    list_url: 'https://feed.example.org/list',
+    item_path: '$.data',
+    link_path: 'url',
+    detail_path: '#body',
+    batch_limit: 3,
+  }
+  const extraJson =
+    '{"id":9223372036854775807,"crawl":' + JSON.stringify(crawl) + ',"other":[{"crawl":"x,}"}]}'
+  const { user, write, saved } = openEditor({
+    kind: 'channel',
+    item: {
+      ...channel,
+      sourceAdapter: 'web.json.list',
+      detailAdapter: 'web.html.detail',
+      extraJson,
+    },
+  })
+  expect(await screen.findByLabelText('列表数组路径')).toHaveValue('$.data')
+  const limit = screen.getByLabelText('每轮批量上限')
+  expect(limit).toHaveValue(3)
+  await user.clear(limit)
+  await user.type(limit, '5')
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[0][0]
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  expect(change.input.extraJson).toContain('9223372036854775807')
+  expect(JSON.parse(change.input.extraJson)).toMatchObject({
+    crawl: { ...crawl, batch_limit: 5 },
+    other: [{ crawl: 'x,}' }],
+  })
+})

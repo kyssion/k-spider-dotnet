@@ -71,7 +71,7 @@ function AdapterDetails({
             </p>
           ))}
           <p className="text-xs text-muted-foreground">
-            依据当前在线抓取节点的注册声明，仅供核对，调度规则不变。
+            新任务只派给同时支持列表、详情、执行版本和目标域名的在线节点。
           </p>
         </section>
         <section className="space-y-2 border-t pt-4">

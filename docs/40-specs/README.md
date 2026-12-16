@@ -94,5 +94,6 @@ M5 首期功能规格见本文「索引」：登录 / 账号管理、原始数�
 | [0005-channel-configuration.md](0005-channel-configuration.md) | 分类与渠道配置维护 | 已实现 |
 | [0006-adapter-catalog.md](0006-adapter-catalog.md) | 适配器自动登记与目录 | 已实现 |
 | [0007-stats-channel.md](0007-stats-channel.md) | 国家统计局最新发布 | 已实现 |
+| [0008-channel-execution.md](0008-channel-execution.md) | 渠道采集规则配置 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

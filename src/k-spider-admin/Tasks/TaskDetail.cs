@@ -1,3 +1,5 @@
+using KSpider.Grpc.Execution;
+
 namespace KSpider.Admin.Tasks;
 
 /// <summary>
@@ -29,9 +31,11 @@ public static class RoundTypes
 /// <param name="BatchLimit">本轮批量上限，必须为正数。</param>
 /// <param name="WindowStart">可选时间窗起点；列表轮通常为空。</param>
 /// <param name="WindowEnd">可选时间窗终点；列表轮通常为空。</param>
+/// <param name="Execution">派发时冻结的渠道参数，旧任务缺省。</param>
 public sealed record TaskDetail(
     long ChannelId,
     string RoundType,
     int BatchLimit,
     DateTimeOffset? WindowStart = null,
-    DateTimeOffset? WindowEnd = null);
+    DateTimeOffset? WindowEnd = null,
+    ChannelExecution? Execution = null);

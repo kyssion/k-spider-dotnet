@@ -6,7 +6,7 @@ admin 与 crawler 共享的 gRPC 契约项目：`Protos/scheduler.proto` + Grpc.
 > 机制与状态机见 [distributed.md](../../docs/10-architecture/distributed.md)，项目决策见
 > [0008-grpc-contract-project.md](../../docs/20-adr/0008-grpc-contract-project.md)。
 
-节点注册能力扩展见 [0016-adapter-registry.md](../../docs/20-adr/0016-adapter-registry.md)，其余草案状态不变。
+节点注册能力扩展见 [0016-adapter-registry.md](../../docs/20-adr/0016-adapter-registry.md)。任务 JSON 校验与节点执行能力见 [0018-channel-execution.md](../../docs/20-adr/0018-channel-execution.md)，其余草案状态不变。
 
 ## 使用方式
 

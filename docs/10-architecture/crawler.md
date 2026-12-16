@@ -19,7 +19,7 @@
 | # | 层 | 职责 |
 |---|---|---|
 | 1 | hosting | 服务启动与运行控制：初始化、`Connect` 到 admin、心跳与重连、系统信号监听、配置读取 |
-| 2 | channel | 渠道任务绑定：按任务包中的 `channel_id` 加载渠道与适配器配置、管理本轮运行状态——不发现渠道、不自行定时、不亲自抓取 |
+| 2 | channel | 渠道任务绑定：加载任务冻结的执行参数并复核渠道状态、管理本轮运行状态——不发现渠道、不自行定时、不亲自抓取 |
 | 3 | engine | 抓取引擎：轮次推进（列表轮 / 详情回填轮）、游标与翻页控制、`exec_status` 流转、重试——通用机制，不含单源知识 |
 | 4 | adapter | 源适配器：source / detail 的抓取实现（URL 拼装、签名、请求构造）——源差异知识的唯一落点 |
 | 5 | parser | 最小解析：`record_key` 预映射、详情抓取目标——深解析归 process |
@@ -48,9 +48,29 @@
 
 一次列表任务依次完成发现、入库、回填。列表和详情各受 batch_limit 限制，skip 跳过已有键后再取上限。回填从本渠道待办、上轮中断和到期失败的资源中取数，成功后清除错误。详情结构无效或单篇已移除时，记录失败并继续下一篇，批末回报轮次失败。每条资源在同轮至多尝试一次，按分钟指数退避，最长一小时。本站仅发送普通公开请求，同一主机串行且至少间隔一秒，拒绝跳转，遇限流或不可用时遵守 Retry-After 并停止本轮请求。下文抓取内核的其他机制属于目标设计。
 
+### 渠道采集规则
+
+[0018-channel-execution.md](../20-adr/0018-channel-execution.md) 在 `channel.extra.crawl` 定义下列对象。通用列表 `web.html.list`、`web.json.list` 可与 `web.html.detail`、`web.json.detail` 自由组合，必须提供规则。原统计局组合可省略规则，沿用首页默认行为。配置后仍限制为统计局同栏目稿件。
+
+| 键 | 值与约束 |
+| --- | --- |
+| list_url | 必填，第一页完整 HTTPS 地址，使用 GET |
+| item_path | 必填，列表页中的 HTML 条目选择器或 JSON 数组路径 |
+| link_path | 必填，条目内的 HTML 链接元素选择器（自身用 `.`）或 JSON 字段路径 |
+| link_attribute | HTML 链接属性，默认 href。JSON 列表省略 |
+| detail_host | 允许的详情域名，省略时与列表同站；相对链接按实际列表页解析 |
+| detail_path | 必填，详情中必须存在且非空的 HTML 正文选择器或 JSON 路径 |
+| max_pages / page_url | 页数 1–20，默认 1。多页时指定与入口同站、含一个 `{page}` 的模板，第二页起从 2 递增 |
+| batch_limit | 可选正整数 1–10000，省略沿用 admin 默认值，列表写入与回填分别应用 |
+| timeout_seconds / interval_ms | 单次请求超时 1–30 秒，默认 30；同一主机请求间隔 1000–60000 毫秒，默认 1000 |
+
+HTML 使用空格分隔的后代选择器，支持标签、单个类或 ID 及其与标签的组合。JSON 用点分属性路径，根为 `$`，可用数字段访问数组元素。详情检查只决定是否入库。列表按页面顺序去重，后续页没有新链接时停止。每轮列表响应和保留条目分别累计最多 32 MiB，最多一万条不同链接。
+
+部署方在 crawler 设置 `Crawler:AllowedHosts` 域名数组，默认允许 www.stats.gov.cn。仅允许精确匹配的 HTTPS 默认端口公开域名，不允许凭据、IP、localhost、跳转或任意脚本。列表和详情域名都须在节点允许范围内。不得在 URL 或规则里放密钥。节点仍执行主机冷却。直连前检查 DNS 结果并绑定到已校验地址。仅在确认本机使用透明 DNS 映射时可在部署侧启用 `Crawler:AllowFakeIp`（默认关闭），额外接受 198.18.0.0/15 映射。域名白名单与证书校验仍生效，渠道不能修改该开关。
+
 ### 列表轮
 
-admin 派发列表轮任务后，engine 按任务包中的 `channel_id` 加载渠道配置；source adapter 拉列表；parser 做最小解析（`record_key` 预映射、详情抓取目标）；repository 按渠道 `write_mode` 写入 `data_source`。
+admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「渠道任务执行配置」读取本轮参数；source adapter 拉列表；parser 做最小解析（`record_key` 预映射、详情抓取目标）；repository 按渠道 `write_mode` 写入 `data_source`。
 
 ### 详情回填轮
 
@@ -92,7 +112,7 @@ admin 派发列表轮任务后，engine 按任务包中的 `channel_id` 加载�
 
 - crawler 的配置来源与优先级见 [AGENTS.md](../../AGENTS.md)。有适配器时使用 `Database:ConnectionString` 连接与 admin 相同的 PostgreSQL 库，环境变量为 `K_SPIDER__Database__ConnectionString`；
 - 渠道实例参数（栏目号、窗口、批量上限、凭据引用名等）走 `channel.extra`；凭据只存 `credential_key` 引用，真实值由部署方环境注入；
-- `channel.extra` 的键名、类型、默认值与所属适配器尚未定稿，实现前须先与项目所有者确认并登记；
+- 已确认的通用字段见本文「渠道采集规则」，其余适配器参数须先确认；
 - `Crawler:AdminAddress` 为调度服务的 gRPC 地址，默认 `http://127.0.0.1:5095`；
 - crawler 自身的限流、冷却、批量等配置键待实现时定。
 
@@ -107,7 +127,7 @@ admin 派发列表轮任务后，engine 按任务包中的 `channel_id` 加载�
 
 | 事项 | 说明 |
 |---|---|
-| `channel.extra` 键表 | 栏目号、窗口、批量上限、凭据引用等键名与类型（实现前确认） |
+| `channel.extra` 其他键 | 栏目号、窗口、凭据引用等键名与类型（实现前确认） |
 | 列表即全文 | `detail_adapter` 与 `source_adapter` 同值时，是否仍写 `data_detail` 行、raw 是否复用列表载荷（实现前确认） |
 | 抓取配置键 | 限流、冷却、批量等 crawler 配置键（实现时定） |
 | 反爬策略细节 | 识别器特征、放行集合与告警阈值（随实现补齐） |

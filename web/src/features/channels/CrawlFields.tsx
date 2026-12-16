@@ -1,0 +1,230 @@
+import { useState } from 'react'
+import { Input } from '../../components/ui/Input'
+import { Button } from '../../components/ui/Button'
+import { useAdapterCatalog } from './queries'
+import { statsPreset, type CrawlRule } from './crawl'
+
+/** 同一连接须兼容两段请求，不能把不同节点的能力相加。 */
+interface Target {
+  source: string
+  detail: string
+  url: string
+  host: string
+}
+
+/** 预览当前节点能力。允许离线配置，真正派发前由调度器再次校验。 */
+export function ExecutionHint({ source, detail, url, host }: Target) {
+  const { data, isError } = useAdapterCatalog()
+  let address: URL
+  try {
+    address = new URL(url)
+  } catch {
+    return <p>填写完整入口后可查看匹配的在线节点。</p>
+  }
+  if (
+    address.protocol !== 'https:' ||
+    address.port ||
+    address.username ||
+    address.password ||
+    address.hash
+  )
+    return <p>请使用不含凭据、片段或非标准端口的 HTTPS 地址。</p>
+  if (isError) return <p>暂时无法读取节点能力，仍可保存配置。</p>
+  if (!data) return <p>正在核对在线节点…</p>
+  const ids = (code: string) =>
+    data.items.find((item) => item.code === code)?.supportingNodeIds ?? []
+  const lists = new Set(ids(source))
+  const details = new Set(ids(detail))
+  const required = [...new Set([address.hostname, host.trim().toLowerCase() || address.hostname])]
+  const count =
+    data.executionNodes?.filter((node) => {
+      const allowed = new Set(node.allowedHosts.map((value) => value.toLowerCase()))
+      return (
+        node.executionVersion === 1 &&
+        lists.has(node.nodeId) &&
+        details.has(node.nodeId) &&
+        required.every((name) => allowed.has(name))
+      )
+    }).length ?? 0
+  return (
+    <div className="space-y-1 break-all" role="status">
+      <p className="font-medium">
+        {count ? `${count} 个在线节点可执行` : '暂无匹配节点，可先保存，调度将等待'}
+      </p>
+      <p className="text-xs text-muted-foreground">所需域名 · {required.join('、')}</p>
+      {!count && (
+        <p className="text-xs text-muted-foreground">
+          请核对同一 crawler 的版本、两种适配器和 Crawler:AllowedHosts。
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** 专用旧渠道可保留默认执行方式，通用适配器始终需要规则。 */
+interface Props extends Pick<Target, 'source' | 'detail'> {
+  initial?: CrawlRule
+  legacy: boolean
+}
+
+/** 采集规则随列表来源切换，切换详情格式时保留已填的列表和分页参数。 */
+export function CrawlFields({ source, detail, initial, legacy }: Props) {
+  const stats = source === 'stats.zxfb.list'
+  const jsonList = source === 'web.json.list'
+  const jsonDetail = detail === 'web.json.detail'
+  const [enabled, setEnabled] = useState(!stats || !legacy || !!initial)
+  const [preset, setPreset] = useState(0)
+  const defaults = preset === 0 && initial ? initial : stats ? statsPreset : undefined
+  const [url, setUrl] = useState(defaults?.list_url ?? '')
+  const [host, setHost] = useState(defaults?.detail_host ?? '')
+  const [pages, setPages] = useState(String(defaults?.max_pages ?? 1))
+  return (
+    <section className="space-y-3 rounded-md border p-3" aria-label="采集规则">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-medium">采集规则</h3>
+        {stats && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setEnabled(true)
+              setPreset(preset + 1)
+              setUrl(statsPreset.list_url)
+              setHost('')
+              setPages('1')
+            }}
+          >
+            填入统计局预设
+          </Button>
+        )}
+      </div>
+      {stats && (
+        <label className="block">
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{' '}
+          自定义统计局采集规则
+        </label>
+      )}
+      {!enabled ? (
+        <p className="text-xs text-muted-foreground">沿用统计局最新发布首页和默认解析方式。</p>
+      ) : (
+        <div className="space-y-3" key={preset}>
+          <Input
+            name="list_url"
+            type="url"
+            required
+            label="列表入口 URL"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://example.org/news/"
+            hint="仅访问公开 HTTPS 页面，使用 GET。请勿填写密钥。"
+          />
+          <Input
+            name="item_path"
+            required
+            label={jsonList ? '列表数组路径' : '列表条目选择器'}
+            defaultValue={defaults?.item_path}
+            placeholder={jsonList ? '$.result.data' : 'ul.news li'}
+            hint={
+              jsonList
+                ? '用点分隔属性，根数组填 $，数字表示下标。'
+                : '支持标签、.类名、#标识，空格表示后代。'
+            }
+          />
+          <div className={jsonList ? '' : 'grid grid-cols-2 gap-3'}>
+            <Input
+              name="link_path"
+              required
+              label={jsonList ? '详情链接字段' : '条目内链接选择器'}
+              defaultValue={defaults?.link_path}
+              placeholder={jsonList ? 'url' : 'a'}
+              hint={jsonList ? '相对条目取值' : '条目本身是链接时填 .'}
+            />
+            {!jsonList && (
+              <Input
+                name="link_attribute"
+                label="链接属性"
+                defaultValue={defaults?.link_attribute}
+                placeholder="href"
+              />
+            )}
+          </div>
+          <Input
+            name="detail_host"
+            label="详情域名"
+            value={host}
+            onChange={(e) => setHost(e.target.value)}
+            placeholder="默认与列表同站"
+            hint="跨站时仅填域名。相对地址按实际列表页解析。"
+          />
+          <Input
+            name="detail_path"
+            required
+            label={jsonDetail ? '详情正文路径' : '详情正文选择器'}
+            placeholder={jsonDetail ? '$.data.content' : 'div.content'}
+            defaultValue={defaults?.detail_path}
+            hint="匹配到非空正文后保存完整详情原文。"
+          />
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              name="max_pages"
+              label="最多页数"
+              type="number"
+              required
+              min={1}
+              max={20}
+              value={pages}
+              onChange={(e) => setPages(e.target.value)}
+            />
+            <Input
+              name="batch_limit"
+              type="number"
+              min={1}
+              max={10000}
+              label="每轮批量上限"
+              placeholder="沿用调度默认值"
+              defaultValue={defaults?.batch_limit}
+            />
+          </div>
+          {Number(pages) > 1 && (
+            <Input
+              name="page_url"
+              required
+              label="分页地址模板"
+              defaultValue={defaults?.page_url}
+              placeholder="https://example.org/news/?page={page}"
+              hint="从第二页起替换 {page}，域名必须与列表入口一致。"
+            />
+          )}
+          <div className="grid grid-cols-2 gap-3">
+            <Input
+              name="timeout_seconds"
+              label="请求超时（秒）"
+              type="number"
+              min={1}
+              max={30}
+              required
+              defaultValue={defaults?.timeout_seconds ?? 30}
+            />
+            <Input
+              name="interval_ms"
+              label="同站间隔（毫秒）"
+              type="number"
+              min={1000}
+              max={60000}
+              required
+              defaultValue={defaults?.interval_ms ?? 1000}
+            />
+          </div>
+        </div>
+      )}
+      <div className="rounded-md bg-muted p-3">
+        <ExecutionHint
+          source={source}
+          detail={detail}
+          url={enabled ? url : statsPreset.list_url}
+          host={enabled ? host : ''}
+        />
+      </div>
+    </section>
+  )
+}

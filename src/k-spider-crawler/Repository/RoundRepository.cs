@@ -1,3 +1,5 @@
+using System.Text.Json;
+using KSpider.Grpc.Execution;
 using KSpider.Crawler.Channel;
 using LinqToDB;
 using LinqToDB.Data;
@@ -59,17 +61,40 @@ internal sealed partial class RoundRepository(string connectionString)
     {
         const string sql = """
             SELECT t.create_time,c.id,(t.task_detail->>'batch_limit')::int,
-                   c.source_adapter,c.detail_adapter,c.write_mode
+                   c.source_adapter,c.detail_adapter,c.write_mode,(t.task_detail->'execution')::text
             FROM sys_task t JOIN channel c ON c.id=(t.task_detail->>'channel_id')::bigint
             WHERE t.id=@id AND t.node_id=@node AND t.extra->>'dispatch_token'=@token
               AND t.status='running' AND t.task_type='channel_round'
               AND t.task_detail->>'round_type'='list' AND c.status='active'
             """;
         var rows = await ExecuteAsync(db => db.QueryToListAsync(
-            reader => new ChannelRound(task, reader.GetDateTime(0), reader.GetInt64(1), reader.GetInt32(2),
-                reader.GetString(3), reader.GetString(4), reader.GetString(5)), sql, ct, Identity(task)), ct);
-        return rows.SingleOrDefault() is { Limit: > 0 } round
-            ? round : throw new InvalidOperationException("任务或渠道当前不可执行");
+            reader => (Round: new ChannelRound(task, reader.GetDateTime(0), reader.GetInt64(1), reader.GetInt32(2),
+                reader.GetString(3), reader.GetString(4), reader.GetString(5)),
+                Snapshot: reader.IsDBNull(6) ? null : reader.GetString(6)), sql, ct, Identity(task)), ct);
+        var (round, snapshot) = rows.SingleOrDefault();
+        if (round is not { Limit: > 0 })
+        {
+            throw new InvalidOperationException("任务或渠道当前不可执行");
+        }
+        // 仅已存在的旧任务允许回读当前渠道配置。损坏的新快照必须失败。
+        if (snapshot is null)
+        {
+            return round;
+        }
+        var execution = JsonSerializer.Deserialize<ChannelExecution>(snapshot, ChannelExecution.Json)
+            ?? throw new InvalidOperationException("任务快照无效");
+        execution.Validate();
+        if (execution.Crawl?.BatchLimit is { } limit && limit != round.Limit)
+        {
+            throw new InvalidOperationException("任务上限与规则不一致");
+        }
+        return round with
+        {
+            Source = execution.SourceAdapter,
+            Detail = execution.DetailAdapter,
+            Mode = execution.WriteMode,
+            Crawl = execution.Crawl
+        };
     }
 
     /// <summary>进度更新同时锁定任务行，保证取消、重派与本批数据提交之间有确定顺序。</summary>

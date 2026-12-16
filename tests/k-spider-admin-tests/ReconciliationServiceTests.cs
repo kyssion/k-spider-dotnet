@@ -1,3 +1,4 @@
+using KSpider.Grpc.Execution;
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Reconciliation;
 using KSpider.Admin.Repository.Models;
@@ -67,7 +68,28 @@ public sealed class ReconciliationServiceTests
         Assert.AreEqual("abandoned", harness.Repository.Tasks.Single().Status);
     }
 
-    private static Harness NewHarness(bool probeAlive)
+    [TestMethod]
+    public async Task NewTaskWaitsForCapabilityThenRedispatchesOriginalSnapshot()
+    {
+        var ready = new NodeSnapshot(AliveNodeId, NodeTypes.Crawler, 0, DateTimeOffset.UtcNow,
+            new HashSet<string> { "web.json.list", "web.html.detail" }, 1,
+            new HashSet<string> { "feed.example.org" });
+        var execution = new ChannelExecution(1, "web.json.list", "web.html.detail", "skip",
+            new CrawlRule("https://feed.example.org/", "$", "url", "#body"));
+        var harness = NewHarness(false, ready with { ExecutionVersion = 0 });
+        harness.Seed("run_failed", 1, execution);
+        var initial = harness.Repository.Tasks.Single();
+        await harness.Service.ReconcileStaleTasksAsync(CancellationToken.None);
+        Assert.IsEmpty(harness.Dispatcher.Dispatches);
+        Assert.AreEqual(initial, harness.Repository.Tasks.Single());
+        harness.Directory.Add(ready);
+        await harness.Service.ReconcileStaleTasksAsync(CancellationToken.None);
+        Assert.AreEqual(initial.TaskDetailJson, harness.Dispatcher.Dispatches.Single().TaskDetailJson);
+        Assert.AreEqual(initial.TaskDetailJson, harness.Repository.Tasks.Single().TaskDetailJson);
+        Assert.AreEqual(AliveNodeId, harness.Repository.Tasks.Single().NodeId);
+    }
+
+    private static Harness NewHarness(bool probeAlive, NodeSnapshot? node = null)
     {
         var repository = new FakeTaskRepository();
         var dispatcher = new FakeNodeDispatcher();
@@ -79,7 +101,7 @@ public sealed class ReconciliationServiceTests
             NullLogger<AdminTaskService>.Instance);
         var probe = new FakeProbeService { Alive = probeAlive };
         var directory = new FakeNodeDirectory();
-        directory.Add(new NodeSnapshot(AliveNodeId, NodeTypes.Crawler, 0, DateTimeOffset.UtcNow));
+        directory.Add(node ?? new NodeSnapshot(AliveNodeId, NodeTypes.Crawler, 0, DateTimeOffset.UtcNow));
         var guard = new ChannelRoundGuard(NullLogger<ChannelRoundGuard>.Instance);
         var options = Options.Create(new ReconciliationOptions
         {
@@ -101,7 +123,7 @@ public sealed class ReconciliationServiceTests
             options,
             TimeProvider.System,
             NullLogger<ReconciliationService>.Instance);
-        return new Harness(service, repository, dispatcher);
+        return new Harness(service, repository, dispatcher, directory);
     }
 
     private sealed class Harness
@@ -109,8 +131,9 @@ public sealed class ReconciliationServiceTests
         public Harness(
             ReconciliationService service,
             FakeTaskRepository repository,
-            FakeNodeDispatcher dispatcher)
+            FakeNodeDispatcher dispatcher, FakeNodeDirectory directory)
         {
+            Directory = directory;
             Service = service;
             Repository = repository;
             Dispatcher = dispatcher;
@@ -122,13 +145,15 @@ public sealed class ReconciliationServiceTests
 
         public FakeNodeDispatcher Dispatcher { get; }
 
-        public void Seed(string status, int failCount)
+        public FakeNodeDirectory Directory { get; }
+
+        public void Seed(string status, int failCount, ChannelExecution? execution = null)
         {
             Repository.Seed(new SysTaskRecord(
                 1,
                 DeadNodeId,
                 TaskTypes.ChannelRound,
-                AdminJson.Serialize(new TaskDetail(7, RoundTypes.List, 100)),
+                AdminJson.Serialize(new TaskDetail(7, RoundTypes.List, 100, Execution: execution)),
                 status,
                 AdminJson.Serialize(new { dispatch_token = "token-1", fail_count = failCount }),
                 DateTime.UtcNow.AddMinutes(-10),

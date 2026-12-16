@@ -26,6 +26,8 @@ public sealed class AdapterCatalogQueryService(IChannelRepository channels, INod
             return new AdapterCatalogItem(adapter.Code, adapter.Name, adapter.Type, adapter.ParserCode,
                 adapter.Description, adapter.UpdateTime, references, support[group.Key].ToArray());
         }).ToList();
-        return new AdapterCatalogView(online.Count, reporting.Length, items);
+        var nodes = reporting.Select(node => new ExecutionNode(node.NodeId, node.ExecutionVersion,
+            node.AllowedHosts?.Order(StringComparer.Ordinal).ToArray() ?? [])).ToArray();
+        return new AdapterCatalogView(online.Count, reporting.Length, items, nodes);
     }
 }

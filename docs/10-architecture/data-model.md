@@ -35,6 +35,8 @@
 
 统计局最新发布采用 `stats.zxfb:{channel_id}:{sha256}`。以 HTTPS 同站发布页绝对路径构成完整 URL，去除查询串和片段。对规范 URL 的 UTF-8 字节计算小写十六进制摘要。append 先在 URL 后拼换行、任务创建时间（UTC，六位小数，以 Z 结尾）、冒号和任务 ID。任务重派沿用该窗口。每个资源对应一篇稿件，详情在该资源下复用其键。规则见 [0017-stats-channel.md](../20-adr/0017-stats-channel.md)。
 
+通用网页适配器用 web 前缀及同样的渠道与窗口算法，规范化绝对链接去掉片段、保留查询参数。配置驱动的资源在 `data_source.extra.crawl` 保存发现时的规则，其中 list_url 为该页实际地址。回填沿用源行的适配器、规则和写入方式，覆盖写入同时刷新快照。见 [0018-channel-execution.md](../20-adr/0018-channel-execution.md)。
+
 其他来源 `record_key` 格式「渠道前缀id:sha256」的精确规则【待确认】：前缀与 id 来源、hash 输入（source = 规范化链接；detail = 内容键 + 时间窗）、时间窗格式与时区；预映射与哈希由代码生成、PG 只存。
 
 - source 键 = 资源唯一性（链接不变行不变）；

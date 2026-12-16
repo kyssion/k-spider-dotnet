@@ -6,6 +6,11 @@ using KSpider.Admin.Grpc;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tests.TestSupport;
 using KSpider.Grpc.Scheduler;
+using KSpider.Grpc.Execution;
+using KSpider.Admin.Tasks;
+using KSpider.Admin.Tasks.Abstractions;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace KSpider.Admin.Tests;
@@ -26,7 +31,7 @@ public sealed class AdapterCatalogApiTests
         app.Channels.Catalog.Add(row with { Code = "legacy", ChannelId = null, ChannelName = null });
         var writer = new Writer();
         var nodeId = Guid.NewGuid();
-        using var old = app.Registry.Register(nodeId, "crawler", null, writer, ["news"]);
+        using var old = app.Registry.Register(nodeId, "crawler", null, writer, ["news"], 1, ["news.example.org"]);
         using var legacy = app.Registry.Register(Guid.NewGuid(), "crawler", null, writer);
         using var empty = app.Registry.Register(Guid.NewGuid(), "crawler", null, writer, []);
         using var other = app.Registry.Register(Guid.NewGuid(), "process", null, writer);
@@ -35,6 +40,9 @@ public sealed class AdapterCatalogApiTests
         Assert.IsNotNull(response);
         Assert.AreEqual(3, response.OnlineCount);
         Assert.AreEqual(2, response.ReportedCount);
+        var execution = response.ExecutionNodes.Single(node => node.NodeId == nodeId);
+        Assert.AreEqual(1u, execution.ExecutionVersion);
+        Assert.AreEqual("news.example.org", execution.AllowedHosts.Single());
         var news = response.Items.Single(item => item.Code == "news");
         Assert.AreEqual(nodeId, news.SupportingNodeIds.Single());
         Assert.AreEqual(2, news.Channels.Count);
@@ -46,6 +54,9 @@ public sealed class AdapterCatalogApiTests
         var reconnected = await app.Client.GetFromJsonAsync<AdapterCatalogView>(Catalog);
         Assert.IsEmpty(reconnected!.Items.Single(item => item.Code == "news").SupportingNodeIds);
         Assert.AreEqual(nodeId, reconnected.Items.Single(item => item.Code == "legacy").SupportingNodeIds.Single());
+        var newConnection = reconnected.ExecutionNodes.Single(node => node.NodeId == nodeId);
+        Assert.AreEqual(0u, newConnection.ExecutionVersion);
+        Assert.IsEmpty(newConnection.AllowedHosts);
         app.Registry.MarkOffline(nodeId);
         var offline = await app.Client.GetFromJsonAsync<AdapterCatalogView>(Catalog);
         Assert.IsTrue(offline!.Items.All(item => item.SupportingNodeIds.Count == 0));
@@ -65,8 +76,29 @@ public sealed class AdapterCatalogApiTests
             Assert.AreEqual(StatusCode.InvalidArgument, error.StatusCode);
         }
         Assert.ThrowsExactly<RpcException>(() => registry.Register(id, "process", null, writer, []));
+        Assert.ThrowsExactly<RpcException>(() =>
+            registry.Register(id, "crawler", null, writer, ["feed"], 1, ["*.example.org"]));
         Assert.IsTrue(registry.TryGetConnection(id, out var current));
         Assert.AreSame(original, current);
+    }
+
+    [TestMethod]
+    public async Task DowngradedConnectionCannotReceiveSelectedTask()
+    {
+        var registry = new NodeConnectionRegistry(TimeProvider.System);
+        var id = Guid.NewGuid();
+        var writer = new Writer();
+        var execution = ChannelExecution.FromChannel("stats.zxfb.list", "stats.zxfb.detail", "skip", "{}");
+        string[] codes = [execution.SourceAdapter, execution.DetailAdapter];
+        using var first = registry.Register(id, "crawler", null, writer, codes, 1, [ChannelExecution.StatsHost]);
+        Assert.IsTrue(first.Snapshot().CanExecute(execution));
+        using var oldVersion = registry.Register(id, "crawler", null, writer, codes);
+        var dispatcher = new GrpcNodeDispatcher(registry, Options.Create(new GrpcOptions()),
+            NullLogger<GrpcNodeDispatcher>.Instance);
+        var detail = new TaskDetail(1, "list", 1, Execution: execution);
+        var plan = new TaskPlan(1, TaskTypes.ChannelRound, detail);
+        var request = new DispatchRequest(1, plan.TaskType, plan.DetailJson(), DispatchToken.New(), execution);
+        Assert.IsFalse(await dispatcher.DispatchAsync(id, request, CancellationToken.None));
     }
 
     private sealed class Writer : IServerStreamWriter<AdminMessage>

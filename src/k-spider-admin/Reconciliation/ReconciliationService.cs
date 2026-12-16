@@ -142,7 +142,7 @@ public sealed class ReconciliationService(
         var candidates = nodeDirectory.GetOnlineNodes(NodeTypes.Crawler)
             .Where(node => node.NodeId != task.NodeId)
             .ToList();
-        var selected = nodeSelector.Select(candidates);
+        var selected = nodeSelector.Select(candidates, detail.Execution);
         if (selected is null)
         {
             AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, reason);
@@ -175,7 +175,7 @@ public sealed class ReconciliationService(
             return;
         }
 
-        var request = new DispatchRequest(task.Id, plan.TaskType, plan.DetailJson(), result.Token.Value);
+        var request = new DispatchRequest(task.Id, plan.TaskType, task.TaskDetailJson, result.Token.Value, detail.Execution);
         var sent = await dispatcher.DispatchAsync(selected.NodeId, request, cancellationToken);
         if (sent)
         {
@@ -233,9 +233,11 @@ public sealed class ReconciliationService(
     {
         try
         {
-            return AdminJson.Deserialize<TaskDetail>(task.TaskDetailJson);
+            var detail = AdminJson.Deserialize<TaskDetail>(task.TaskDetailJson);
+            detail?.Execution?.Validate();
+            return detail;
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or FormatException)
         {
             return null;
         }

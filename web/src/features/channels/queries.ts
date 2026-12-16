@@ -79,7 +79,7 @@ export function useWriteConfiguration() {
   })
 }
 
-/** 目录展示在线快照，页面可见时定期更新，渠道表单仍读取轻量选项。 */
+/** 目录展示在线快照，页面可见时定期更新，渠道表单也据此预览可用节点。 */
 export function useAdapterCatalog() {
   return useQuery({
     queryKey: queryKeys.channels.catalog,

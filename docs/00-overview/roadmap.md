@@ -51,7 +51,7 @@ M1.5 引入的新依赖已按红线 10 登记（前端工具见 [0006-frontend-s
 - [x] 创建 `src/k-spider-grpc/`：proto 草案与生成代码，admin / crawler 共同引用（[0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)）；
 - [x] admin 模块化单体、任务状态机、PostgreSQL 仓储、认证与 REST 基座（[0010-admin-modular-monolith.md](../20-adr/0010-admin-modular-monolith.md)、[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；
 - [ ] 确认 proto 字段、错误码与流控（草案见 `src/k-spider-grpc/Protos/scheduler.proto`）；
-- [x] admin 调度循环：读 `channel.schedule` 生成任务包，按节点负载派发（实站记录见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)）；
+- [x] admin 调度循环：读 `channel.schedule` 生成任务包，按执行能力及节点负载派发（实站记录见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)）；
 - [x] 扩展注册消息，按在线连接展示抓取节点能力（[0016-adapter-registry.md](../20-adr/0016-adapter-registry.md)），其余消息字段仍待确认；
 - [x] 节点注册、心跳、任务下发、取消、探测与终态回报（采集节点已接入，探测超时场景仍需故障演练）；
 - [x] 对账与重派：无活动超时、探测 K/T、重派上限与 `abandoned` 收敛（admin 侧已实现，待联调）；
@@ -66,6 +66,7 @@ M1.5 引入的新依赖已按红线 10 登记（前端工具见 [0006-frontend-s
 - [x] 代码注册、启动与部署同步、目录查询、长连接注册与接单；
 - [x] hosting / channel / engine / adapter / parser / kernel / common / repository 分层落地；
 - [x] 公开页面 HttpGateway、按主机串行、最小间隔与失败冷却；
+- [x] 渠道声明式采集、快照及节点能力匹配（[0008-channel-execution.md](../40-specs/0008-channel-execution.md)）；
 - [ ] 其他来源的通用策略与异常页面识别；
 - [x] `write_mode` 三模式、双键水位写入侧、`update_time` 刷新、`KDbException` 边界；
 - [x] 首个数据源的真实响应夹具、数据库回归与平台阅读联调。

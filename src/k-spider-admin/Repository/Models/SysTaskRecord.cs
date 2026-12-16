@@ -30,13 +30,15 @@ public sealed record SysTaskRecord(
 /// <param name="Status">初始状态，应为 pushing。</param>
 /// <param name="ExtraJson">初始 extra JSON。</param>
 /// <param name="RequiredChannelId">调度新建时保护来源渠道，其他任务无需渠道外键。</param>
+/// <param name="RequiredChannelUpdateTime">仅接受选点时所见的渠道版本。</param>
 public sealed record SysTaskInsert(
     Guid NodeId,
     string TaskType,
     string TaskDetailJson,
     string Status,
     string ExtraJson,
-    long? RequiredChannelId = null);
+    long? RequiredChannelId = null,
+    DateTime? RequiredChannelUpdateTime = null);
 
 /// <summary>
 ///     任务查询条件。

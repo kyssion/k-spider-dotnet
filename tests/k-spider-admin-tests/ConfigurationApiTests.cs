@@ -79,5 +79,28 @@ public sealed class ConfigurationApiTests
         Assert.AreEqual(HttpStatusCode.NotFound, (await app.Client.GetAsync($"{Channels}/2")).StatusCode);
     }
 
+    [TestMethod]
+    public async Task MixedAdaptersRequireValidRulesBeforeSaving()
+    {
+        await using var app = await AdminApiHarness.StartAsync();
+        app.Channels.SeedCategory(new ChannelCategoryRecord(1, null, "站点", "site", 0, "active"));
+        app.Channels.Adapters.Add(new AdapterOption("web.json.list", "列表", "source"));
+        app.Channels.Adapters.Add(new AdapterOption("web.html.detail", "详情", "detail"));
+        var rule = """
+            {"crawl":{"list_url":"https://feed.example.org/","item_path":"$.data","link_path":"url",
+            "detail_path":"#article","detail_host":"news.example.org","batch_limit":2}}
+            """;
+        var input = new ChannelInput(1, "新闻", "web.json.list", "web.html.detail", "skip", null, "paused", "{}", rule);
+        foreach (var bad in new[] { "{}", rule.Replace("https://", "http://"), rule.Replace("batch_limit", "script") })
+        {
+            using var failure = await app.Client.PostAsJsonAsync(Channels, input with { ExtraJson = bad });
+            Assert.AreEqual(HttpStatusCode.BadRequest, failure.StatusCode);
+        }
+        Assert.IsEmpty(app.Channels.Channels);
+        using var created = await app.Client.PostAsJsonAsync(Channels, input);
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
+        Assert.AreEqual(rule, app.Channels.Channels.Single().ExtraJson);
+    }
+
     private sealed record CategoryListItem(long Id, string Path);
 }

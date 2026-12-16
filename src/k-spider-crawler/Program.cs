@@ -28,6 +28,8 @@ if (!synchronizeOnly && args.Any(arg => arg is "--sync-adapters" or "--list-adap
 var builder = Host.CreateApplicationBuilder(synchronizeOnly ? [] : args);
 builder.Configuration.AddEnvironmentVariables(prefix: "K_SPIDER__");
 builder.Services.AddSingleton(registry);
+builder.Services.AddSingleton(new CrawlDomains(builder.Configuration.GetSection("Crawler:AllowedHosts").Get<string[]>(),
+    builder.Configuration.GetValue<bool>("Crawler:AllowFakeIp")));
 builder.Services.AddSingleton<CrawlerRegistration>();
 builder.Services.AddSingleton<IAdapterCatalog>(_ =>
     new PostgresAdapterCatalog(builder.Configuration["Database:ConnectionString"]));
@@ -41,7 +43,7 @@ if (!synchronizeOnly)
     builder.Services.AddSingleton(sp => new Scheduler.SchedulerClient(sp.GetRequiredService<GrpcChannel>()));
     builder.Services.AddSingleton(_ => new RoundRepository(builder.Configuration["Database:ConnectionString"]
         ?? throw new InvalidOperationException("请配置 Database:ConnectionString")));
-    builder.Services.AddSingleton(_ => HttpGateway.CreateClient());
+    builder.Services.AddSingleton(sp => HttpGateway.CreateClient(sp.GetRequiredService<CrawlDomains>()));
     builder.Services.AddSingleton(TimeProvider.System);
     builder.Services.AddSingleton<HttpGateway>();
     builder.Services.AddSingleton<ChannelBindings>();

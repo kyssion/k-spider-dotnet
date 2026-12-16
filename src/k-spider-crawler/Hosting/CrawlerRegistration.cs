@@ -1,4 +1,6 @@
 using Grpc.Core;
+using KSpider.Crawler.Kernel;
+using KSpider.Grpc.Execution;
 using KSpider.Crawler.Adapter;
 using KSpider.Grpc.Scheduler;
 
@@ -6,7 +8,8 @@ namespace KSpider.Crawler.Hosting;
 
 /// <summary>节点启动时生成唯一身份，同一进程内的每次重连重发完整代码清单。</summary>
 /// <param name="registry">与数据库同步共用的已验证注册表。</param>
-public sealed class CrawlerRegistration(AdapterRegistry registry)
+/// <param name="domains">与网络入口共用的部署允许列表。</param>
+public sealed class CrawlerRegistration(AdapterRegistry registry, CrawlDomains? domains = null)
 {
     /// <summary>重启后使用新身份，不沿用旧进程的在线能力。</summary>
     public Guid NodeId { get; } = Guid.NewGuid();
@@ -14,7 +17,8 @@ public sealed class CrawlerRegistration(AdapterRegistry registry)
     /// <summary>生成独立的 Connect 首帧，显式发送空清单以区别未上报的旧节点。</summary>
     public NodeMessage CreateMessage(string? deviceJson = null)
     {
-        var capabilities = new AdapterCapabilities();
+        var capabilities = new AdapterCapabilities { ExecutionVersion = ChannelExecution.CurrentVersion };
+        capabilities.AllowedHosts.AddRange((domains ?? new CrawlDomains()).Hosts.Order(StringComparer.Ordinal));
         capabilities.Codes.AddRange(registry.Entries.Select(entry => entry.Code));
         return new NodeMessage
         {

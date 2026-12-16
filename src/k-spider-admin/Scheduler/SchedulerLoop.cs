@@ -13,7 +13,7 @@ using Microsoft.Extensions.Options;
 namespace KSpider.Admin.Scheduler;
 
 /// <summary>
-///     中央调度循环：读 active 渠道 → 判断到期 → 选节点 → 建任务包 → 派发。
+///     中央调度循环：读 active 渠道 → 判断到期 → 建任务包 → 选节点 → 派发。
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -23,7 +23,7 @@ namespace KSpider.Admin.Scheduler;
 ///     </para>
 ///     <para>
 ///         选节点在插入 sys_task 之前完成：表结构要求 node_id NOT NULL，先建任务再选节点
-///         无法落库。没有在线 crawler 节点时本轮跳过，不产生无主任务。
+///         无法落库。没有兼容的在线 crawler 节点时本轮跳过，不产生无主任务。
 ///     </para>
 ///     <para>
 ///         派发失败只把任务置为 push_failed，guard 仍持有；后续由对账循环按超时重派，
@@ -103,15 +103,24 @@ public sealed class SchedulerLoop(
                 continue;
             }
 
-            var node = nodeSelector.Select(availableNodes);
+            TaskPlan plan;
+            try
+            {
+                plan = planner.CreateListRound(channel);
+            }
+            catch (Exception ex) when (ex is JsonException or FormatException)
+            {
+                AdminLog.ScheduleInvalid(logger, channel.Id, "采集规则无效");
+                continue;
+            }
+            var node = nodeSelector.Select(availableNodes, plan.Detail.Execution);
             if (node is null)
             {
                 // 没有在线 crawler 节点时不插入任务，避免产生无法派发的无主任务。
-                AdminLog.SchedulerSkipped(logger, channel.Id, "no_online_crawler_node");
+                AdminLog.SchedulerSkipped(logger, channel.Id, "no_compatible_crawler_node");
                 continue;
             }
 
-            var plan = planner.CreateListRound(channel);
             // 读取 active 列表后可能发生删除或退役；数据库确认渠道仍存在时才会建单。
             SysTaskRecord task;
             try
@@ -142,7 +151,7 @@ public sealed class SchedulerLoop(
             }
 
             var token = DispatchToken.From(extra.DispatchToken);
-            var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token);
+            var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token, plan.Detail.Execution);
             var sent = await dispatcher.DispatchAsync(node.NodeId, request, cancellationToken);
             if (sent)
             {

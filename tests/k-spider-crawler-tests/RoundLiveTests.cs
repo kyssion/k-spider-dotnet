@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
+using KSpider.Grpc.Execution;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Engine;
@@ -90,6 +92,79 @@ public sealed class RoundLiveTests : IAsyncDisposable
         command.Parameters.AddWithValue("node", _node.NodeId);
         command.Parameters.AddWithValue("state", state);
         return new Dispatch((long)(await command.ExecuteScalarAsync(_ct))!, _node.NodeId, "initial");
+    }
+
+    /// <summary>持久任务使用跨域的混合格式，数据库当前渠道仍是统计局，故能检出误读当前配置。</summary>
+    [TestMethod]
+    public async Task FrozenMixedRoundPagesAndPersistsExactRawData()
+    {
+        var task = await DispatchAsync("append");
+        var rule = RuleTests.Mixed;
+        var snapshot = new ChannelExecution(1, "web.json.list", "web.html.detail", "skip", rule);
+        await using var command = new NpgsqlCommand("""
+            UPDATE sys_task SET task_detail=task_detail || jsonb_build_object('execution',@snapshot::jsonb)
+            """, _db);
+        command.Parameters.AddWithValue("snapshot", JsonSerializer.Serialize(snapshot, ChannelExecution.Json));
+        await command.ExecuteNonQueryAsync(_ct);
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var requests = new List<Uri>();
+        var detail = RuleTests.Sina("detail.html");
+        var page = RuleTests.Sina("roll_page1.json");
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            var target = request.RequestUri!;
+            requests.Add(target);
+            var raw = target == rule.Page(1) ? page :
+                target == rule.Page(2) ? RuleTests.Sina("roll_page2.json") : detail;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(raw) };
+        });
+        using var client = new HttpClient(handler);
+        var domains = new CrawlDomains([rule.Page(1).Host, rule.DetailHost!]);
+        using var gateway = new HttpGateway(client, TimeProvider.System, domains);
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        await engine.RunAsync(task, _ct);
+        var first = new JsonRuleParser().Read(page, rule, rule.Page(1)).First();
+        CollectionAssert.AreEqual(new[] { rule.Page(1), rule.Page(2), first.Address }, requests);
+        Assert.AreEqual(1L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
+        Assert.AreEqual("skip", await ScalarAsync<string>("SELECT write_mode FROM data_source"));
+        Assert.AreEqual("web.json.list", await ScalarAsync<string>("SELECT adapter FROM data_source"));
+        Assert.AreEqual("web.html.detail", await ScalarAsync<string>("SELECT adapter FROM data_detail"));
+        Assert.AreEqual("success", await ScalarAsync<string>("SELECT exec_status FROM data_source"));
+        Assert.AreEqual(rule.ListUrl, await ScalarAsync<string>("SELECT extra->'crawl'->>'list_url' FROM data_source"));
+        Assert.AreEqual(first.Address.AbsoluteUri, await ScalarAsync<string>("SELECT fetch_url FROM data_detail"));
+        CollectionAssert.AreEqual(first.Raw, await ScalarAsync<byte[]>("SELECT raw FROM data_source"));
+        CollectionAssert.AreEqual(detail, await ScalarAsync<byte[]>("SELECT raw FROM data_detail"));
+    }
+
+    [TestMethod]
+    public async Task RetryReadsOriginalResourceRuleAfterChannelChanges()
+    {
+        var task = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        var rule = RuleTests.Mixed;
+        var page = rule.Page(2);
+        var old = new JsonRuleParser().Read(RuleTests.Sina("roll_page2.json"), rule, page).First();
+        await _store.SaveListAsync(round with
+        {
+            Source = "web.json.list",
+            Detail = "web.html.detail",
+            Crawl = rule,
+        }, "web", [old], _ct);
+
+        // 列表已切回统计局，本轮单条回填应优先恢复上次中断的资源。
+        using var handler = new ReleaseTests.ResponseHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(request.RequestUri == ReleaseList.Home
+                ? ReleaseTests.Fixture("list") : RuleTests.Sina("detail.html")),
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System,
+            new CrawlDomains([ReleaseList.Home.Host, rule.DetailHost!]));
+        await new RoundEngine(new ChannelBindings(_registry), gateway, _store).RunAsync(task, _ct);
+        Assert.AreEqual(old.Address.AbsoluteUri, await ScalarAsync<string>("SELECT fetch_url FROM data_detail"));
+        Assert.AreEqual(page.AbsoluteUri, await ScalarAsync<string>("SELECT extra->'crawl'->>'list_url' FROM data_source WHERE id=1"));
+        Assert.AreEqual("pending", await ScalarAsync<string>("SELECT exec_status FROM data_source WHERE id=2"));
     }
 
     private static Listing First() => new ReleaseParser().ReadList(ReleaseTests.Fixture("list"))[0];
@@ -344,9 +419,9 @@ public sealed class RoundLiveTests : IAsyncDisposable
         Assert.AreEqual(0, jobs.Count);
         Assert.AreEqual(2, handler.Calls);
         Assert.IsTrue(queue.Reader.TryRead(out var message));
-        Assert.AreEqual(task.Token, message.TaskResult.DispatchToken);
-        Assert.AreEqual(valid ? "success" : "run_failed", message.TaskResult.Status);
-        Assert.AreEqual(message.TaskResult.Status, await ScalarAsync<string>("SELECT status FROM sys_task"));
+        Assert.AreEqual(task.Token, message?.TaskResult.DispatchToken);
+        Assert.AreEqual(valid ? "success" : "run_failed", message?.TaskResult.Status);
+        Assert.AreEqual(message?.TaskResult.Status, await ScalarAsync<string>("SELECT status FROM sys_task"));
         Assert.AreEqual(valid ? "success" : "failed", await ScalarAsync<string>("SELECT exec_status FROM data_source"));
         Assert.AreEqual(valid ? 1L : 0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
     }

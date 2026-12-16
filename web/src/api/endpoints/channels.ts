@@ -112,6 +112,7 @@ export interface AdapterCatalog {
   onlineCount: number
   reportedCount: number
   items: AdapterItem[]
+  executionNodes?: Array<{ nodeId: string; executionVersion: number; allowedHosts: string[] }>
 }
 
 /**
