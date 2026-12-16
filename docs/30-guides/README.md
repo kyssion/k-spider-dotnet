@@ -1,7 +1,7 @@
 # 指南索引
 
 > 状态：持续更新
-> 最后更新：2026-11-09
+> 最后更新：2026-12-16
 
 本目录回答「怎么跑、怎么测、怎么改」。命令、端口与脚本行为以 [dev-workflow.md](dev-workflow.md)
 为唯一来源；技术文档骨架见 [10-architecture/README.md](../10-architecture/README.md)「技术文档骨架」，
@@ -29,7 +29,6 @@
 | Live 用例触发方式与凭据 | [testing.md](testing.md)「待确认事项」 |
 | v1 测试替换时间与迁移范围 | [testing.md](testing.md)「待确认事项」/ [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
 | CI 缓存与耗时调优 | [0007-ci-parallel-jobs.md](../20-adr/0007-ci-parallel-jobs.md) / [testing.md](testing.md)「待确认事项」 |
-| crawler 本地启动参数与端口 | [dev-workflow.md](dev-workflow.md)「待确认事项」 |
 | 生产部署托管、日志与回滚 | [dev-workflow.md](dev-workflow.md)「待确认事项」/ [roadmap.md](../00-overview/roadmap.md)「M6」 |
 | 生产端口、TLS 与反向代理 | [getting-started.md](getting-started.md)「待确认事项」/ [distributed.md](../10-architecture/distributed.md)「待确认事项」 |
 | 数据库连接串与账号键名 | [getting-started.md](getting-started.md)「待确认事项」/ [AGENTS.md](../../AGENTS.md) |

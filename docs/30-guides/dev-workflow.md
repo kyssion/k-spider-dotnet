@@ -37,7 +37,7 @@
 | admin PostgreSQL Live 测试 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-admin-tests/k-spider-admin-tests.csproj --filter "TestCategory=Live"` |
 | 启动 crawler | `dotnet run --project src/k-spider-crawler` |
 | 离线校验并列出编译进 crawler 的适配器 | `dotnet run --project src/k-spider-crawler -- --list-adapters` |
-| 部署时同步目录后退出（连接设置见 [crawler.md](../10-architecture/crawler.md)） | `dotnet run --project src/k-spider-crawler -- --sync-adapters` |
+| 部署时同步目录后退出（连接设置见 [crawler.md](../10-architecture/crawler.md)） | `dotnet run --project src/k-spider-crawler --no-launch-profile -- --sync-adapters` |
 | crawler 离线测试 | `dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory!=Live"` |
 | crawler 目录与抓取 PostgreSQL 联调 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory=Live"` |
 | 初始化业务表 | `psql -d k_spider -f db/001_business_tables.sql` |
@@ -123,9 +123,11 @@ lsof -nP -iTCP:5094 -sTCP:LISTEN
 
 - 数据库连接串与调度参数由各服务配置提供；admin 的 `appsettings.json` 已包含数据库、
   端点与调度/对账配置键，业务配置随实现补齐；用户系统暂缓期间无认证配置键（ADR 0014）；
-- admin 本地启动至少需要 `K_SPIDER__DATABASE__CONNECTIONSTRING`（或等价 appsettings 值）；
-  Development 环境也可用 `dotnet user-secrets set "Database:ConnectionString" "<连接串>" --project src/k-spider-admin`
-  保存本机默认测试库连接；user secrets 不进入仓库，其他环境仍由部署方注入；
+- admin 与 crawler 的 Development 环境共用本机 User Secrets。执行一次
+  `dotnet user-secrets set "Database:ConnectionString" "<连接串>" --project src/k-spider-admin`
+  即可为两个服务配置开发库。已配置 admin 的机器无需重复设置。显式设置的 `K_SPIDER__Database__ConnectionString` 优先；
+- `dotnet run --project src/k-spider-crawler` 默认使用 `dev` 启动配置，设置 `DOTNET_ENVIRONMENT=Development`。
+  非开发环境通过部署配置注入连接串，使用 `dotnet run` 时加 `--no-launch-profile` 避免套用本地启动配置；
 - 前端开发期通过 Vite 代理访问 `/api`，生产同源部署不需要代理。
 
 ## 测试与门禁
@@ -150,7 +152,6 @@ lsof -nP -iTCP:5094 -sTCP:LISTEN
 
 ## 待确认事项
 
-- crawler 的本地启动参数与端口（当前无 launchSettings）；
 - 生产部署的进程托管、日志与回滚方式。
 
 ## 相关文档

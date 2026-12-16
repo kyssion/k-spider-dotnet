@@ -7,6 +7,11 @@
         <Nullable>enable</Nullable>
     </PropertyGroup>
 
+    <!-- 两个服务在 Development 共用本机配置，避免任务派发与采集写入指向不同的库。 -->
+    <PropertyGroup Condition="'$(MSBuildProjectName)' == 'k-spider-admin' Or '$(MSBuildProjectName)' == 'k-spider-crawler'">
+        <UserSecretsId>e62df058-aca4-447c-9389-3e30e6700f16</UserSecretsId>
+    </PropertyGroup>
+
     <!--
       v2 服务的编译质量门禁 : 警告即错误 + 推荐级分析器 + 代码风格进入编译。
       v1 归档与 v1 过渡测试按「只作考古 / 过渡门禁」处理 , 不追溯补规则 , 因此排除。
