@@ -1,3 +1,5 @@
+using System.Data.Common;
+using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -15,6 +17,25 @@ public class BuildConfigurationTests
         "src/k-spider-process/k-spider-process.csproj",
         "src/k-spider-grpc/k-spider-grpc.csproj",
     ];
+
+    /// <summary>两端独立部署，开发默认值必须指向同一库，且不能包含访问凭据。</summary>
+    [TestMethod]
+    [DataRow("k-spider-admin")]
+    [DataRow("k-spider-crawler")]
+    public void DevelopmentDatabaseDefaultsMatchWithoutCredentials(string project)
+    {
+        var path = Path.Combine(Root, "src", project, "appsettings.Development.json");
+        using var settings = JsonDocument.Parse(File.ReadAllText(path));
+        var connection = new DbConnectionStringBuilder
+        {
+            ConnectionString = settings.RootElement.GetProperty("Database").GetProperty("ConnectionString").GetString(),
+        };
+
+        Assert.AreEqual("192.168.64.2", connection["Host"]);
+        Assert.AreEqual("5432", connection["Port"]);
+        Assert.AreEqual("k_spider", connection["Database"]);
+        Assert.AreEqual(3, connection.Count, "仓库中的默认连接串只保留主机、端口与库名");
+    }
 
     [TestMethod]
     public void V2ProjectsUseCentralPackageManagementWithoutVersions()

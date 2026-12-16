@@ -14,4 +14,9 @@
         <ProjectReference Include="..\k-spider-grpc\k-spider-grpc.csproj" />
     </ItemGroup>
 
+    <!-- Web SDK 默认发布 appsettings 文件，开发库地址只供本地运行。 -->
+    <ItemGroup>
+        <Content Update="appsettings.Development.json" CopyToPublishDirectory="Never" />
+    </ItemGroup>
+
 </Project>

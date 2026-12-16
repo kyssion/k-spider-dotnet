@@ -18,4 +18,9 @@
         <ProjectReference Include="..\k-spider-grpc\k-spider-grpc.csproj" />
     </ItemGroup>
 
+    <!-- 从构建目录启动时也能读取开发配置，部署产物不携带本地开发库地址。 -->
+    <ItemGroup>
+        <None Update="appsettings.Development.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
+    </ItemGroup>
+
 </Project>

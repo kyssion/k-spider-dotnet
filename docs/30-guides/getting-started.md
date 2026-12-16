@@ -45,10 +45,10 @@ psql -d k_spider -f db/003_auth_tables.sql
 
 ## 启动服务
 
-在独立终端分别运行 admin、crawler 和 web。开发库可按 [dev-workflow.md](dev-workflow.md)「配置与凭据」一次配置。若使用下面的环境变量示例，请在两个后端终端分别设置相同连接串。
+在独立终端分别运行 admin、crawler 和 web。两个服务的默认开发库与凭据配置见 [dev-workflow.md](dev-workflow.md)「配置与凭据」。若用环境变量覆盖默认值，请在两个后端终端分别设置相同的完整连接串。
 
 ```bash
-export K_SPIDER__DATABASE__CONNECTIONSTRING='Host=localhost;Database=k_spider;Username=<user>;Password=<password>'
+export K_SPIDER__DATABASE__CONNECTIONSTRING='Host=192.168.64.2;Port=5432;Database=k_spider;Username=<user>;Password=<password>'
 dotnet run --project src/k-spider-admin
 dotnet run --project src/k-spider-crawler
 cd web && pnpm install && pnpm dev

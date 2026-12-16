@@ -123,9 +123,10 @@ lsof -nP -iTCP:5094 -sTCP:LISTEN
 
 - 数据库连接串与调度参数由各服务配置提供；admin 的 `appsettings.json` 已包含数据库、
   端点与调度/对账配置键，业务配置随实现补齐；用户系统暂缓期间无认证配置键（ADR 0014）；
-- admin 与 crawler 的 Development 环境共用本机 User Secrets。执行一次
+- admin 与 crawler 的开发库默认值分别在 admin 的 [appsettings.Development.json](../../src/k-spider-admin/appsettings.Development.json) 和 crawler 的 [appsettings.Development.json](../../src/k-spider-crawler/appsettings.Development.json) 中。两个文件只指定 PostgreSQL 主机、端口和库名，不随服务发布。
+- 两个服务在 Development 环境共用本机 User Secrets。需要指定账号密码或更换开发库时，执行一次
   `dotnet user-secrets set "Database:ConnectionString" "<连接串>" --project src/k-spider-admin`
-  即可为两个服务配置开发库。已配置 admin 的机器无需重复设置。显式设置的 `K_SPIDER__Database__ConnectionString` 优先；
+  即可覆盖两个服务的完整连接串。已配置 admin 的机器无需重复设置。显式设置的 `K_SPIDER__Database__ConnectionString` 优先；
 - `dotnet run --project src/k-spider-crawler` 默认使用 `dev` 启动配置，设置 `DOTNET_ENVIRONMENT=Development`。
   非开发环境通过部署配置注入连接串，使用 `dotnet run` 时加 `--no-launch-profile` 避免套用本地启动配置；
 - 前端开发期通过 Vite 代理访问 `/api`，生产同源部署不需要代理。
