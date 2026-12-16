@@ -47,6 +47,20 @@ public class SchedulerContractTests
     }
 
     [TestMethod]
+    public void RegistrationDistinguishesLegacyEmptyAndPopulatedCapabilities()
+    {
+        var register = new Register { NodeType = "crawler" };
+        Assert.IsNull(Register.Parser.ParseFrom(register.ToByteArray()).AdapterCapabilities);
+        register.AdapterCapabilities = new AdapterCapabilities();
+        var empty = Register.Parser.ParseFrom(register.ToByteArray());
+        Assert.IsNotNull(empty.AdapterCapabilities);
+        Assert.IsEmpty(empty.AdapterCapabilities.Codes);
+        register.AdapterCapabilities.Codes.Add(["feed", "article"]);
+        var parsed = NodeMessage.Parser.ParseFrom(new NodeMessage { Register = register }.ToByteArray());
+        Assert.AreEqual(register.AdapterCapabilities.Codes, parsed.Register.AdapterCapabilities.Codes);
+    }
+
+    [TestMethod]
     public void AdminMessageKeepsCancelPayload()
     {
         var message = new AdminMessage

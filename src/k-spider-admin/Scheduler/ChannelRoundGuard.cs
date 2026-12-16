@@ -28,6 +28,24 @@ public sealed class ChannelRoundGuard(ILogger<ChannelRoundGuard> logger) : ITask
         return _activeTasks.ContainsKey(channelId);
     }
 
+    /// <summary>到期时补偿节点已写终态但流上通知丢失的情况，只能释放复核过的原持有者。</summary>
+    public async Task<bool> IsStillRunningAsync(long channelId, ITaskRepository tasks, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(tasks);
+        if (!TryGetActiveTaskId(channelId, out var id))
+        {
+            return false;
+        }
+
+        // 清理器只删除终态任务。未知状态及待重派的失败任务继续占用互斥。
+        var task = await tasks.GetAsync(id, ct);
+        if (task is null || AdminTaskStatusExtensions.TryParse(task.Status, out var state) && state.IsTerminal())
+        {
+            Release(channelId, id);
+        }
+        return IsHeld(channelId);
+    }
+
     /// <summary>
     ///     尝试占用渠道互斥。
     /// </summary>

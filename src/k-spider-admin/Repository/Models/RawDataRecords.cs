@@ -14,6 +14,7 @@ namespace KSpider.Admin.Repository.Models;
 /// <param name="Raw">原始载荷；列表查询为 null。</param>
 /// <param name="CreateTime">创建时间（UTC）。</param>
 /// <param name="UpdateTime">更新时间（UTC）。</param>
+/// <param name="DetailCount">已有详情数量，不读取载荷。</param>
 public sealed record RawDataSourceRecord(
     long Id,
     long ChannelId,
@@ -25,7 +26,8 @@ public sealed record RawDataSourceRecord(
     int RawSize,
     byte[]? Raw,
     DateTime CreateTime,
-    DateTime UpdateTime);
+    DateTime UpdateTime,
+    long DetailCount = 0);
 
 /// <summary>
 ///     data_detail 只读快照；列表查询 Raw 为 null，详情查询才填充原始载荷。
@@ -64,6 +66,10 @@ public sealed record RawDataDetailRecord(
 /// <param name="ToUtc">可选创建时间上界（UTC）。</param>
 /// <param name="ExecStatus">可选执行状态。</param>
 /// <param name="DataStatus">可选数据状态。</param>
+/// <param name="CategoryId">渠道直属分类。</param>
+/// <param name="Adapter">来源适配器编码。</param>
+/// <param name="RecordKey">完整资源键。</param>
+/// <param name="HasDetail">按是否已有内容过滤。</param>
 public sealed record RawDataSourceQuery(
     int Page,
     int PageSize,
@@ -71,4 +77,8 @@ public sealed record RawDataSourceQuery(
     DateTime? FromUtc = null,
     DateTime? ToUtc = null,
     string? ExecStatus = null,
-    string? DataStatus = null);
+    string? DataStatus = null,
+    long? CategoryId = null,
+    string? Adapter = null,
+    string? RecordKey = null,
+    bool? HasDetail = null);

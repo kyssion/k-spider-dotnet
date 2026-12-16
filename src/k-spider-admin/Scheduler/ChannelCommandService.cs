@@ -59,7 +59,10 @@ public sealed class ChannelCommandService(
             return ChannelCommandOutcome.Success;
         }
 
-        await channels.UpdateStatusAsync(channelId, "paused", cancellationToken);
+        if (!await channels.UpdateStatusAsync(channelId, "paused", cancellationToken))
+        {
+            return ChannelCommandOutcome.Conflict;
+        }
         AdminLog.ChannelStatusChanged(logger, channelId, "paused");
         return ChannelCommandOutcome.Success;
     }
@@ -90,7 +93,10 @@ public sealed class ChannelCommandService(
             return ChannelCommandOutcome.Success;
         }
 
-        await channels.UpdateStatusAsync(channelId, "active", cancellationToken);
+        if (!await channels.UpdateStatusAsync(channelId, "active", cancellationToken))
+        {
+            return ChannelCommandOutcome.Conflict;
+        }
         AdminLog.ChannelStatusChanged(logger, channelId, "active");
         return ChannelCommandOutcome.Success;
     }

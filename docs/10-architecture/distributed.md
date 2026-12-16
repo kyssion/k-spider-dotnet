@@ -1,7 +1,7 @@
 # k-spider 分布式架构方案
 
 > 状态：持续更新
-> 最后更新：2026-12-14
+> 最后更新：2026-12-16
 
 本文定义 `sys_node` / `sys_task` 语义、状态机、调度、对账、取消与故障边界；物理结构以
 [002_sys_tables.sql](../../db/002_sys_tables.sql) 为唯一权威。业务表、平台架构与认证见本文「相关文档」。
@@ -75,6 +75,8 @@ WHERE id=@task
 
 admin 读 `channel.schedule` 生成渠道轮任务包 → 按心跳负载快照选节点（简单均衡）→ 落 `sys_task`（`pushing` + 新 token）→ 流上 `task_dispatch` → 成功置 `pushed`，失败置 `push_failed`。同一渠道同一时刻只派发一个任务（admin 内存互斥 + 重启后从非终态恢复互斥映射）；同源站跨渠道的 QPS 叠加由 crawler 的 host 级限流兜底。
 
+调度首次建单在同一条 SQL 中锁定并复核渠道仍为 active，防止配置删除、退役或暂停成功后按旧快照建单。已建任务的处理规则不变。
+
 ### 对账
 
 admin 周期扫描非终态任务，统一判据：`status` 非终态 AND `update_time < now() - 无活动超时`。节点跑批时每批回报进度 touch `update_time`，因此一个索引扫描同时覆盖“节点死了”与“任务卡死了”，健康长任务不会误杀。
@@ -116,6 +118,16 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 - 上行：`register` / `heartbeat`（10s，负载快照）/ `task_result`（终态唤醒）/ `probe_reply`；
 - 下行：`register_ack` / `task_dispatch` / `task_cancel` / `probe_request`；
 - 每连接写操作加锁序列化下行；节点断线后指数退避重连（1/2/5/10/30s），重连成功即重新绑定 `node_id`。
+
+### 首条渠道执行边界
+
+[0017-stats-channel.md](../20-adr/0017-stats-channel.md) 沿用 `channel_round` 的 `list` 包。节点收到消息时可能仍在 pushing，短暂等待 pushed，按任务、节点和派发 token 条件接单。以库内任务包为准。资源批次和每条详情提交前在同一短事务内校验 running 及派发归属并刷新进度，网络请求在事务外。终态先落库再通知，断线期间继续执行已领任务。探测仅对本机仍持有的任务应答存活。
+
+### 节点适配器能力
+
+按 [0016-adapter-registry.md](../20-adr/0016-adapter-registry.md) 扩展 Register，其他草案范围维持原状。第 4 字段 `adapter_capabilities` 为可选消息，包含第 1 字段 `repeated string codes`。省略表示未报告，显式空消息表示没有适配器。只接受 crawler 声明，重复、空白或带首尾空白的编码返回 InvalidArgument。编码按大小写精确匹配。
+
+能力仅存于当前连接，重连整份替换，下线即失效。只统计 admin 内存中在线的 crawler。存在匹配即显示支持节点；没有匹配时分别区分零在线、仍有节点未报告、所有节点均已报告且不支持。能力不参与派发、重派或存储镜像。
 
 ### 监听端点
 

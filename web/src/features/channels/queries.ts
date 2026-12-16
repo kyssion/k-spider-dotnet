@@ -1,12 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   getChannel,
+  getAdapterCatalog,
+  listAdapters,
+  writeConfiguration,
   listChannelCategories,
   listChannels,
   pauseChannel,
   resumeChannel,
   type ChannelListFilters,
 } from '../../api/endpoints/channels'
+import { isApiError } from '../../api/errors'
 import { queryKeys } from '../../lib/query-keys'
 
 /** 渠道列表；placeholderData 保留上一页，翻页时不闪空表。 */
@@ -51,5 +55,35 @@ export function useResumeChannel() {
   return useMutation({
     mutationFn: (id: number) => resumeChannel(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.channels.all }),
+  })
+}
+
+/** 分类操作无需等待适配器目录。 */
+export function useAdapters(enabled: boolean) {
+  return useQuery({ queryKey: queryKeys.channels.adapters, queryFn: listAdapters, enabled })
+}
+
+/** 冲突可能来自另一操作者，保留草稿并刷新受影响的读模型。 */
+export function useWriteConfiguration() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: writeConfiguration,
+    onSettled: async (_, error) => {
+      if (error && !(isApiError(error) && [404, 409].includes(error.status))) return
+      await Promise.all(
+        [queryKeys.channels.all, queryKeys.rawData.all, queryKeys.overview].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
+      )
+    },
+  })
+}
+
+/** 目录展示在线快照，页面可见时定期更新，渠道表单仍读取轻量选项。 */
+export function useAdapterCatalog() {
+  return useQuery({
+    queryKey: queryKeys.channels.catalog,
+    queryFn: getAdapterCatalog,
+    refetchInterval: 15000,
   })
 }

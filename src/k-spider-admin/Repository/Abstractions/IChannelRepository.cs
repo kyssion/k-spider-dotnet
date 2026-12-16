@@ -36,6 +36,24 @@ public interface IChannelRepository
     /// <param name="cancellationToken">取消令牌。</param>
     Task<IReadOnlyList<ChannelCategoryRecord>> ListCategoriesAsync(CancellationToken cancellationToken);
 
+    /// <summary>读取适配器目录，供配置选择和保存前校验。</summary>
+    Task<IReadOnlyList<AdapterOption>> ListAdaptersAsync(CancellationToken cancellationToken);
+
+    /// <summary>一次读取完整目录与渠道引用，未被渠道引用的适配器也需保留。</summary>
+    Task<IReadOnlyList<AdapterCatalogRow>> ListAdapterCatalogAsync(CancellationToken cancellationToken);
+
+    /// <summary>在同一事务内校验父链并重写子树路径；空主键表示新增。</summary>
+    Task<WriteResult> SaveCategoryAsync(long? id, CategoryInput input, CancellationToken cancellationToken);
+
+    /// <summary>仅允许删除未被引用的空分类。</summary>
+    Task<WriteResult> DeleteCategoryAsync(long id, CancellationToken cancellationToken);
+
+    /// <summary>写入完整配置，不更新已经退役的渠道；空主键表示新增。</summary>
+    Task<WriteResult> SaveChannelAsync(long? id, ChannelInput input, CancellationToken cancellationToken);
+
+    /// <summary>只删除不存在采集资源和任务引用的渠道。</summary>
+    Task<WriteResult> DeleteChannelAsync(long id, CancellationToken cancellationToken);
+
     /// <summary>
     ///     更新渠道状态（active / paused / retired）。
     /// </summary>

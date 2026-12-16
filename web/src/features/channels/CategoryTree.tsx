@@ -83,7 +83,7 @@ function TreeBranch({
   return (
     <div>
       <TreeButton
-        label={node.category.name}
+        label={node.category.name + (node.category.status === 'disabled' ? '（停用）' : '')}
         depth={depth}
         active={selectedId === node.category.id}
         onClick={() => onSelect(node.category.id)}

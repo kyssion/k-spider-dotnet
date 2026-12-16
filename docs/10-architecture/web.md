@@ -4,7 +4,7 @@
 > 最后更新：2026-12-16
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
-组件测试，原始数据页面待补。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
+组件测试。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
 数据语义见本文「相关文档」。
 
 ## 定位与职责
@@ -75,18 +75,22 @@ app → pages → features → components
 | 路由 | 页面 | 主要数据 | 规格 |
 | --- | --- | --- | --- |
 | `/` | 总览 | `GET /api/overview` | [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) |
-| `/channels` | 渠道列表 | `GET /api/channels` | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
+| `/adapters` | 适配器目录 | `GET /api/crawler-adapters/catalog` | [0006-adapter-catalog.md](../40-specs/0006-adapter-catalog.md) |
+| `/channels` | 分类和渠道维护 | 见本文路由表下方的配置维护说明 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
 | `/channels/:id` | 渠道详情 | 渠道详情、暂停/恢复 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
 | `/tasks` | 任务列表 | `GET /api/tasks` | 本页 |
 | `/tasks?task=:id` | 任务详情 Sheet | 任务详情、取消 | 本页 |
 | `/nodes` | 节点状态 | `GET /api/nodes` | 本页 |
-| `/raw-data` | 原始数据浏览（页面待补） | `GET /api/raw-data/sources` | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
-| `/raw-data/sources/:id` | 原始数据详情（页面待补） | 详情与 raw | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
+| `/raw-data` | 原始数据浏览 | `GET /api/raw-data/sources` | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
+| `/raw-data/sources/:id` | 原始数据详情 | 详情与 raw | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
 | `*` | 404 | 无 | 本页 |
 
 - 用户系统暂缓期间全部页面匿名可访问（ADR 0014）；登录/账号路由已移除，未来回归时按 auth.md 重建。
-- 当前总览用 CSS 绘制环图；后续引入复杂图表或原始数据详情时按路由拆包，避免加重首屏。
+- 总览用 CSS 绘制环图，原始数据阅读页按路由延迟加载。
 - `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
+
+渠道配置维护沿用渠道页，写入和目录接口见 [admin.md](admin.md)「配置维护」，交互见 [0005-channel-configuration.md](../40-specs/0005-channel-configuration.md)。
+原始数据页按分类与渠道进入资源列表，阅读时保留列表查询串；详情分页独立，切换资源不沿用上一条内容。超长 UTF-8 文本可以按段阅读，HTML 仅作为原文显示。复制与下载覆盖完整载荷。
 
 ### UI 设计系统
 
@@ -188,7 +192,7 @@ app → pages → features → components
   Zustand store 行为。
 - **组件**：覆盖 `web/src/components/ui`、`web/src/components/data`、布局与反馈组件的渲染、
   交互、加载、空、错误与禁用态；每个新增组件必须补同目录测试。
-- **页面 E2E**：Playwright 离线用例覆盖匿名直达总览、渠道列表/分类筛选/暂停二次确认、渠道详情、
+- **页面 E2E**：Playwright 离线用例覆盖匿名直达总览、渠道列表/分类筛选/暂停二次确认、渠道详情、分类与渠道表单、资源筛选与详情阅读、
   任务取消二次确认与节点状态；业务 API 在用例内 mock，保持门禁离线。另有 `web/tests/live/`
   真实后端用例：真实 Chromium 访问 admin 托管产物，API 直连 admin 与 PostgreSQL，
   覆盖核心页面、渠道启停和任务取消，通过 `pnpm test:e2e:live` 手动执行。

@@ -91,7 +91,8 @@ public sealed class RawDataQueryService(IRawDataRepository rawData)
             record.ExecStatus,
             record.RawSize,
             record.CreateTime,
-            record.UpdateTime);
+            record.UpdateTime,
+            record.DetailCount);
     }
 
     private static RawDataSourceDetailView MapSourceDetail(RawDataSourceRecord record)
@@ -108,7 +109,8 @@ public sealed class RawDataQueryService(IRawDataRepository rawData)
             ToBase64(record.Raw),
             "base64",
             record.CreateTime,
-            record.UpdateTime);
+            record.UpdateTime,
+            record.DetailCount);
     }
 
     private static RawDataDetailListItem MapDetailList(RawDataDetailRecord record)

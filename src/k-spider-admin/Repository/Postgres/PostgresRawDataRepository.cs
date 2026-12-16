@@ -15,7 +15,8 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
 {
     private const string SourceColumns =
         "ds.id, ds.channel_id, c.channel_name, ds.adapter, ds.record_key, ds.data_status, ds.exec_status, " +
-        "octet_length(ds.raw)::int AS raw_size, ds.create_time, ds.update_time";
+        "octet_length(ds.raw)::int AS raw_size, ds.create_time, ds.update_time, " +
+        "(SELECT count(*) FROM data_detail dd WHERE dd.source_id=ds.id) AS detail_count";
 
     private const string DetailColumns =
         "dd.id, dd.source_id, dd.fetch_url, dd.adapter, dd.record_key, dd.data_status, dd.exec_status, " +
@@ -34,6 +35,31 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
         {
             where.Append(" AND ds.channel_id=@channelId::bigint");
             parameters.Add(Parameter("channelId", channelId));
+        }
+
+        if (query.CategoryId is { } categoryId)
+        {
+            where.Append(" AND c.category_id=@categoryId::bigint");
+            parameters.Add(Parameter("categoryId", categoryId));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Adapter))
+        {
+            where.Append(" AND ds.adapter=@adapter::text");
+            parameters.Add(Parameter("adapter", query.Adapter));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.RecordKey))
+        {
+            where.Append(" AND ds.record_key=@recordKey::text");
+            parameters.Add(Parameter("recordKey", query.RecordKey));
+        }
+
+        if (query.HasDetail is { } hasDetail)
+        {
+            // 使用存在性过滤，避免一对多关联放大列表行数与分页总数。
+            where.Append(hasDetail ? " AND EXISTS" : " AND NOT EXISTS");
+            where.Append(" (SELECT 1 FROM data_detail d WHERE d.source_id=ds.id)");
         }
 
         if (query.FromUtc is { } from)
@@ -60,7 +86,7 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
             parameters.Add(Parameter("dataStatus", query.DataStatus));
         }
 
-        var countSql = $"SELECT count(*)::bigint FROM data_source ds {where}";
+        var countSql = $"SELECT count(*)::bigint FROM data_source ds JOIN channel c ON c.id=ds.channel_id {where}";
         var listSql = $"""
             SELECT {SourceColumns}
             FROM data_source ds
@@ -187,7 +213,8 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
             reader.GetInt32(7),
             null,
             GetDateTime(reader, 8),
-            GetDateTime(reader, 9));
+            GetDateTime(reader, 9),
+            reader.GetInt64(10));
     }
 
     private static RawDataSourceRecord ReadSourceDetail(DbDataReader reader)
@@ -201,9 +228,10 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
             reader.GetString(5),
             reader.GetString(6),
             reader.GetInt32(7),
-            reader.IsDBNull(10) ? null : reader.GetFieldValue<byte[]>(10),
+            reader.IsDBNull(11) ? null : reader.GetFieldValue<byte[]>(11),
             GetDateTime(reader, 8),
-            GetDateTime(reader, 9));
+            GetDateTime(reader, 9),
+            reader.GetInt64(10));
     }
 
     private static RawDataDetailRecord ReadDetailList(DbDataReader reader)

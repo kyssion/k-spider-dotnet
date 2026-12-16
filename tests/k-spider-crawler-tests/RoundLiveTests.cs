@@ -1,0 +1,353 @@
+using System.Globalization;
+using System.Net;
+using KSpider.Crawler.Adapter;
+using KSpider.Crawler.Channel;
+using KSpider.Crawler.Engine;
+using KSpider.Crawler.Hosting;
+using KSpider.Crawler.Kernel;
+using KSpider.Crawler.Parser;
+using KSpider.Crawler.Repository;
+using KSpider.Grpc.Scheduler;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Npgsql;
+
+namespace KSpider.Crawler.Tests;
+
+/// <summary>真实 PostgreSQL + 仓库响应，避免测试依赖实时站点或污染用户渠道。</summary>
+[TestClass]
+[TestCategory("Live")]
+public sealed class RoundLiveTests : IAsyncDisposable
+{
+    private readonly string _schema = $"m3_{Guid.NewGuid():N}";
+    private readonly CancellationToken _ct = CancellationToken.None;
+    private readonly AdapterRegistry _registry = AdapterRegistry.Discover(typeof(AdapterRegistry).Assembly);
+    private NpgsqlConnection _db = null!;
+    private RoundRepository _store = null!;
+    private CrawlerRegistration _node = null!;
+
+    [TestInitialize]
+    public async Task PrepareAsync()
+    {
+        var connection = Environment.GetEnvironmentVariable("K_SPIDER_LIVE_DB");
+        if (string.IsNullOrWhiteSpace(connection))
+        {
+            Assert.Inconclusive("需要有独立 schema 创建权限的 K_SPIDER_LIVE_DB");
+        }
+
+        // search_path 不含 public，禁止把测试数据写入已有业务表。
+        var builder = new NpgsqlConnectionStringBuilder(connection) { SearchPath = _schema, Pooling = false };
+        _db = new NpgsqlConnection(builder.ConnectionString);
+        await _db.OpenAsync(_ct);
+        await ExecuteAsync($"CREATE SCHEMA {_schema}");
+        foreach (var file in new[] { "001_business_tables.sql", "002_sys_tables.sql" })
+        {
+            await ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", file), _ct));
+        }
+        await ExecuteAsync("""
+            INSERT INTO channel_category(name,path) VALUES ('统计局','统计局');
+            INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter,write_mode)
+            VALUES (1,'最新发布','stats.zxfb.list','stats.zxfb.detail','skip');
+            """);
+        _node = new CrawlerRegistration(_registry);
+        _store = new RoundRepository(builder.ConnectionString);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_db is null)
+        {
+            return;
+        }
+        await using var connection = _db;
+        if (connection.State == System.Data.ConnectionState.Open)
+        {
+            await ExecuteAsync($"DROP SCHEMA IF EXISTS {_schema} CASCADE");
+        }
+    }
+
+    private async Task ExecuteAsync(string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, _db);
+        await command.ExecuteNonQueryAsync(_ct);
+    }
+
+    private async Task<T> ScalarAsync<T>(string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, _db);
+        return (T)(await command.ExecuteScalarAsync(_ct))!;
+    }
+
+    private async Task<Dispatch> DispatchAsync(string mode, string state = "pushed")
+    {
+        await using var command = new NpgsqlCommand("""
+            UPDATE channel SET write_mode=@mode;
+            INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+            VALUES (@node,'channel_round','{"channel_id":1,"round_type":"list","batch_limit":1}',
+                    @state,'{"dispatch_token":"initial"}') RETURNING id
+            """, _db);
+        command.Parameters.AddWithValue("mode", mode);
+        command.Parameters.AddWithValue("node", _node.NodeId);
+        command.Parameters.AddWithValue("state", state);
+        return new Dispatch((long)(await command.ExecuteScalarAsync(_ct))!, _node.NodeId, "initial");
+    }
+
+    private static Listing First() => new ReleaseParser().ReadList(ReleaseTests.Fixture("list"))[0];
+
+    [TestMethod]
+    [DataRow("skip", 1)]
+    [DataRow("overwrite", 1)]
+    [DataRow("append", 2)]
+    public async Task ReplayAndNextWindowPreserveModeAndWatermark(string mode, int expected)
+    {
+        var row = First();
+        var detail = ReleaseTests.Fixture("detail");
+        var initial = await DispatchAsync(mode);
+        DateTime firstUpdate = default;
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var task = pass == 2 ? await DispatchAsync(mode) : initial;
+            if (pass == 1)
+            {
+                // 模拟已提交内容但未提交终态时重派同一任务。
+                await ExecuteAsync("""UPDATE sys_task SET status='pushed',extra='{"dispatch_token":"again"}'""");
+                task = task with { Token = "again" };
+            }
+            Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+            var round = await _store.LoadAsync(task, _ct);
+            var changed = await _store.SaveListAsync(round, "stats.zxfb", [row], _ct);
+            var resource = await _store.TakeAsync(round, _ct);
+            if (pass == 0 || mode == "overwrite" || mode == "append" && pass == 2)
+            {
+                Assert.AreEqual(1, changed);
+                Assert.IsNotNull(resource);
+                Assert.AreEqual(mode, resource.Mode);
+                CollectionAssert.AreEqual(row.Raw, resource.Raw);
+                await _store.SaveDetailAsync(task, resource, row.Address, detail, _ct);
+            }
+            else
+            {
+                Assert.AreEqual(0, changed);
+                Assert.IsNull(resource);
+            }
+            var updated = await ScalarAsync<DateTime>("SELECT max(update_time) FROM data_detail");
+            if (pass == 0)
+            {
+                firstUpdate = updated;
+                continue;
+            }
+            Assert.AreEqual(mode == "overwrite" || mode == "append" && pass == 2, updated > firstUpdate);
+            Assert.AreEqual(1, await _store.FinishAsync(task, null, _ct));
+        }
+
+        Assert.AreEqual(expected, await ScalarAsync<int>("SELECT count(*)::int FROM data_source"));
+        Assert.AreEqual(expected, await ScalarAsync<int>("SELECT count(*)::int FROM data_detail"));
+        Assert.AreEqual(expected, await ScalarAsync<int>("""
+            SELECT count(*)::int FROM data_detail d JOIN data_source s ON d.source_id=s.id
+            WHERE s.exec_status='success' AND d.channel_id=s.channel_id AND d.write_mode=s.write_mode
+              AND d.record_key=s.record_key AND d.adapter=s.detail_adapter
+            """));
+        CollectionAssert.AreEqual(detail, await ScalarAsync<byte[]>("SELECT raw FROM data_detail ORDER BY update_time,id LIMIT 1"));
+    }
+
+    [TestMethod]
+    public async Task StaleDispatchCannotCommitAndDatabaseErrorsLeaveDataRetriesUntouched()
+    {
+        var task = await DispatchAsync("skip");
+        Assert.IsFalse(await _store.ClaimAsync(task with { Node = Guid.NewGuid() }, _ct));
+        Assert.IsFalse(await _store.ClaimAsync(task with { Token = "old" }, _ct));
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        Assert.IsFalse(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        var row = First();
+        await _store.SaveListAsync(round, "stats.zxfb", [row], _ct);
+        var resource = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(resource);
+        var bytes = ReleaseTests.Fixture("detail");
+        await Assert.ThrowsExactlyAsync<KDbException>(() =>
+            _store.SaveDetailAsync(task, resource with { Id = long.MaxValue }, row.Address, bytes, _ct));
+        Assert.AreEqual("{}", await ScalarAsync<string>("SELECT extra::text FROM data_source"));
+
+        await ExecuteAsync("""UPDATE sys_task SET extra='{"dispatch_token":"next"}'""");
+        await Assert.ThrowsExactlyAsync<DispatchLostException>(() =>
+            _store.SaveDetailAsync(task, resource, row.Address, bytes, _ct));
+        Assert.AreEqual(0, await _store.FinishAsync(task, null, _ct));
+        var next = task with { Token = "next" };
+        var resumed = await _store.TakeAsync(round with { Dispatch = next }, _ct);
+        Assert.AreEqual(resource.Id, resumed?.Id);
+        await ExecuteAsync("UPDATE sys_task SET status='cancelled'");
+        await Assert.ThrowsExactlyAsync<DispatchLostException>(() =>
+            _store.FailAsync(next, resource, "不应写入", _ct));
+        Assert.AreEqual(0, await _store.FinishAsync(next, null, _ct));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+        Assert.AreEqual("{}", await ScalarAsync<string>("SELECT extra::text FROM data_source"));
+    }
+
+    [TestMethod]
+    public async Task InvalidDetailBacksOffAndLaterRecoversWithResourceSnapshot()
+    {
+        var task = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        var row = First();
+        await _store.SaveListAsync(round, "stats.zxfb", [row], _ct);
+        var resource = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(resource);
+        await _store.FailAsync(task, resource, "页面结构无效", _ct);
+        Assert.IsNull(await _store.TakeAsync(round, _ct));
+        Assert.AreEqual("1", await ScalarAsync<string>("SELECT extra->>'fail_count' FROM data_source WHERE exec_status='failed'"));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+        await ExecuteAsync("""
+            UPDATE channel SET write_mode='append',detail_adapter='future';
+            UPDATE data_source SET extra=extra || jsonb_build_object('next_retry_at',now()-interval '1 second')
+            """);
+        var retry = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(retry);
+        Assert.AreEqual("stats.zxfb.detail", retry.Detail);
+        Assert.AreEqual("skip", retry.Mode);
+        await _store.SaveDetailAsync(task, retry, row.Address, ReleaseTests.Fixture("detail"), _ct);
+        Assert.AreEqual("{}", await ScalarAsync<string>("SELECT extra::text FROM data_source WHERE exec_status='success'"));
+        Assert.AreEqual("skip", await ScalarAsync<string>("SELECT write_mode FROM data_detail"));
+    }
+
+    [TestMethod]
+    public async Task SkipContinuesBeyondExistingKeysAndWatermarkOrdersEqualTimestamps()
+    {
+        var items = new ReleaseParser().ReadList(ReleaseTests.Fixture("list"));
+        var task = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        Assert.AreEqual(1, await _store.SaveListAsync(round, "stats.zxfb", items, _ct));
+        Assert.AreEqual(1, await _store.FinishAsync(task, null, _ct));
+
+        var next = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(next, _ct));
+        await ExecuteAsync("""UPDATE sys_task SET task_detail=task_detail || '{"batch_limit":2}' WHERE status='running'""");
+        var second = await _store.LoadAsync(next, _ct);
+        Assert.AreEqual(2, await _store.SaveListAsync(second, "stats.zxfb", items, _ct));
+        Assert.AreEqual(3L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
+        // 同批两个时间戳相同，跨页按双键继续必须能取到第三条。
+        var remaining = await ScalarAsync<byte[]>("""
+            SELECT raw FROM data_source WHERE (update_time,id) >
+              (SELECT update_time,id FROM data_source ORDER BY update_time,id OFFSET 1 LIMIT 1)
+            ORDER BY update_time,id LIMIT 1
+            """);
+        CollectionAssert.AreEqual(items[2].Raw, remaining);
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT count(DISTINCT update_time)=1 FROM data_source WHERE id>1"));
+    }
+
+    [TestMethod]
+    [DataRow(HttpStatusCode.NotFound, 3, "success")]
+    [DataRow(HttpStatusCode.TooManyRequests, 2, "pending")]
+    public async Task MissingArticleAllowsNextItemButHostCooldownStopsBatch(
+        HttpStatusCode firstStatus, int requests, string otherStatus)
+    {
+        var task = await DispatchAsync("skip");
+        await ExecuteAsync("""UPDATE sys_task SET task_detail=task_detail || '{"batch_limit":2}'""");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var first = First();
+        // 将有真实详情夹具的稿件排到第二位，第一位模拟单篇缺失或主机限流。
+        var original = ReleaseTests.Fixture("list");
+        var other = new ReleaseParser().ReadList(original)[1];
+        var page = System.Text.Encoding.UTF8.GetString(original)
+            .Replace(System.Text.Encoding.UTF8.GetString(first.Raw), string.Empty, StringComparison.Ordinal)
+            .Replace(System.Text.Encoding.UTF8.GetString(other.Raw),
+                System.Text.Encoding.UTF8.GetString(other.Raw) + System.Text.Encoding.UTF8.GetString(first.Raw),
+                StringComparison.Ordinal);
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            if (request.RequestUri == other.Address)
+            {
+                return new HttpResponseMessage(firstStatus);
+            }
+            var body = request.RequestUri == ReleaseList.Home
+                ? System.Text.Encoding.UTF8.GetBytes(page) : ReleaseTests.Fixture("detail");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        if (firstStatus == HttpStatusCode.NotFound)
+        {
+            await Assert.ThrowsExactlyAsync<InvalidDataException>(() => engine.RunAsync(task, _ct));
+            Assert.AreEqual(first.Address.AbsoluteUri, await ScalarAsync<string>("SELECT fetch_url FROM data_detail"));
+        }
+        else
+        {
+            await Assert.ThrowsExactlyAsync<HttpRequestException>(() => engine.RunAsync(task, _ct));
+            Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+        }
+        Assert.AreEqual(requests, handler.Calls);
+        Assert.AreEqual("failed", await ScalarAsync<string>("SELECT exec_status FROM data_source WHERE id=1"));
+        Assert.AreEqual(otherStatus, await ScalarAsync<string>("SELECT exec_status FROM data_source WHERE id=2"));
+    }
+
+    private sealed class PendingRequest : HttpMessageHandler
+    {
+        internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Started.SetResult();
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            throw new InvalidOperationException("请求只能由取消结束");
+        }
+    }
+
+    [TestMethod]
+    public async Task MatchingCancellationInterruptsRequestWithoutOverwritingTerminalState()
+    {
+        var task = await DispatchAsync("skip");
+        using var handler = new PendingRequest();
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        var jobs = new NodeJobs(_node, _store,
+            new RoundEngine(new ChannelBindings(_registry), gateway, _store), NullLogger<NodeJobs>.Instance);
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<NodeMessage>();
+        var id = task.Id.ToString(CultureInfo.InvariantCulture);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        jobs.Start(new TaskDispatch { TaskId = id, DispatchToken = task.Token }, queue.Writer, stop.Token);
+        await handler.Started.Task.WaitAsync(stop.Token);
+        await ExecuteAsync("UPDATE sys_task SET status='cancelled'");
+        jobs.Cancel(new TaskCancel { TaskId = id, DispatchToken = task.Token });
+        await jobs.DrainAsync().WaitAsync(stop.Token);
+        Assert.IsFalse(jobs.Holds(id));
+        Assert.IsFalse(queue.Reader.TryRead(out _));
+        Assert.AreEqual("cancelled", await ScalarAsync<string>("SELECT status FROM sys_task"));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task NodeHandlesDispatchRaceAndReportsDatabaseResult(bool valid)
+    {
+        var task = await DispatchAsync("skip", "pushing");
+        using var handler = new ReleaseTests.ResponseHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(ReleaseTests.Fixture(request.RequestUri == ReleaseList.Home || !valid ? "list" : "detail")),
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        var jobs = new NodeJobs(_node, _store, engine, NullLogger<NodeJobs>.Instance);
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<NodeMessage>();
+        var dispatch = new TaskDispatch { TaskId = task.Id.ToString(CultureInfo.InvariantCulture), DispatchToken = task.Token };
+        jobs.Start(dispatch, queue.Writer, _ct);
+        jobs.Start(dispatch, queue.Writer, _ct);
+        Assert.IsTrue(jobs.Holds(dispatch.TaskId));
+        Assert.AreEqual(1, jobs.Count);
+        jobs.Cancel(new TaskCancel { TaskId = dispatch.TaskId, DispatchToken = "stale" });
+        await Task.Delay(150, _ct);
+        await ExecuteAsync("UPDATE sys_task SET status='pushed'");
+        await jobs.DrainAsync().WaitAsync(TimeSpan.FromSeconds(10), _ct);
+        Assert.AreEqual(0, jobs.Count);
+        Assert.AreEqual(2, handler.Calls);
+        Assert.IsTrue(queue.Reader.TryRead(out var message));
+        Assert.AreEqual(task.Token, message.TaskResult.DispatchToken);
+        Assert.AreEqual(valid ? "success" : "run_failed", message.TaskResult.Status);
+        Assert.AreEqual(message.TaskResult.Status, await ScalarAsync<string>("SELECT status FROM sys_task"));
+        Assert.AreEqual(valid ? "success" : "failed", await ScalarAsync<string>("SELECT exec_status FROM data_source"));
+        Assert.AreEqual(valid ? 1L : 0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+    }
+}

@@ -32,6 +32,12 @@ message Register {
   string node_id = 1;
   string node_type = 2;
   string device_json = 3;
+  // 省略表示未上报，空消息表示明确没有适配器。仅用于目录展示。
+  AdapterCapabilities adapter_capabilities = 4;
+}
+
+message AdapterCapabilities {
+  repeated string codes = 1;
 }
 
 message RegisterAck {

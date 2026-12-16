@@ -61,9 +61,98 @@ internal sealed class FakeChannelRepository : IChannelRepository
         return Task.FromResult<IReadOnlyList<ChannelCategoryRecord>>(_categories.ToList());
     }
 
+    public List<AdapterCatalogRow> Catalog { get; } = [];
+
+    public Task<IReadOnlyList<AdapterCatalogRow>> ListAdapterCatalogAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<AdapterCatalogRow>>(Catalog);
+
+    public List<AdapterOption> Adapters { get; } = [];
+
+    public HashSet<long> ReferencedChannels { get; } = [];
+
+    public Task<IReadOnlyList<AdapterOption>> ListAdaptersAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<AdapterOption>>(Adapters);
+
+    public Task<WriteResult> SaveCategoryAsync(long? id, CategoryInput input, CancellationToken cancellationToken)
+    {
+        var current = _categories.Find(item => item.Id == id);
+        if (id.HasValue && current is null)
+        {
+            return Task.FromResult(new WriteResult(WriteStatus.NotFound));
+        }
+
+        var parent = _categories.Find(item => item.Id == input.ParentId);
+        if ((input.ParentId.HasValue && parent is null) || (parent is not null && current is not null &&
+            (parent == current || parent.Path.StartsWith(current.Path + "/", StringComparison.Ordinal))))
+        {
+            return Task.FromResult(WriteResult.Conflict("无效的父级"));
+        }
+
+        var path = (parent is null ? "" : parent.Path + "/") +
+            (current?.Name == input.Name ? current.Path.Split('/')[^1] : input.Name);
+        if (_categories.Exists(item => item.Id != id && item.Path == path))
+        {
+            return Task.FromResult(WriteResult.Conflict("路径重复"));
+        }
+
+        if (current is not null)
+        {
+            _categories.Remove(current);
+            for (var i = 0; i < _categories.Count; i++)
+            {
+                var child = _categories[i];
+                if (child.Path.StartsWith(current.Path + "/", StringComparison.Ordinal))
+                {
+                    _categories[i] = child with { Path = path + child.Path[current.Path.Length..] };
+                }
+            }
+        }
+
+        var key = id ?? (_categories.Select(item => item.Id).DefaultIfEmpty().Max() + 1);
+        _categories.Add(new ChannelCategoryRecord(key, input.ParentId, input.Name, path, input.SortNo, input.Status));
+        return Task.FromResult(new WriteResult(WriteStatus.Applied, key));
+    }
+
+    public Task<WriteResult> DeleteCategoryAsync(long id, CancellationToken cancellationToken)
+    {
+        if (_categories.Exists(item => item.ParentId == id) || Channels.Any(item => item.CategoryId == id))
+        {
+            return Task.FromResult(WriteResult.Conflict("分类非空"));
+        }
+
+        var removed = _categories.RemoveAll(item => item.Id == id);
+        return Task.FromResult(new WriteResult(removed == 0 ? WriteStatus.NotFound : WriteStatus.Applied, id));
+    }
+
+    public Task<WriteResult> SaveChannelAsync(long? id, ChannelInput input, CancellationToken cancellationToken)
+    {
+        var key = id ?? (_channels.Keys.DefaultIfEmpty().Max() + 1);
+        var current = _channels.GetValueOrDefault(key);
+        if (current?.Status == "retired" || !_categories.Exists(item => item.Id == input.CategoryId) ||
+            Channels.Any(item => item.Id != id && item.CategoryId == input.CategoryId && item.ChannelName == input.ChannelName))
+        {
+            return Task.FromResult(WriteResult.Conflict("分类、渠道名称或状态冲突"));
+        }
+
+        _channels[key] = new ChannelRecord(key, input.CategoryId, input.ChannelName, input.SourceAdapter,
+            input.DetailAdapter, input.WriteMode, input.RetentionDays, input.ScheduleJson, input.Status,
+            input.ExtraJson, current?.CreateTime ?? DateTime.UtcNow, DateTime.UtcNow);
+        return Task.FromResult(new WriteResult(WriteStatus.Applied, key));
+    }
+
+    public Task<WriteResult> DeleteChannelAsync(long id, CancellationToken cancellationToken)
+    {
+        if (ReferencedChannels.Contains(id))
+        {
+            return Task.FromResult(WriteResult.Conflict("存在资源或任务引用"));
+        }
+
+        return Task.FromResult(new WriteResult(_channels.Remove(id) ? WriteStatus.Applied : WriteStatus.NotFound, id));
+    }
+
     public Task<bool> UpdateStatusAsync(long id, string status, CancellationToken cancellationToken)
     {
-        if (!_channels.TryGetValue(id, out var channel))
+        if (!_channels.TryGetValue(id, out var channel) || channel.Status == "retired")
         {
             return Task.FromResult(false);
         }

@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
 using LinqToDB;
@@ -37,7 +38,10 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
     {
         const string sql = """
             INSERT INTO sys_task (node_id, task_type, task_detail, status, extra)
-            VALUES (@nodeId::uuid, @taskType::text, @taskDetail::jsonb, @status::text, @extra::jsonb)
+            SELECT @nodeId::uuid, @taskType::text, @taskDetail::jsonb, @status::text, @extra::jsonb
+            WHERE @channelId::bigint IS NULL OR EXISTS (
+                SELECT 1 FROM channel WHERE id=@channelId AND status='active' FOR SHARE
+            )
             RETURNING id, node_id, task_type, task_detail::text AS task_detail, status, extra::text AS extra, create_time, update_time
             """;
 
@@ -51,11 +55,12 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 Parameter("taskType", insert.TaskType),
                 Parameter("taskDetail", insert.TaskDetailJson),
                 Parameter("status", insert.Status),
-                Parameter("extra", insert.ExtraJson));
+                Parameter("extra", insert.ExtraJson),
+                Parameter("channelId", insert.RequiredChannelId));
 
             return rows.Count > 0
                 ? rows[0]
-                : throw new InvalidOperationException("INSERT sys_task 未返回行");
+                : throw new ChannelUnavailableException();
         }, cancellationToken);
     }
 

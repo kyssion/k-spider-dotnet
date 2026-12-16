@@ -1,7 +1,7 @@
 # 首次跑通
 
 > 状态：持续更新
-> 最后更新：2026-12-14
+> 最后更新：2026-12-16
 本文范围：环境准备、数据库初始化、启动与首次验证；日常命令见 [dev-workflow.md](dev-workflow.md)。
 
 让新加入的人在最短时间内把仓库跑起来，并能判断「跑起来了」与「业务已实现」不是一回事。
@@ -45,7 +45,7 @@ psql -d k_spider -f db/003_auth_tables.sql
 
 ## 启动服务
 
-admin 启动前必须提供数据库连接串（示例值按本地环境替换）：
+在独立终端分别运行 admin、crawler 和 web。两个后端进程都要设置同一个数据库连接串，示例值按本地环境替换。
 
 ```bash
 export K_SPIDER__DATABASE__CONNECTIONSTRING='Host=localhost;Database=k_spider;Username=<user>;Password=<password>'
@@ -57,9 +57,18 @@ cd web && pnpm install && pnpm dev
 开发期 admin REST 监听 `http://localhost:5094`、gRPC 监听 `http://localhost:5095`
 （见 [appsettings.json](../../src/k-spider-admin/appsettings.json) 的 `Admin:Endpoints`）；web 开发服务器监听
 `http://localhost:5173`，`/api` 代理到 5094（见 [vite.config.ts](../../web/vite.config.ts)）。
-crawler 当前是 worker 骨架，不监听 HTTP。
+crawler 不监听 HTTP，启动时自动同步已编入的适配器。空清单不会写库，查看清单和单次登记见 [dev-workflow.md](dev-workflow.md)「常用命令」。
 
-模块状态以根 [README.md](../../README.md) 状态表为准；能启动不等于业务已实现。
+## 采集国家统计局最新发布
+
+以下操作会访问公开站点并保存数据。使用独立联调库，先按上文启动两个服务和控制台。建议首次在 admin 终端设置 `K_SPIDER__Admin__Scheduler__DefaultBatchLimit=1` 后启动，限制首轮验证规模。非默认 gRPC 地址通过 crawler 终端的 `K_SPIDER__Crawler__AdminAddress` 指定。
+
+1. 在「适配器」搜索“国家统计局”，核对列表和详情均有同一个在线节点支持。单独同步目录不会接单。
+2. 在「渠道」新建分类“国家统计局”，选中该分类并新建“最新发布”。列表选择 `stats.zxfb.list`，详情明确选择 `stats.zxfb.detail`。写入选“跳过重复”，扩展参数保持 `{}`。
+3. 将渠道状态设为“启用”，勾选“启用定时调度”，间隔填 3600 秒并保存。等待调度后从「任务」查看执行状态。
+4. 在渠道详情点“浏览资源”，打开有详情的条目，从“阅读内容”选择对应发布稿。可逐段阅读 HTML 原文或下载完整文件。验证结束后如需停止后续采集，在「渠道」暂停。
+
+范围和已验证边界见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。
 
 ## 首次验证
 

@@ -16,6 +16,7 @@
     <ItemGroup>
         <!-- gRPC 契约 : proto 生成代码与运行时 ; 具体字段仍待确认（docs/10-architecture/distributed.md） -->
         <PackageVersion Include="Google.Protobuf" Version="3.36.2" />
+        <PackageVersion Include="Grpc.Net.Client" Version="2.85.0" />
         <PackageVersion Include="Grpc.Core.Api" Version="2.85.0" />
         <PackageVersion Include="Grpc.Tools" Version="2.85.0" />
         <!-- admin gRPC 服务端（ADR 0010） ; 客户端工厂不需要，避免多引依赖 -->

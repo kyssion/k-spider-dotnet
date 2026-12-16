@@ -67,7 +67,8 @@ public sealed class AdminTaskService(
             plan.TaskType,
             plan.DetailJson(),
             AdminTaskStatus.Pushing.ToDbValue(),
-            AdminJson.Serialize(new TaskExtraWrite(token.Value, 0)));
+            AdminJson.Serialize(new TaskExtraWrite(token.Value, 0)),
+            plan.ChannelId);
 
         var task = await tasks.InsertAsync(insert, cancellationToken);
         AdminLog.TaskCreated(logger, task.Id, plan.ChannelId, nodeId, plan.TaskType, token.Value);

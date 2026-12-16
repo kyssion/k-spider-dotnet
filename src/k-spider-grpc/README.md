@@ -6,6 +6,8 @@ admin 与 crawler 共享的 gRPC 契约项目：`Protos/scheduler.proto` + Grpc.
 > 机制与状态机见 [distributed.md](../../docs/10-architecture/distributed.md)，项目决策见
 > [0008-grpc-contract-project.md](../../docs/20-adr/0008-grpc-contract-project.md)。
 
+节点注册能力扩展见 [0016-adapter-registry.md](../../docs/20-adr/0016-adapter-registry.md)，其余草案状态不变。
+
 ## 使用方式
 
 - admin / crawler 通过 ProjectReference 引用；不要复制 proto 或手写消息 DTO。

@@ -1,12 +1,12 @@
 # 路线图
 
 > 状态：持续更新
-> 最后更新：2026-12-14
+> 最后更新：2026-12-16
 
 路线图只保留**近期**与**已识别**的事项；远期规划除非已经写进规格文件，否则不列入。
 模块落地状态以根 [README.md](../../README.md) 状态表为准；**里程碑勾选状态是进度的唯一来源**。
 
-当前阶段：M1.5 基础设施已完成，M2 进行中；admin 核心测试已落地，crawler/process 服务测试与 v1 过渡测试替换归 M3/M4。
+当前阶段：M1.5 基础设施已完成，M2 契约收尾与 M3 首条渠道并行推进。
 
 ## M0 · 契约与骨架（已完成）
 
@@ -51,21 +51,24 @@ M1.5 引入的新依赖已按红线 10 登记（前端工具见 [0006-frontend-s
 - [x] 创建 `src/k-spider-grpc/`：proto 草案与生成代码，admin / crawler 共同引用（[0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)）；
 - [x] admin 模块化单体、任务状态机、PostgreSQL 仓储、认证与 REST 基座（[0010-admin-modular-monolith.md](../20-adr/0010-admin-modular-monolith.md)、[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；
 - [ ] 确认 proto 字段、错误码与流控（草案见 `src/k-spider-grpc/Protos/scheduler.proto`）；
-- [x] admin 调度循环：读 `channel.schedule` 生成任务包，按节点负载派发（admin 侧已实现，待真实 DB / 节点联调）；
-- [x] 节点注册、心跳、任务下发、取消、探测与终态回报（admin gRPC 服务端已实现，待联调）；
+- [x] admin 调度循环：读 `channel.schedule` 生成任务包，按节点负载派发（实站记录见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)）；
+- [x] 扩展注册消息，按在线连接展示抓取节点能力（[0016-adapter-registry.md](../20-adr/0016-adapter-registry.md)），其余消息字段仍待确认；
+- [x] 节点注册、心跳、任务下发、取消、探测与终态回报（采集节点已接入，探测超时场景仍需故障演练）；
 - [x] 对账与重派：无活动超时、探测 K/T、重派上限与 `abandoned` 收敛（admin 侧已实现，待联调）；
-- [x] 状态机、派发 token、条件更新、取消检查点测试（admin 侧；crawler 侧随 M3）；
+- [x] 状态机、派发 token、条件更新、取消检查点测试（admin 与首个 crawler）；
 - [ ] v1 过渡测试替换（crawler/process 服务测试稳定后；[issue-tracker.md](issue-tracker.md) #1）。
 
-## M3 · crawler 首个适配器
+## M3 · crawler 首个适配器（进行中）
 
 分层、适配器、反爬与数据访问见 [crawler.md](../10-architecture/crawler.md)，源清单与迁移背景见
-[features.md](features.md)；首个数据源选择仍待确认。
+[features.md](features.md)。首个来源见 [0017-stats-channel.md](../20-adr/0017-stats-channel.md)。
 
-- [ ] hosting / channel / engine / adapter / parser / kernel / common / repository 分层落地；
-- [ ] HttpGateway、反爬识别与策略、按源限流与失败冷却；
-- [ ] `write_mode` 三模式、双键水位、`update_time` 刷新、`KDbException` 边界；
-- [ ] 首个数据源的真实响应夹具与回归用例。
+- [x] 代码注册、启动与部署同步、目录查询、长连接注册与接单；
+- [x] hosting / channel / engine / adapter / parser / kernel / common / repository 分层落地；
+- [x] 公开页面 HttpGateway、按主机串行、最小间隔与失败冷却；
+- [ ] 其他来源的通用策略与异常页面识别；
+- [x] `write_mode` 三模式、双键水位写入侧、`update_time` 刷新、`KDbException` 边界；
+- [x] 首个数据源的真实响应夹具、数据库回归与平台阅读联调。
 
 ## M4 · process 结构化契约
 
@@ -87,7 +90,9 @@ REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定�
 - [x] 首期页面与接口契约确认（web.md / 0002 / 0003 / 0004 / 0012；0003 于 2026-12-14 按现状补充确认）；
 - [x] REST 管理 API 首期端点与 DTO（含 overview / raw-data 只读）；
 - [x] 总览、渠道管理（分类树/筛选/暂停二次确认）、任务控制、节点状态页面；登录/用户管理随用户系统暂缓移除（0014）；
-- [ ] 原始数据只读浏览页面；
+- [x] 原始数据只读浏览页面；
+- [x] 适配器目录，见 [0006-adapter-catalog.md](../40-specs/0006-adapter-catalog.md)；
+- [x] 分类和渠道配置维护，见 [0005-channel-configuration.md](../40-specs/0005-channel-configuration.md)；
 - [x] 前端 API 客户端与错误态统一处理；路由守卫/CSRF 随用户系统暂缓移除（0014）；
 - [x] admin 托管 `web/dist` 的同源部署链路。
 

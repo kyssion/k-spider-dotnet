@@ -3,6 +3,7 @@ using System.Text.Json;
 using KSpider.Admin.Hosting;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
+using KSpider.Admin.Repository.Exceptions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -53,10 +54,69 @@ public sealed class PostgresRepositoryLiveTests
         var details = await rawData.QueryDetailsAsync(source.Id, 1, 100, CancellationToken.None);
         var detail = details.Items.Single();
         Assert.IsNull(detail.Raw, "detail 列表查询不应读取 raw");
+        Assert.AreEqual(details.Total, source.DetailCount);
+        Assert.AreEqual(source.DetailCount, sourceDetail.DetailCount);
+        var channel = await provider.GetRequiredService<IChannelRepository>().GetAsync(source.ChannelId, CancellationToken.None);
+        Assert.IsNotNull(channel);
+        var query = new RawDataSourceQuery(1, 20, source.ChannelId, CategoryId: channel.CategoryId,
+            RecordKey: source.RecordKey, Adapter: source.Adapter, HasDetail: true);
+        var matching = await rawData.QuerySourcesAsync(query, CancellationToken.None);
+        Assert.AreEqual(source.Id, matching.Items.Single().Id);
+        var empty = await rawData.QuerySourcesAsync(query with { HasDetail = false }, CancellationToken.None);
+        Assert.AreEqual(0L, empty.Total);
         var detailDetail = await rawData.GetDetailAsync(detail.Id, CancellationToken.None);
         Assert.IsNotNull(detailDetail);
         Assert.IsNotNull(detailDetail.Raw);
         Assert.AreEqual("hello detail from real postgres", Encoding.UTF8.GetString(detailDetail.Raw));
+    }
+
+    /// <summary>使用独立的分类和渠道验证子树更新、删除保护与调度过期快照。</summary>
+    [TestMethod]
+    public async Task ConfigurationWritesProtectDescendantsAndTaskHistory()
+    {
+        var connectionString = RequireConnectionString();
+        await using var provider = BuildProvider(connectionString);
+        var channels = provider.GetRequiredService<IChannelRepository>();
+        var tasks = provider.GetRequiredService<ITaskRepository>();
+        var ct = CancellationToken.None;
+        var category = new CategoryInput(null, $"live-{Guid.NewGuid():N}", 0, "active");
+        var root = (await channels.SaveCategoryAsync(null, category, ct)).Id!.Value;
+        long? child = null;
+        long? channel = null;
+        long? task = null;
+        try
+        {
+            child = (await channels.SaveCategoryAsync(null, category with { ParentId = root, Name = "快讯" }, ct)).Id!.Value;
+            Assert.AreEqual(WriteStatus.Conflict, (await channels.SaveCategoryAsync(root, category with { ParentId = child }, ct)).Status);
+            Assert.AreEqual(WriteStatus.Conflict, (await channels.DeleteCategoryAsync(root, ct)).Status);
+            var renamed = category with { Name = category.Name + "-new" };
+            Assert.AreEqual(WriteStatus.Applied, (await channels.SaveCategoryAsync(root, renamed, ct)).Status);
+            var tree = await channels.ListCategoriesAsync(ct);
+            Assert.AreEqual(renamed.Name + "/快讯", tree.Single(item => item.Id == child).Path);
+
+            var input = new ChannelInput(child.Value, "临时", "feed", "feed", "skip", null, "active", "{}", "{}");
+            channel = (await channels.SaveChannelAsync(null, input, ct)).Id!.Value;
+            Assert.AreEqual(WriteStatus.Conflict, (await channels.SaveChannelAsync(null, input, ct)).Status);
+            var insert = new SysTaskInsert(Guid.NewGuid(), "channel_round",
+                JsonSerializer.Serialize(new { channel_id = channel.Value }), "success", "{}", channel);
+            task = (await tasks.InsertAsync(insert, ct)).Id;
+            Assert.AreEqual(WriteStatus.Conflict, (await channels.DeleteChannelAsync(channel.Value, ct)).Status);
+            Assert.AreEqual(WriteStatus.Applied, (await channels.SaveChannelAsync(channel, input with { Status = "retired" }, ct)).Status);
+            Assert.IsFalse(await channels.UpdateStatusAsync(channel.Value, "active", ct));
+            await Assert.ThrowsExactlyAsync<ChannelUnavailableException>(() => tasks.InsertAsync(insert, ct));
+            await DeleteTaskAsync(connectionString, task.Value);
+            task = null;
+            Assert.AreEqual(WriteStatus.Applied, (await channels.DeleteChannelAsync(channel.Value, ct)).Status);
+            channel = null;
+            await Assert.ThrowsExactlyAsync<ChannelUnavailableException>(() => tasks.InsertAsync(insert, ct));
+        }
+        finally
+        {
+            if (task.HasValue) await DeleteTaskAsync(connectionString, task.Value);
+            if (channel.HasValue) await channels.DeleteChannelAsync(channel.Value, ct);
+            if (child.HasValue) await channels.DeleteCategoryAsync(child.Value, ct);
+            await channels.DeleteCategoryAsync(root, ct);
+        }
     }
 
     /// <summary>

@@ -1,7 +1,7 @@
 # 0003. 渠道管理
 
 > 状态：已实现
-> 最后更新：2026-12-14
+> 最后更新：2026-12-16
 > 关联 ADR：[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)（渠道语义见 [data-model.md](../10-architecture/data-model.md)，调度见 [distributed.md](../10-architecture/distributed.md)）
 
 ## 目标
@@ -9,6 +9,8 @@
 让运维人员在控制台查看渠道分类、渠道与适配器配置，并通过 admin 调度接口暂停或恢复渠道。
 
 ## 非目标
+
+以下为首期边界，后续配置维护范围见 [0005-channel-configuration.md](0005-channel-configuration.md)。
 
 - 不做适配器编码、parser 或抓取逻辑的在线编辑；
 - 不做 `channel.extra`、`channel.schedule`、`write_mode`、`retention_days` 的在线修改；

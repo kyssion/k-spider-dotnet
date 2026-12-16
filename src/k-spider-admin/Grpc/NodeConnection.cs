@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using Grpc.Core;
 using KSpider.Admin.Tasks.Abstractions;
@@ -24,6 +25,7 @@ public sealed class NodeConnection : IDisposable
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly CancellationTokenSource _closed = new();
     private readonly TimeProvider _timeProvider;
+    private readonly FrozenSet<string>? _adapterCodes;
     private long _lastSeenUtcTicks;
     private int _runningTasks;
 
@@ -35,16 +37,19 @@ public sealed class NodeConnection : IDisposable
     /// <param name="deviceJson">节点自报硬件 JSON。</param>
     /// <param name="writer">gRPC 下行写入器。</param>
     /// <param name="timeProvider">可测试时钟。</param>
+    /// <param name="adapterCodes">本连接自报的不可变能力集，旧客户端未上报时为 null。</param>
     public NodeConnection(
         Guid nodeId,
         string nodeType,
         string? deviceJson,
         IServerStreamWriter<GrpcScheduler.AdminMessage> writer,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        FrozenSet<string>? adapterCodes = null)
     {
         NodeId = nodeId;
         NodeType = nodeType;
         DeviceJson = deviceJson;
+        _adapterCodes = adapterCodes;
         _writer = writer;
         _timeProvider = timeProvider;
         Touch(0);
@@ -82,7 +87,8 @@ public sealed class NodeConnection : IDisposable
             NodeId,
             NodeType,
             Volatile.Read(ref _runningTasks),
-            new DateTimeOffset(new DateTime(ticks, DateTimeKind.Utc)));
+            new DateTimeOffset(new DateTime(ticks, DateTimeKind.Utc)),
+            _adapterCodes);
     }
 
     /// <summary>

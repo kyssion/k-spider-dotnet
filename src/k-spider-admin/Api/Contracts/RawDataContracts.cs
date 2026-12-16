@@ -11,6 +11,7 @@ namespace KSpider.Admin.Api.Contracts;
 /// <param name="RawSize">原始载荷字节数。</param>
 /// <param name="CreateTime">创建时间（UTC）。</param>
 /// <param name="UpdateTime">更新时间（UTC）。</param>
+/// <param name="DetailCount">资源下已存的详情数。</param>
 public sealed record RawDataSourceListItem(
     long Id,
     long ChannelId,
@@ -21,7 +22,8 @@ public sealed record RawDataSourceListItem(
     string ExecStatus,
     int RawSize,
     DateTime CreateTime,
-    DateTime UpdateTime);
+    DateTime UpdateTime,
+    long DetailCount);
 
 /// <summary>source 详情；包含 raw。</summary>
 /// <param name="Id">source 主键。</param>
@@ -36,6 +38,7 @@ public sealed record RawDataSourceListItem(
 /// <param name="RawEncoding">固定 base64。</param>
 /// <param name="CreateTime">创建时间（UTC）。</param>
 /// <param name="UpdateTime">更新时间（UTC）。</param>
+/// <param name="DetailCount">资源下已存的详情数。</param>
 public sealed record RawDataSourceDetailView(
     long Id,
     long ChannelId,
@@ -48,7 +51,8 @@ public sealed record RawDataSourceDetailView(
     string RawBase64,
     string RawEncoding,
     DateTime CreateTime,
-    DateTime UpdateTime);
+    DateTime UpdateTime,
+    long DetailCount);
 
 /// <summary>detail 列表项；不包含 raw。</summary>
 /// <param name="Id">detail 主键。</param>

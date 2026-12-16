@@ -1,7 +1,7 @@
 # 功能规格
 
 > 状态：已确认
-> 最后更新：2026-12-14
+> 最后更新：2026-12-16
 
 本目录回答「某个功能做到什么程度算完成」。规格的写法、状态与索引以本文为准；契约与架构决策见
 [20-adr/README.md](../20-adr/README.md)。
@@ -88,8 +88,11 @@ M5 首期功能规格见本文「索引」：登录 / 账号管理、原始数�
 | 编号 | 标题 | 状态 |
 | --- | --- | --- |
 | [0001-auth-login-users.md](0001-auth-login-users.md) | 登录与账号管理 | 已取消 |
-| [0002-raw-data-browser.md](0002-raw-data-browser.md) | 原始数据只读浏览 | 实现中 |
+| [0002-raw-data-browser.md](0002-raw-data-browser.md) | 原始数据只读浏览 | 已实现 |
 | [0003-channel-management.md](0003-channel-management.md) | 渠道管理 | 已实现 |
 | [0004-overview-dashboard.md](0004-overview-dashboard.md) | 总览 | 实现中 |
+| [0005-channel-configuration.md](0005-channel-configuration.md) | 分类与渠道配置维护 | 已实现 |
+| [0006-adapter-catalog.md](0006-adapter-catalog.md) | 适配器自动登记与目录 | 已实现 |
+| [0007-stats-channel.md](0007-stats-channel.md) | 国家统计局最新发布 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

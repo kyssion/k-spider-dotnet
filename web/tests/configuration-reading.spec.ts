@@ -1,0 +1,219 @@
+import { test, expect, type Page } from '@playwright/test'
+
+const category = { id: 3, name: '资讯', parentId: null, path: 'news', status: 'active', sortNo: 0 }
+const channel = {
+  id: 5,
+  channelName: '每日速报',
+  categoryId: 3,
+  sourceAdapter: 'feed',
+  detailAdapter: 'body',
+  status: 'paused',
+  scheduleJson: '{}',
+  extraJson: '{}',
+  writeMode: 'skip',
+  retentionDays: null,
+  createTime: '2026-12-10T01:00:00Z',
+  updateTime: '2026-12-11T01:00:00Z',
+}
+
+/** 拦截控制台共用目录，测试只访问本地预览服务。 */
+async function directory(page: Page) {
+  await page.route('**/api/channel-categories', (route) => route.fulfill({ json: [category] }))
+  await page.route('**/api/channels?*', (route) =>
+    route.fulfill({ json: { items: [channel], total: 1, page: 1, pageSize: 100 } }),
+  )
+  await page.route('**/api/crawler-adapters', (route) =>
+    route.fulfill({
+      json: [
+        { code: 'feed', name: '信息流', type: 'source' },
+        { code: 'body', name: '全文', type: 'detail' },
+      ],
+    }),
+  )
+}
+
+test('新建子分类，冲突时保留输入并可重试', async ({ page }) => {
+  await directory(page)
+  let writes = 0
+  await page.route('**/api/channel-categories', (route) => {
+    if (route.request().method() === 'GET') return route.fallback()
+    expect(route.request().postDataJSON()).toEqual({
+      parentId: 3,
+      name: '快讯',
+      status: 'active',
+      sortNo: 2,
+    })
+    writes++
+    return writes === 1
+      ? route.fulfill({ status: 409, json: { error: 'conflict', message: '路径重名' } })
+      : route.fulfill({ status: 201, json: { id: 7 } })
+  })
+  await page.goto('/channels?category=3')
+  await page.getByRole('button', { name: '新建分类' }).click()
+  const form = page.getByRole('dialog')
+  await expect(form.getByLabel('上级分类')).toHaveValue('3')
+  await form.getByLabel('分类名称').fill('快讯')
+  await form.getByLabel('排序值').fill('2')
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(form.getByRole('alert')).toHaveText('路径重名')
+  await expect(form.getByLabel('分类名称')).toHaveValue('快讯')
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page).toHaveURL(/category=7/)
+  expect(writes).toBe(2)
+})
+
+test('渠道表单验证扩展参数，提交目录编码与调度，删除需确认', async ({ page }) => {
+  await directory(page)
+  const writes: string[] = []
+  await page.route('**/api/channels', (route) => {
+    writes.push(route.request().method())
+    expect(route.request().postDataJSON()).toEqual({
+      categoryId: 3,
+      channelName: '午报',
+      sourceAdapter: 'feed',
+      detailAdapter: 'body',
+      status: 'paused',
+      scheduleJson: '{"enabled":true,"interval_seconds":90}',
+      extraJson: '{}',
+      retentionDays: 7,
+      writeMode: 'append',
+    })
+    return route.fulfill({ status: 201, json: { id: 8 } })
+  })
+  await page.route('**/api/channels/8', (route) =>
+    route.fulfill({ json: { ...channel, id: 8, channelName: '午报' } }),
+  )
+  await page.route('**/api/channels/5', (route) => {
+    writes.push(route.request().method())
+    return route.fulfill({
+      status: 409,
+      json: { error: 'conflict', message: '已有资源，请改用退役' },
+    })
+  })
+  await page.goto('/channels?category=3')
+  await page.getByRole('button', { name: '新建渠道' }).click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('渠道名称').fill('午报')
+  await form.getByLabel('详情适配器').selectOption('body')
+  await form.getByLabel('写入模式').selectOption('append')
+  await form.getByLabel('保留天数').fill('7')
+  await form.getByLabel('启用定时调度').check()
+  await form.getByLabel('调度间隔').fill('90')
+  await form.getByLabel(/扩展参数/).fill('[]')
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(form.getByRole('alert')).toContainText('JSON 对象')
+  expect(writes).toEqual([])
+  await form.getByLabel(/扩展参数/).fill('{}')
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(form).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '午报' })).toBeVisible()
+  await expect(page.getByText('浏览资源')).toHaveAttribute('href', '/raw-data?channelId=8')
+  await page.getByText('返回列表').click()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  expect(writes).toEqual(['POST'])
+  await form.getByText('确认删除').click()
+  await expect(form.getByRole('alert')).toContainText('已有资源')
+  expect(writes).toEqual(['POST', 'DELETE'])
+})
+
+test('筛选并阅读多条详情，HTML 保持纯文本且二进制可下载，返回保留筛选', async ({ page }) => {
+  await directory(page)
+  const raw = {
+    adapter: 'feed',
+    createTime: channel.createTime,
+    updateTime: channel.updateTime,
+    execStatus: 'success',
+    dataStatus: 'normal',
+    rawSize: 2,
+  }
+  const source = {
+    ...raw,
+    id: 11,
+    channelId: 5,
+    channelName: channel.channelName,
+    recordKey: 'a&b',
+    detailCount: 2,
+  }
+  const details = [12, 13].map((id) => ({
+    ...raw,
+    id,
+    sourceId: 11,
+    adapter: 'body',
+    fetchUrl: 'https://example.test/' + id,
+    recordKey: '正文' + id,
+  }))
+  const requests: URL[] = []
+  await page.route('**/api/raw-data/**', (route) => {
+    expect(route.request().method()).toBe('GET')
+    const url = new URL(route.request().url())
+    requests.push(url)
+    const path = url.pathname
+    if (path.endsWith('/sources'))
+      return route.fulfill({ json: { items: [source], page: 1, pageSize: 20, total: 1 } })
+    if (path.endsWith('/details'))
+      return route.fulfill({ json: { items: details, page: 1, pageSize: 20, total: 2 } })
+    const item = path.endsWith('/11') ? source : details.find((d) => path.endsWith('/' + d.id))
+    const rawBase64 =
+      item === source
+        ? btoa('{}')
+        : item === details[0]
+          ? btoa('<img src=x onerror="alert(1)">')
+          : '/wA='
+    return route.fulfill({ json: { ...item, rawEncoding: 'base64', rawBase64 } })
+  })
+  await page.goto('/raw-data?channelId=5')
+  await page.getByLabel('关联详情').selectOption('true')
+  await page.getByText(/时间范围、适配器/).click()
+  await page.getByLabel(/资源键/).fill('a&b')
+  await page.getByRole('button', { name: '筛选' }).click()
+  await expect(page.getByRole('link', { name: /2 条详情/ })).toHaveAttribute(
+    'href',
+    /recordKey=a%26b/,
+  )
+  await expect(page.getByRole('link', { name: /2 条详情/ })).toBeVisible()
+  expect(
+    requests.some(
+      (url) =>
+        url.searchParams.get('recordKey') === 'a&b' &&
+        url.searchParams.get('hasDetail') === 'true' &&
+        url.searchParams.get('channelId') === '5',
+    ),
+  ).toBe(true)
+  expect(requests.every((url) => url.pathname.endsWith('/sources'))).toBe(true)
+  await page.getByRole('link', { name: /2 条详情/ }).click()
+  await expect(page.getByText('查看原文')).toBeVisible()
+  const choice = page.getByLabel(/阅读内容/)
+  await choice.selectOption('12')
+  await expect(page.locator('pre')).toContainText('<img src=x')
+  await expect(page.locator('pre img')).toHaveCount(0)
+  await expect(page.getByText(/example.test\/12/)).toBeVisible()
+  await choice.selectOption('13')
+  await expect(page.locator('pre')).toContainText('ff 00')
+  const downloaded = page.waitForEvent('download')
+  await page.getByText('下载原始文件').click()
+  const download = await downloaded
+  expect(download.suggestedFilename()).toBe('detail-13.bin')
+  expect(await (await download.createReadStream()).toArray()).toEqual([Buffer.from([255, 0])])
+  await page.setViewportSize({ width: 390, height: 844 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByText('返回列表').click()
+  await expect(page.getByLabel(/资源键/)).toHaveValue('a&b')
+  await expect(page.getByLabel('关联详情')).toHaveValue('true')
+})
+
+test('资源列表区分加载失败和空数据，重试沿用筛选', async ({ page }) => {
+  await directory(page)
+  let calls = 0
+  await page.route('**/api/raw-data/sources?*', (route) => {
+    expect(new URL(route.request().url()).searchParams.get('hasDetail')).toBe('false')
+    return ++calls === 1
+      ? route.fulfill({ status: 400, json: { error: 'validation', message: '时间范围无效' } })
+      : route.fulfill({ json: { page: 1, pageSize: 20, total: 0, items: [] } })
+  })
+  await page.goto('/raw-data?hasDetail=false')
+  await expect(page.getByRole('alert')).toContainText('时间范围无效')
+  await expect(page.getByText('暂无资源')).toHaveCount(0)
+  await page.getByText('重试').click()
+  await expect(page.getByText('暂无资源')).toBeVisible()
+  expect(calls).toBe(2)
+})

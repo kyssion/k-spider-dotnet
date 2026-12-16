@@ -3,6 +3,8 @@ using KSpider.Admin.Common.Background;
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Repository.Exceptions;
+using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
 using KSpider.Admin.Tasks.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -78,12 +80,6 @@ public sealed class SchedulerLoop(
 
         foreach (var channel in activeChannels)
         {
-            if (roundGuard.IsHeld(channel.Id))
-            {
-                AdminLog.SchedulerSkipped(logger, channel.Id, "channel_round_in_progress");
-                continue;
-            }
-
             ChannelSchedule schedule;
             try
             {
@@ -101,6 +97,12 @@ public sealed class SchedulerLoop(
                 continue;
             }
 
+            if (await roundGuard.IsStillRunningAsync(channel.Id, tasks, cancellationToken))
+            {
+                AdminLog.SchedulerSkipped(logger, channel.Id, "channel_round_in_progress");
+                continue;
+            }
+
             var node = nodeSelector.Select(availableNodes);
             if (node is null)
             {
@@ -110,7 +112,17 @@ public sealed class SchedulerLoop(
             }
 
             var plan = planner.CreateListRound(channel);
-            var task = await adminTasks.CreateForDispatchAsync(plan, node.NodeId, cancellationToken);
+            // 读取 active 列表后可能发生删除或退役；数据库确认渠道仍存在时才会建单。
+            SysTaskRecord task;
+            try
+            {
+                task = await adminTasks.CreateForDispatchAsync(plan, node.NodeId, cancellationToken);
+            }
+            catch (ChannelUnavailableException)
+            {
+                AdminLog.SchedulerSkipped(logger, channel.Id, "channel_unavailable");
+                continue;
+            }
 
             if (!roundGuard.TryAcquire(channel.Id, task.Id))
             {

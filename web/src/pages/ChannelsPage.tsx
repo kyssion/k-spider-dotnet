@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
 import { Button, RefreshButton } from '../components/ui/Button'
@@ -14,6 +14,7 @@ import { Pagination } from '../components/data/Pagination'
 import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
+import { ConfigurationDialog, type Editor } from '../features/channels/ConfigurationDialog'
 import { CategoryTree } from '../features/channels/CategoryTree'
 import { PauseChannelDialog } from '../features/channels/PauseChannelDialog'
 import { scheduleSummary } from '../features/channels/schedule'
@@ -31,6 +32,7 @@ const PAGE_SIZE = 20
  * 恢复直接执行；成功后失效渠道查询。
  */
 export function ChannelsPage() {
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const page = positiveInt(searchParams.get('page'), 1)
   const status = searchParams.get('status') ?? undefined
@@ -45,10 +47,9 @@ export function ChannelsPage() {
   // 平板和手机收起分类树，标题仍显示 URL 中当前生效的筛选条件。
   const [categoriesOpen, setCategoriesOpen] = useState(false)
   const categoryToggle = useRef<HTMLButtonElement>(null)
-  const categoryName =
-    categoryId === null
-      ? '全部渠道'
-      : (categories.data?.find(({ id }) => id === categoryId)?.name ?? `分类 #${categoryId}`)
+  const [editor, setEditor] = useState<Editor | null>(null)
+  const selected = categories.data?.find((c) => c.id === categoryId)
+  const categoryName = categoryId === null ? '全部渠道' : (selected?.name ?? `分类 #${categoryId}`)
   const resume = useResumeChannel()
   // 待确认暂停的渠道；null 表示对话框关闭。
   const [pauseTarget, setPauseTarget] = useState<ChannelView | null>(null)
@@ -133,33 +134,51 @@ export function ChannelsPage() {
       key: 'actions',
       header: '操作',
       slot: 'actions',
-      render: (channel) =>
-        channel.status === 'active' ? (
+      render: (channel) => (
+        <div className="flex flex-wrap items-center justify-end gap-1">
+          {channel.status === 'active' ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={resume.isPending}
+              onClick={() => {
+                resume.reset()
+                setPauseTarget(channel)
+              }}
+            >
+              <Icon name="pause" />
+              暂停
+            </Button>
+          ) : channel.status === 'paused' ? (
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={resume.isPending}
+              onClick={() => resume.mutate(channel.id)}
+            >
+              <Icon name="play" />
+              恢复
+            </Button>
+          ) : null}
+          {channel.status !== 'retired' && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setEditor({ kind: 'channel', item: channel })}
+            >
+              编辑
+            </Button>
+          )}
           <Button
             size="sm"
-            variant="outline"
-            disabled={resume.isPending}
-            onClick={() => {
-              resume.reset()
-              setPauseTarget(channel)
-            }}
+            variant="ghost"
+            className="text-destructive"
+            onClick={() => setEditor({ kind: 'channel', item: channel, remove: true })}
           >
-            <Icon name="pause" />
-            暂停
+            删除
           </Button>
-        ) : channel.status === 'paused' ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            disabled={resume.isPending}
-            onClick={() => resume.mutate(channel.id)}
-          >
-            <Icon name="play" />
-            恢复
-          </Button>
-        ) : (
-          <span className="text-xs text-muted-foreground">—</span>
-        ),
+        </div>
+      ),
     },
   ]
 
@@ -169,13 +188,29 @@ export function ChannelsPage() {
         title="渠道管理"
         description="按分类查看渠道配置与调度状态"
         actions={
-          <RefreshButton
-            busy={channels.isFetching || categories.isFetching}
-            onClick={() => {
-              void channels.refetch()
-              void categories.refetch()
-            }}
-          />
+          <>
+            <Link className="panel-link" to="/adapters">
+              <Icon name="code" />
+              适配器目录
+            </Link>
+            <Button
+              variant="outline"
+              disabled={!categories.data}
+              onClick={() => setEditor({ kind: 'category' })}
+            >
+              新建分类
+            </Button>
+            <Button disabled={!categories.data} onClick={() => setEditor({ kind: 'channel' })}>
+              新建渠道
+            </Button>
+            <RefreshButton
+              busy={channels.isFetching || categories.isFetching}
+              onClick={() => {
+                void channels.refetch()
+                void categories.refetch()
+              }}
+            />
+          </>
         }
       />
 
@@ -235,6 +270,28 @@ export function ChannelsPage() {
               />
             )}
           </div>
+          {selected && (
+            <div className="flex flex-wrap items-center gap-1 border-t p-3">
+              <p className="w-full truncate text-xs text-muted-foreground" title={selected.path}>
+                {selected.path}
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => setEditor({ kind: 'category', item: selected })}
+              >
+                编辑分类
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="text-destructive"
+                onClick={() => setEditor({ kind: 'category', item: selected, remove: true })}
+              >
+                删除分类
+              </Button>
+            </div>
+          )}
         </Card>
 
         <Card className="overflow-hidden">
@@ -284,6 +341,30 @@ export function ChannelsPage() {
         </Card>
       </div>
 
+      {editor && (
+        <ConfigurationDialog
+          editor={editor}
+          selected={categoryId}
+          categories={categories.data ?? []}
+          onClose={() => setEditor(null)}
+          onSaved={(createdId) => {
+            if (editor.kind === 'category' && (editor.remove || createdId))
+              updateParam('category', createdId ? String(createdId) : null)
+            if (editor.kind === 'channel') {
+              // 按主键升序的长列表中新增记录可能不在首页，直接定位到详情。
+              if (createdId) navigate('/channels/' + createdId)
+              else if (
+                page > 1 &&
+                !channels.isPlaceholderData &&
+                channels.data?.total !== undefined &&
+                channels.data.total <= (page - 1) * PAGE_SIZE
+              )
+                updateParam('page', String(page - 1))
+            }
+            setEditor(null)
+          }}
+        />
+      )}
       {pauseTarget && (
         <PauseChannelDialog channel={pauseTarget} onClose={() => setPauseTarget(null)} />
       )}

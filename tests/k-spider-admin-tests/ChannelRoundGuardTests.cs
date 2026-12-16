@@ -62,6 +62,23 @@ public sealed class ChannelRoundGuardTests
         Assert.IsFalse(guard.IsHeld(9));
     }
 
+    [TestMethod]
+    public async Task LostNotificationReleasesOnlyPersistedTerminalRound()
+    {
+        var repository = new FakeTaskRepository();
+        var guard = NewGuard();
+        var task = await repository.InsertAsync(new SysTaskInsert(
+            Guid.NewGuid(), TaskTypes.ChannelRound, "{}", "running", "{}"), CancellationToken.None);
+        Assert.IsTrue(guard.TryAcquire(9, task.Id));
+        Assert.IsTrue(await guard.IsStillRunningAsync(9, repository, CancellationToken.None));
+        repository.Seed(task with { Status = "run_failed" });
+        Assert.IsTrue(await guard.IsStillRunningAsync(9, repository, CancellationToken.None));
+        repository.Seed(task with { Status = "success" });
+        Assert.IsFalse(await guard.IsStillRunningAsync(9, repository, CancellationToken.None));
+        Assert.IsTrue(guard.TryAcquire(9, task.Id + 1));
+        Assert.IsFalse(await guard.IsStillRunningAsync(9, repository, CancellationToken.None));
+    }
+
     private static ChannelRoundGuard NewGuard()
     {
         return new ChannelRoundGuard(NullLogger<ChannelRoundGuard>.Instance);

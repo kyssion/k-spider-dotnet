@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>KSpider.Crawler.Tests</RootNamespace>
+        <IsPackable>false</IsPackable>
+        <IsTestProject>true</IsTestProject>
+        <!-- MSTest 测试入口要求实例方法。 -->
+        <NoWarn>$(NoWarn);CA1822</NoWarn>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- 复用已登记的同篇列表与详情响应，Live 用例在隔离命名空间中加载正式基线。 -->
+        <None Include="../../src/k-spider-test/TestData/stats_policy_*.html;../../db/001_business_tables.sql;../../db/002_sys_tables.sql"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="MSTest.TestAdapter" />
+        <PackageReference Include="MSTest.TestFramework" />
+        <ProjectReference Include="../../src/k-spider-crawler/k-spider-crawler.csproj" />
+    </ItemGroup>
+</Project>

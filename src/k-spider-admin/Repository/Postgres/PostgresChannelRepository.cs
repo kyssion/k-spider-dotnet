@@ -10,7 +10,7 @@ namespace KSpider.Admin.Repository.Postgres;
 /// <summary>
 ///     channel / channel_category 数据访问；调度只读取 active 渠道。
 /// </summary>
-internal sealed class PostgresChannelRepository(IAdminDbConnectionFactory connectionFactory)
+internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactory connectionFactory)
     : PostgresRepositoryBase(connectionFactory), IChannelRepository
 {
     private const string ChannelColumns =
@@ -120,7 +120,7 @@ internal sealed class PostgresChannelRepository(IAdminDbConnectionFactory connec
         const string sql = """
             UPDATE channel
             SET status=@status::text, update_time=now()
-            WHERE id=@id::bigint
+            WHERE id=@id::bigint AND status <> 'retired'
             """;
 
         return ExecuteAsync(

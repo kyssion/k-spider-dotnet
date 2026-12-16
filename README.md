@@ -4,14 +4,14 @@
 
 | 职责 | 项目 | 状态 |
 |---|---|---|
-| 抓取（底层） | `k-spider-crawler` | 骨架 |
+| 抓取（底层） | `k-spider-crawler` | 实现中 |
 | 处理（中间层） | `k-spider-process` | 未开始 |
 | 管理（旁路） | `k-spider-admin` | 实现中 |
 | 展示（顶层） | `web/`（前端项目） | 实现中 |
 
 状态口径：**未开始 / 骨架 / 实现中 / 可用**。模块职责与依赖见 [system-overview.md](docs/10-architecture/system-overview.md)；数据模型见 [data-model.md](docs/10-architecture/data-model.md)；功能清单见 [features.md](docs/00-overview/features.md)；里程碑与下一步见 [roadmap.md](docs/00-overview/roadmap.md)；已知问题见 [issue-tracker.md](docs/00-overview/issue-tracker.md)。
 
-当前处于 v2 骨架期；M1.5 基础设施已完成，M2 进行中。进度见 [roadmap.md](docs/00-overview/roadmap.md)「M2」，验证覆盖边界见 [testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」。
+v2 已进入首条渠道采集阶段。进度见 [roadmap.md](docs/00-overview/roadmap.md)「M3」，验证覆盖边界见 [testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」。
 
 ## 常用入口
 
@@ -52,6 +52,8 @@ k-spider-dotnet/                     仓库根 = 解决方案根
 │   └── k-spider-dotnet-old/        v1 代码/部署/旧库导出归档（仅考古，生产不依赖）
 └── tests/
     ├── k-spider-guards/            v2 架构/契约守卫（离线，已入解决方案与门禁）
+    ├── k-spider-admin-tests/       admin 核心与接口测试
+    ├── k-spider-crawler-tests/     适配器、节点执行与入库回归
     └── k-spider-grpc-tests/        gRPC 契约消息 round-trip
 ```
 
@@ -71,8 +73,7 @@ crawler/process 服务测试随 M3/M4 落地后替换 v1 过渡测试。
 
 跑哪些环节、门禁边界与 `--skip-tests` 的差别见 [dev-workflow.md](docs/30-guides/dev-workflow.md)「脚本行为」。交付前必须全绿。
 
-当前 verify 同时运行 v2 架构/契约守卫、admin 核心测试与 v1 过渡测试；crawler/process 的 v2 服务测试
-仍待 M3/M4 落地，不要用绿色推断完整数据链路已实现；覆盖边界见
+当前 verify 同时运行 v2 守卫、gRPC、admin、crawler 与 v1 过渡测试。真实数据库与实站联调独立运行，覆盖边界见
 [testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」。
 
 ## 技能

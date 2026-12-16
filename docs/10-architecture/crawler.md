@@ -1,7 +1,7 @@
 # k-spider-crawler 技术文档
 
 > 状态：已确认
-> 最后更新：2026-11-10
+> 最后更新：2026-12-16
 
 本文定义抓取服务的分层、适配器边界、抓取流程、反爬与数据访问；模块状态见根
 [README.md](../../README.md) 状态表。数据模型、调度与平台架构见本文「相关文档」。
@@ -34,7 +34,19 @@
 - 代码注册表按编码取用，未知编码加载即抛（fail-fast）；渠道行存 `source_adapter` / `detail_adapter` 编码；目录登记规则见 [data-model.md](data-model.md)；
 - 列表即全文：详情与列表同源的场景，`detail_adapter` 与 `source_adapter` 同值。
 
+### 代码注册与同步
+
+启动时仅扫描 crawler 自身程序集的非抽象实现。[0016-adapter-registry.md](../20-adr/0016-adapter-registry.md) 约定实现用 `CrawlerAdapter` 声明 Code、Type、Name、ParserCode，可选 Description、ParameterHelp，作用于匹配角色的 ISourceAdapter 或 IDetailAdapter。解析器实现 ICrawlerParser 并标注 CrawlerParser 编码。解析器可复用。注册前验证重复编码、类型匹配、必填项及解析器存在性，按编码解析实现类型，未知编码直接失败。
+
+验证通过后按编码排序，在单一事务内条件写入目录，规则见 [data-model.md](data-model.md)「适配器与枚举」。空清单不连接数据库。配置缺失、同步或校验失败时阻止启动。部署命令与正常启动共用此流程，命令见 [dev-workflow.md](../30-guides/dev-workflow.md)。注册消息从同一份清单生成，供执行节点开启 Connect 时作为首帧使用。仅运行目录同步的进程不占用调度名额。
+
 ## 核心流程
+
+### 首条渠道
+
+按 [0017-stats-channel.md](../20-adr/0017-stats-channel.md)，`stats.zxfb.list` 读取 https://www.stats.gov.cn/sj/zxfb/ 首页，`stats.zxfb.detail` 仅访问同站同栏发布稿。无需额外参数。按列表顺序去重，留存每个链接所在的原始 li。详情从该条目重新解析目标，验证正文容器非空后保存完整响应。链接规则见 [data-model.md](data-model.md)。
+
+一次列表任务依次完成发现、入库、回填。列表和详情各受 batch_limit 限制，skip 跳过已有键后再取上限。回填从本渠道待办、上轮中断和到期失败的资源中取数，成功后清除错误。详情结构无效或单篇已移除时，记录失败并继续下一篇，批末回报轮次失败。每条资源在同轮至多尝试一次，按分钟指数退避，最长一小时。本站仅发送普通公开请求，同一主机串行且至少间隔一秒，拒绝跳转，遇限流或不可用时遵守 Retry-After 并停止本轮请求。下文抓取内核的其他机制属于目标设计。
 
 ### 列表轮
 
@@ -78,16 +90,17 @@ admin 派发列表轮任务后，engine 按任务包中的 `channel_id` 加载�
 
 ## 配置
 
-- crawler 的配置来源与优先级见 [AGENTS.md](../../AGENTS.md)；
+- crawler 的配置来源与优先级见 [AGENTS.md](../../AGENTS.md)。有适配器时使用 `Database:ConnectionString` 连接与 admin 相同的 PostgreSQL 库，环境变量为 `K_SPIDER__Database__ConnectionString`；
 - 渠道实例参数（栏目号、窗口、批量上限、凭据引用名等）走 `channel.extra`；凭据只存 `credential_key` 引用，真实值由部署方环境注入；
 - `channel.extra` 的键名、类型、默认值与所属适配器尚未定稿，实现前须先与项目所有者确认并登记；
+- `Crawler:AdminAddress` 为调度服务的 gRPC 地址，默认 `http://127.0.0.1:5095`；
 - crawler 自身的限流、冷却、批量等配置键待实现时定。
 
 ## 测试与守门
 
 - 通用测试约定（夹具 / Live / 门禁）见 [testing.md](../30-guides/testing.md)；
 - 本服务分层：契约测试（离线）/ 夹具回归（真实响应）/ Live 连通性（门禁排除）；
-- crawler 服务测试仍由 v1 过渡测试承担；v2 架构/契约守卫、gRPC 契约测试与 admin 核心测试已在 solution 内，替换条件见 [testing.md](../30-guides/testing.md)「测试分层」；
+- 注册、同步与首条渠道的测试在 `tests/k-spider-crawler-tests/`，实站验收见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)，过渡测试替换条件见 [testing.md](../30-guides/testing.md)「测试分层」；
 - 适配器注册表、write_mode、水位刷新、`KDbException` 与重试边界必须有测试。
 
 ## 待确认事项

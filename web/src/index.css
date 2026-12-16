@@ -1,4 +1,5 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source('./');
+@source not './**/*.test.*';
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 /* 短屏优先保留首屏读数，桌面的大间距只在纵向空间充足时启用。 */

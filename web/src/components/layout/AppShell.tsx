@@ -11,6 +11,8 @@ import { Icon, type IconName } from '../ui/Icon'
 const NAV_ITEMS: Array<{ to: string; label: string; icon: IconName }> = [
   { to: '/', label: '总览', icon: 'grid' },
   { to: '/channels', label: '渠道', icon: 'layers' },
+  { to: '/adapters', label: '适配器', icon: 'code' },
+  { to: '/raw-data', label: '数据浏览', icon: 'inbox' },
   { to: '/tasks', label: '任务', icon: 'list' },
   { to: '/nodes', label: '节点', icon: 'server' },
 ]
@@ -30,7 +32,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
   )
 }
 
-/** 横排导航在中等宽度下保留四个入口；折叠只影响桌面侧栏。 */
+/** 横排导航在中等宽度下保留全部入口；折叠只影响桌面侧栏。 */
 function Navigation({
   compact,
   horizontal,
@@ -53,7 +55,7 @@ function Navigation({
           className={({ isActive }) =>
             cn(
               'flex items-center rounded-[8px] font-medium',
-              horizontal ? 'h-9 gap-2 px-3 text-sm' : 'h-11 gap-3.5 px-4 text-[15px]',
+              horizontal ? 'h-9 gap-1 px-2 text-sm' : 'h-11 gap-3.5 px-4 text-[15px]',
               compact && 'justify-center px-0',
               isActive
                 ? 'bg-secondary text-primary'
@@ -61,7 +63,7 @@ function Navigation({
             )
           }
         >
-          <Icon name={icon} className={horizontal ? 'size-[17px]' : 'size-[19px]'} />
+          {!horizontal && <Icon name={icon} className="size-[19px]" />}
           {!compact && label}
         </NavLink>
       ))}
@@ -146,7 +148,7 @@ export function AppShell({ children }: AppShellProps) {
             >
               <Icon name="menu" className="size-5" />
             </Button>
-            <Brand />
+            <Brand compact />
           </div>
           <div className="hidden md:block lg:hidden">
             <Navigation horizontal />

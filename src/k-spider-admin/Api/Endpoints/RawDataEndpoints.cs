@@ -43,7 +43,11 @@ public static class RawDataEndpoints
         DateTime? from = null,
         DateTime? to = null,
         string? execStatus = null,
-        string? dataStatus = null)
+        string? dataStatus = null,
+        long? categoryId = null,
+        string? adapter = null,
+        string? recordKey = null,
+        bool? hasDetail = null)
     {
         if (!IsValidStatus(execStatus, ExecStatuses) ||
             !IsValidStatus(dataStatus, DataStatuses) ||
@@ -53,7 +57,8 @@ public static class RawDataEndpoints
         }
 
         return Results.Ok(await query.QuerySourcesAsync(
-            new RawDataSourceQuery(page, pageSize, channelId, from, to, execStatus, dataStatus),
+            new RawDataSourceQuery(page, pageSize, channelId, from, to, execStatus, dataStatus,
+                categoryId, adapter, recordKey, hasDetail),
             cancellationToken));
     }
 

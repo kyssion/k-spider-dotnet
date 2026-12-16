@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using KSpider.Admin.Grpc;
 using KSpider.Admin.Hosting;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.WebHosting;
@@ -51,7 +52,11 @@ internal sealed class AdminApiHarness : IAsyncDisposable
         Tasks = tasks;
     }
 
+    public NodeConnectionRegistry Registry => _app.Services.GetRequiredService<NodeConnectionRegistry>();
+
     public FakeChannelRepository Channels { get; }
+
+    public FakeRawDataRepository RawData => (FakeRawDataRepository)_app.Services.GetRequiredService<IRawDataRepository>();
 
     public FakeTaskRepository Tasks { get; }
 

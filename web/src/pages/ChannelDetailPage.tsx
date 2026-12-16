@@ -45,10 +45,14 @@ export function ChannelDetailPage() {
         title={data.channelName}
         description={`渠道 #${data.id}`}
         actions={
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center gap-5">
             <Link className="panel-link" to="/channels">
               <Icon name="arrow-left" className="h-3.5 w-3.5" />
               返回列表
+            </Link>
+            <Link className="panel-link" to={'/raw-data?channelId=' + data.id}>
+              <Icon name="inbox" />
+              浏览资源
             </Link>
             {data.status === 'active' ? (
               <Button
@@ -84,8 +88,28 @@ export function ChannelDetailPage() {
           </div>
           <dl className="divide-y px-5 py-1">
             <Info label="状态" value={<StatusBadge kind="channel" status={data.status} />} />
-            <Info label="列表适配器" value={<Mono>{data.sourceAdapter}</Mono>} />
-            <Info label="详情适配器" value={<Mono>{data.detailAdapter}</Mono>} />
+            <Info
+              label="列表适配器"
+              value={
+                <Link
+                  className="panel-link"
+                  to={'/adapters?code=' + encodeURIComponent(data.sourceAdapter)}
+                >
+                  <Mono>{data.sourceAdapter}</Mono>
+                </Link>
+              }
+            />
+            <Info
+              label="详情适配器"
+              value={
+                <Link
+                  className="panel-link"
+                  to={'/adapters?code=' + encodeURIComponent(data.detailAdapter)}
+                >
+                  <Mono>{data.detailAdapter}</Mono>
+                </Link>
+              }
+            />
             <Info label="写入模式" value={<Mono>{data.writeMode}</Mono>} />
             <Info label="调度间隔" value={scheduleSummary(data.scheduleJson)} />
             <Info

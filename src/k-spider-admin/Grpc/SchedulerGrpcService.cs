@@ -76,7 +76,8 @@ public sealed class SchedulerGrpcService(
         }
 
         var deviceJson = NormalizeDevice(register.DeviceJson);
-        var connection = registry.Register(nodeId, register.NodeType, deviceJson, responseStream);
+        var connection = registry.Register(nodeId, register.NodeType, deviceJson, responseStream,
+            register.AdapterCapabilities?.Codes);
 
         try
         {

@@ -20,6 +20,8 @@ internal sealed class FakeOverviewRepository : IOverviewRepository
 
 internal sealed class FakeRawDataRepository : IRawDataRepository
 {
+    public RawDataSourceQuery? LastQuery { get; private set; }
+
     public List<RawDataSourceRecord> Sources { get; } = [];
 
     public List<RawDataDetailRecord> Details { get; } = [];
@@ -28,6 +30,7 @@ internal sealed class FakeRawDataRepository : IRawDataRepository
         RawDataSourceQuery query,
         CancellationToken cancellationToken)
     {
+        LastQuery = query;
         var page = Math.Max(1, query.Page);
         var pageSize = Math.Clamp(query.PageSize, 1, 100);
         var items = Sources

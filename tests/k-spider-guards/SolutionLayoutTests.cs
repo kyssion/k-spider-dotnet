@@ -17,6 +17,7 @@ public class SolutionLayoutTests
         "tests/k-spider-guards/k-spider-guards.csproj",
         "tests/k-spider-grpc-tests/k-spider-grpc-tests.csproj",
         "tests/k-spider-admin-tests/k-spider-admin-tests.csproj",
+        "tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj",
     ];
 
     private static readonly string[] V2Projects =

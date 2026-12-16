@@ -1,0 +1,91 @@
+using System.Collections.Concurrent;
+using System.Net;
+
+namespace KSpider.Crawler.Kernel;
+
+/// <summary>一个宿主内同一主机共用排队、间隔与冷却，失败时不切换身份或重试跳转。</summary>
+internal sealed class HttpGateway(HttpClient client, TimeProvider clock) : IDisposable
+{
+    private const int MaxBytes = 8 * 1024 * 1024;
+    private readonly ConcurrentDictionary<string, HostGate> _hosts = new(StringComparer.OrdinalIgnoreCase);
+
+    private sealed class HostGate : IDisposable
+    {
+        internal SemaphoreSlim Mutex { get; } = new(1, 1);
+        internal DateTimeOffset Next { get; set; }
+        internal DateTimeOffset Cooldown { get; set; }
+        public void Dispose() => Mutex.Dispose();
+    }
+
+    internal static HttpClient CreateClient() => new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        UseCookies = false,
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    })
+    {
+        Timeout = TimeSpan.FromSeconds(30),
+        MaxResponseContentBufferSize = MaxBytes,
+    };
+
+    internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct)
+    {
+        var gate = _hosts.GetOrAdd(address.Host, static _ => new HostGate());
+        await gate.Mutex.WaitAsync(ct);
+        try
+        {
+            if (gate.Cooldown > clock.GetUtcNow())
+            {
+                throw new HttpRequestException("来源冷却中");
+            }
+            var wait = gate.Next - clock.GetUtcNow();
+            if (wait > TimeSpan.Zero)
+            {
+                await Task.Delay(wait, clock, ct);
+            }
+            ct.ThrowIfCancellationRequested();
+            gate.Next = clock.GetUtcNow().AddSeconds(1);
+            using var response = await client.GetAsync(address, ct);
+            if (response.StatusCode != HttpStatusCode.OK)
+            {
+                var retry = response.Headers.RetryAfter;
+                // 单篇移除不代表主机不可用。站点明确要求退避时仍服从 Retry-After。
+                if (retry is null && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                {
+                    throw new InvalidDataException("发布页面不存在或已移除");
+                }
+                var now = clock.GetUtcNow();
+                var until = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.Zero);
+                gate.Cooldown = until > now.AddMinutes(1) ? until : now.AddMinutes(1);
+                throw new HttpRequestException("来源未返回完整页面", null, response.StatusCode);
+            }
+            return await response.Content.ReadAsByteArrayAsync(ct);
+        }
+        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        {
+            gate.Cooldown = clock.GetUtcNow().AddMinutes(1);
+            throw new HttpRequestException("来源请求超时", ex);
+        }
+        catch (HttpRequestException)
+        {
+            if (gate.Cooldown <= clock.GetUtcNow())
+            {
+                gate.Cooldown = clock.GetUtcNow().AddMinutes(1);
+            }
+            throw;
+        }
+        finally
+        {
+            gate.Mutex.Release();
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var gate in _hosts.Values)
+        {
+            gate.Dispose();
+        }
+    }
+}

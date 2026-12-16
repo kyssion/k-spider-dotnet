@@ -1,7 +1,7 @@
 # 数据模型（业务表）
 
 > 状态：已确认
-> 最后更新：2026-11-08
+> 最后更新：2026-12-16
 
 本文定义业务表语义与规则；物理结构以 [001_business_tables.sql](../../db/001_business_tables.sql)
 为唯一权威（列、约束、索引、COMMENT）。系统设施表、认证表与术语见本文「相关文档」。
@@ -33,7 +33,9 @@
 
 ### record_key
 
-`record_key` 格式「渠道前缀id:sha256」的精确规则【待确认】：前缀与 id 来源、hash 输入（source = 规范化链接；detail = 内容键 + 时间窗）、时间窗格式与时区；预映射与哈希由代码生成、PG 只存。
+统计局最新发布采用 `stats.zxfb:{channel_id}:{sha256}`。以 HTTPS 同站发布页绝对路径构成完整 URL，去除查询串和片段。对规范 URL 的 UTF-8 字节计算小写十六进制摘要。append 先在 URL 后拼换行、任务创建时间（UTC，六位小数，以 Z 结尾）、冒号和任务 ID。任务重派沿用该窗口。每个资源对应一篇稿件，详情在该资源下复用其键。规则见 [0017-stats-channel.md](../20-adr/0017-stats-channel.md)。
+
+其他来源 `record_key` 格式「渠道前缀id:sha256」的精确规则【待确认】：前缀与 id 来源、hash 输入（source = 规范化链接；detail = 内容键 + 时间窗）、时间窗格式与时区；预映射与哈希由代码生成、PG 只存。
 
 - source 键 = 资源唯一性（链接不变行不变）；
 - detail 键 = 内容唯一性（可含时间窗）；
@@ -54,7 +56,7 @@
 | skip | 不处理（DO NOTHING） | 已存在行保持不变 |
 | append | 增加（直接插入） | 要求 record_key 含时间窗 |
 
-detail 写入使用 source 行快照还是当前 channel 配置【待确认】。
+统计局详情沿用 source 的详情适配器和写入模式快照。其他来源的快照规则【待确认】。
 
 ### 水位与时间
 
@@ -65,7 +67,7 @@ detail 写入使用 source 行快照还是当前 channel 配置【待确认】�
 
 - adapter 列语义：`adapter` = 产出本行的适配器编码快照；`detail_adapter` = 详情抓取适配器编码；两者都存编码，不建外键；
 - parser 隐式绑定 adapter（驱动抓取的最小解析），不单独配置；
-- 适配器目录由 `crawler_adapter` 表登记，业务表存编码，不建外键；
+- 适配器目录由 `crawler_adapter` 表登记，业务表存编码，不建外键。code 全局唯一且区分大小写，同码禁止切换 source / detail 类型。名称、描述（含可选参数说明）和解析器编码由代码同步，内容改变才刷新 update_time。保留未出现在当前构建中的历史记录，在线支持按 [distributed.md](distributed.md)「节点适配器能力」单独判断；
 - 枚举列为 text：稳定集合加 CHECK 约束，开放集合（适配器编码）由代码注册表校验。
 
 ### 表级约定
@@ -106,7 +108,7 @@ process（以及任何按增量消费的读取方）按 `(update_time, id)` 升�
 - `channel.retention_days`：原始载荷保留期；
 - `channel.schedule`：调度参数，JSON 键、类型与时区尚未定稿，见 [distributed.md](distributed.md)「配置」；
 - `channel.extra`：渠道实例参数与适配器参数，键表见 [crawler.md](crawler.md)；
-- 写入模式是渠道配置，source/detail 行级快照；detail 快照来源待确认。
+- 写入模式是渠道配置，source/detail 行级快照；快照来源见本文「写入规则」。
 
 ## 测试与守门
 

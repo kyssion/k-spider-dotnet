@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using KSpider.Admin.Tasks;
 using Grpc.Core;
 using KSpider.Admin.Tasks.Abstractions;
 using GrpcScheduler = KSpider.Grpc.Scheduler;
@@ -29,14 +31,27 @@ public sealed class NodeConnectionRegistry(TimeProvider timeProvider) : INodeDir
     /// <param name="nodeType">节点类型：crawler / process。</param>
     /// <param name="deviceJson">节点自报硬件 JSON，可为空。</param>
     /// <param name="writer">当前 gRPC 流的下行写入器。</param>
+    /// <param name="adapterCodes">未报告为 null；旧连接被替换前先校验新连接的能力。</param>
     /// <returns>新建立的连接对象。</returns>
     public NodeConnection Register(
         Guid nodeId,
         string nodeType,
         string? deviceJson,
-        IServerStreamWriter<GrpcScheduler.AdminMessage> writer)
+        IServerStreamWriter<GrpcScheduler.AdminMessage> writer,
+        IReadOnlyCollection<string>? adapterCodes = null)
     {
-        var connection = new NodeConnection(nodeId, nodeType, deviceJson, writer, timeProvider);
+        FrozenSet<string>? capabilities = null;
+        if (adapterCodes is not null)
+        {
+            capabilities = adapterCodes.ToFrozenSet(StringComparer.Ordinal);
+            if (nodeType != NodeTypes.Crawler || capabilities.Count != adapterCodes.Count ||
+                capabilities.Any(code => string.IsNullOrWhiteSpace(code) || code != code.Trim() || code.Contains('\0')))
+            {
+                throw new RpcException(new Status(StatusCode.InvalidArgument, "适配器能力只能由 crawler 上报，编码必须有效且唯一"));
+            }
+        }
+
+        var connection = new NodeConnection(nodeId, nodeType, deviceJson, writer, timeProvider, capabilities);
 
         while (true)
         {

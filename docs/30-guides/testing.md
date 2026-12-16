@@ -13,10 +13,11 @@
 | --- | --- | --- | --- |
 | 文档四检查 | `scripts/check-doc-*.mjs` | 是 | 引用、重复、结构、状态；判据见 [docs/README.md](../README.md) |
 | 技能清单检查 | `scripts/check-skills-manifest.mjs` | 是 | 受管技能与磁盘一致 |
-| 后端服务测试 | 各服务测试项目（admin 已落地；crawler/process 待落地） | 是 | 领域规则、状态机、REST/gRPC 契约 |
+| 后端服务测试 | 各服务测试项目（admin 与首条抓取渠道已落地，process 待补） | 是 | 领域规则、状态机、REST/gRPC 契约 |
 | v2 架构 / 契约守卫 | `tests/k-spider-guards/` | 是 | 解决方案布局、DDL 幂等与表清单、CPM/编译门禁配置 |
 | gRPC 契约 | `tests/k-spider-grpc-tests/` | 是 | proto 消息 round-trip；字段定稿后补字段 / 错误码 / 流控 |
 | admin 核心测试 | `tests/k-spider-admin-tests/` | 是 | 任务状态机、schedule、同渠道互斥、任务生命周期、对账重派/放弃、DI 图；渠道启停、安全头、异常边界与匿名访问的 HTTP 行为（进程内 Kestrel + 内存仓储） |
+| crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 代码发现、角色校验、解析器绑定、启动失败、gRPC 首帧、统计局真实样本、去重键与 HTTP 冷却 |
 | admin PostgreSQL Live | `tests/k-spider-admin-tests/Live/` | 否 | 真实仓储读写；需 `K_SPIDER_LIVE_DB`，按 `TestCategory=Live` 排除 |
 | 注释一致性 | `web` ESLint jsdoc + C# XML doc | 是 | `@param`/`@returns`/类型/标签与签名一致；业务项目缺失 XML 文档也会阻断；语义描述由评审确认 |
 | v1 过渡测试 | `src/k-spider-test/` | 是 | 排除 `TestCategory=Live`；crawler/process 服务测试落地后替换 |
@@ -29,17 +30,17 @@
 ### 当前门禁与目标门禁
 
 下表是门禁判据与当前快照；**进度勾选以 [roadmap.md](../00-overview/roadmap.md) 为准**。
-当前后端服务测试由 admin 核心测试与 v1 过渡测试共同承担；crawler/process 的 v2 服务测试仍待 M3/M4。
+crawler 的 PostgreSQL 用例与实站采集在门禁之外，process 服务测试待 M4。
 避免把 v1 通过误读为 v2 已验证。
 
 | 门禁 | 当前 | 目标 / 后续 |
 | --- | --- | --- |
-| 后端服务测试 | admin 核心测试 + v1 过渡测试（离线，排除 Live）；admin PostgreSQL Live 手动执行 | crawler/process 随 M3/M4 建立 v2 服务测试 |
+| 后端服务测试 | admin、crawler 与 v1 过渡测试（离线，排除 Live），PostgreSQL Live 手动执行 | 随 M3/M4 补齐抓取和处理链路 |
 | 架构 / 契约守卫 | `tests/k-spider-guards/`（解决方案、DDL、依赖基线） | 增加服务分层与错误码守卫 |
 | 编译质量 | `TreatWarningsAsErrors` + 分析器 + `EnforceCodeStyleInBuild`（v2 项目） | 保持 |
 | 依赖可复现 | CPM + `nuget.config` + 传递依赖钉版 | 保持 |
 | 前端静态门禁 | `tsc --noEmit` + ESLint + Prettier + Vitest（纯逻辑 + 组件）+ 体积预算 | 保持；新增组件继续补测试 |
-| 前端 E2E | Playwright 12 条离线路径 + 3 条真实后端 Live 路径（手动） | 保留离线门禁；Live 用例不进入默认门禁 |
+| 前端 E2E | Playwright 离线路径与真实后端 Live 路径（手动），数量随测试集变化 | 保留离线门禁；Live 用例不进入默认门禁 |
 | 依赖审计 | 后端 NuGet 审计随 restore / build；CI 跑 `pnpm audit` | 保持 |
 | 注释一致性 | 后端 XML 文档生成 + 前端 ESLint jsdoc | 保持；语义描述按 DoD 评审 |
 | 文档 / 技能 | 4 个文档检查 + 技能清单 | 保持 |
@@ -59,9 +60,13 @@
 - 凭据只从环境变量读取，不写进仓库、夹具或测试输出；
 - 该层验证核心页面真实渲染、渠道启停（含暂停二次确认）与任务取消写路径，不替代默认 mock E2E 的离线性与确定性。
 
+### crawler PostgreSQL Live
+
+使用 [dev-workflow.md](dev-workflow.md)「常用命令」中的 crawler 联调命令。专用库须初始化业务表并允许创建 schema。目录测试清理自建编码，渠道轮次测试在随机 schema 加载基线并于测试结束时删除。HTTP 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 已登记的同篇列表和发布稿响应，外站联调另见 [getting-started.md](getting-started.md)「采集国家统计局最新发布」。
+
 ### admin PostgreSQL Live
 
-`tests/k-spider-admin-tests/Live/` 直接调用真实仓储，覆盖总览、原始数据、渠道状态与任务条件更新；
+`tests/k-spider-admin-tests/Live/` 直接调用真实仓储，覆盖总览、资源筛选、分类与渠道维护、任务条件更新和建单时的状态复核；
 用例带 `TestCategory=Live`，默认 `verify.sh` 与 CI 均排除。
 
 - 注入 `K_SPIDER_LIVE_DB`（Npgsql 连接串）并执行
@@ -73,7 +78,7 @@
 
 ### v2 测试项目接入要求
 
-当前已建立 `tests/k-spider-guards/`、`tests/k-spider-grpc-tests/` 与 `tests/k-spider-admin-tests/`；crawler/process 服务测试项目按同一要求落地。
+当前已建立 `tests/k-spider-guards/`、`tests/k-spider-grpc-tests/` 、`tests/k-spider-admin-tests/` 与 `tests/k-spider-crawler-tests/`。process 服务测试项目按同一要求落地。
 测试项目落地时必须同时满足以下条件，否则视为“只在本机跑过”：
 
 - 加入 `k-spider-dotnet.sln`，`dotnet build`、`dotnet format` 与 `dotnet test` 都能覆盖；
@@ -87,7 +92,7 @@
 
 当前 `tests/k-spider-guards/` 已覆盖解决方案布局、DDL 幂等与表清单、CPM / 编译门禁配置；
 `tests/k-spider-grpc-tests/` 已覆盖 proto 消息 round-trip；`tests/k-spider-admin-tests/` 已覆盖 admin 状态机、
-同渠道互斥、任务生命周期、对账重派/放弃、DI 图与渠道启停/安全边界的 HTTP 行为；crawler/process 服务测试随 M3–M4 补。
+同渠道互斥、任务生命周期、对账重派/放弃、DI 图与渠道启停/安全边界的 HTTP 行为；首条渠道另有仓储与执行回归，process 测试随 M4 补。
 v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 
 - **模块依赖方向**：admin / crawler / process 不引用彼此的内部实现，只依赖契约；
@@ -162,7 +167,7 @@ v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 
 ## 待确认事项
 
-- crawler/process 服务测试项目的命名、目录与是否引入统一测试夹具库（admin 已用 `tests/k-spider-admin-tests/`）；
+- process 服务测试项目的命名、目录与是否引入统一测试夹具库（admin 已用 `tests/k-spider-admin-tests/`）；
 - 组件测试的覆盖率目标与页面 E2E 的边界；
 - Live 用例的 CI 触发方式与凭据来源（本地命令已确定为 `pnpm test:e2e:live`）；
 - v1 测试替换的时间点与旧用例迁移范围；

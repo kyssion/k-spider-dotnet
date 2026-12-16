@@ -1,16 +1,62 @@
+using System.Text.Json;
+using Grpc.Net.Client;
+using KSpider.Crawler.Adapter;
+using KSpider.Crawler.Channel;
+using KSpider.Crawler.Engine;
+using KSpider.Crawler.Kernel;
+using KSpider.Grpc.Scheduler;
+using KSpider.Crawler.Hosting;
+using KSpider.Crawler.Repository;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
-var builder = Host.CreateApplicationBuilder(args);
+// 只扫描本版本编译进 crawler 的实现。离线检查不创建宿主，也不读取数据库。
+var registry = AdapterRegistry.Discover(typeof(AdapterRegistry).Assembly);
+if (args is ["--list-adapters"])
+{
+    Console.WriteLine(JsonSerializer.Serialize(registry.Entries));
+    return;
+}
 
-// 抓取基座 : 原始数据抓取入库。
-// 待实现（分层与职责唯一权威见 docs/10-architecture/crawler.md）：
-//   Hosting/  启动与控制
-//   Channel/  渠道任务绑定与配置
-//   Engine/   列表轮 / 详情回填轮
-//   Adapter/  源适配器
-//   Parser/   最小解析
-//   Kernel/   HttpGateway 与反爬验证
-//   Common/   通用工具
-//   Repository/ 数据访问
+var synchronizeOnly = args is ["--sync-adapters"];
+if (!synchronizeOnly && args.Any(arg => arg is "--sync-adapters" or "--list-adapters"))
+{
+    throw new ArgumentException("请单独使用 --list-adapters 或 --sync-adapters");
+}
 
-await builder.Build().RunAsync();
+var builder = Host.CreateApplicationBuilder(synchronizeOnly ? [] : args);
+builder.Configuration.AddEnvironmentVariables(prefix: "K_SPIDER__");
+builder.Services.AddSingleton(registry);
+builder.Services.AddSingleton<CrawlerRegistration>();
+builder.Services.AddSingleton<IAdapterCatalog>(_ =>
+    new PostgresAdapterCatalog(builder.Configuration["Database:ConnectionString"]));
+builder.Services.AddHostedService<AdapterStartup>();
+
+// 部署命令只登记目录。正常启动时，AdapterStartup 成功后才允许节点接单。
+if (!synchronizeOnly)
+{
+    builder.Services.AddSingleton(_ => GrpcChannel.ForAddress(
+        builder.Configuration["Crawler:AdminAddress"] ?? "http://127.0.0.1:5095"));
+    builder.Services.AddSingleton(sp => new Scheduler.SchedulerClient(sp.GetRequiredService<GrpcChannel>()));
+    builder.Services.AddSingleton(_ => new RoundRepository(builder.Configuration["Database:ConnectionString"]
+        ?? throw new InvalidOperationException("请配置 Database:ConnectionString")));
+    builder.Services.AddSingleton(_ => HttpGateway.CreateClient());
+    builder.Services.AddSingleton(TimeProvider.System);
+    builder.Services.AddSingleton<HttpGateway>();
+    builder.Services.AddSingleton<ChannelBindings>();
+    builder.Services.AddSingleton<RoundEngine>();
+    builder.Services.AddSingleton<NodeJobs>();
+    builder.Services.AddHostedService<CrawlerWorker>();
+}
+
+using var host = builder.Build();
+if (synchronizeOnly)
+{
+    await host.StartAsync();
+    await host.StopAsync();
+}
+else
+{
+    await host.RunAsync();
+}

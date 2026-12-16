@@ -1,3 +1,4 @@
+import type { SourceFilters } from '../api/endpoints/raw-data'
 import type { ChannelListFilters } from '../api/endpoints/channels'
 import type { TaskListFilters } from '../api/endpoints/tasks'
 
@@ -8,14 +9,23 @@ import type { TaskListFilters } from '../api/endpoints/tasks'
  * 列表 key 包含完整筛选对象，筛选变化自然触发新查询。
  */
 export const queryKeys = {
-  /** 总览统计；写操作不直接失效，刷新按钮可手动重取。 */
+  /** 总览统计；配置维护后更新渠道计数。 */
   overview: ['overview'] as const,
   channels: {
     /** 渠道相关全部查询的前缀，用于批量失效。 */
     all: ['channels'] as const,
     list: (filters: ChannelListFilters) => ['channels', 'list', filters] as const,
     detail: (id: number) => ['channels', 'detail', id] as const,
+    adapters: ['channels', 'adapters'] as const,
+    catalog: ['channels', 'adapter-catalog'] as const,
     categories: ['channels', 'categories'] as const,
+  },
+  rawData: {
+    all: ['raw-data'] as const,
+    sources: (filters: SourceFilters) => ['raw-data', 'sources', filters] as const,
+    source: (id: number) => ['raw-data', 'source', id] as const,
+    details: (id: number, page: number) => ['raw-data', 'details', id, page] as const,
+    detail: (id: number) => ['raw-data', 'detail', id] as const,
   },
   tasks: {
     /** 任务相关全部查询的前缀，取消任务后统一失效。 */

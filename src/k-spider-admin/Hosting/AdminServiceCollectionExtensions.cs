@@ -64,6 +64,7 @@ public static class AdminServiceCollectionExtensions
         services.AddSingleton<NodeSelector>();
         // 渠道命令服务：暂停/恢复渠道，仅改 channel.status，不隐式取消在跑任务。
         services.AddSingleton<ChannelCommandService>();
+        services.AddSingleton<ConfigurationService>();
 
         // 对账服务：扫描卡住/失联任务，按策略重派、放弃或等待节点恢复。
         services.AddSingleton<IReconciliationService, ReconciliationService>();
@@ -92,6 +93,7 @@ public static class AdminServiceCollectionExtensions
 
         // REST 查询服务：控制器只做 HTTP 映射，查询与分页规则留在服务层。
         services.AddSingleton<ChannelQueryService>();
+        services.AddSingleton<AdapterCatalogQueryService>();
         services.AddSingleton<TaskQueryService>();
         services.AddSingleton<NodeQueryService>();
         services.AddSingleton<OverviewQueryService>();

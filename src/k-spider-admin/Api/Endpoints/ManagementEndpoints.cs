@@ -22,12 +22,14 @@ public static class ManagementEndpoints
     {
         var group = endpoints.MapGroup("/api");
 
+        group.MapConfigurationEndpoints();
         group.MapGet("/overview", GetOverviewAsync);
         group.MapGet("/channels", ListChannelsAsync);
         group.MapGet("/channels/{id:long}", GetChannelAsync);
         group.MapPost("/channels/{id:long}/pause", PauseChannelAsync);
         group.MapPost("/channels/{id:long}/resume", ResumeChannelAsync);
         group.MapGet("/channel-categories", ListCategoriesAsync);
+        group.MapGet("/channel-categories/{id:long}", GetCategoryAsync);
 
         group.MapGet("/tasks", ListTasksAsync);
         group.MapGet("/tasks/{id:long}", GetTaskAsync);
@@ -90,6 +92,16 @@ public static class ManagementEndpoints
         CancellationToken cancellationToken)
     {
         return Results.Ok(await query.ListCategoriesAsync(cancellationToken));
+    }
+
+    private static async Task<IResult> GetCategoryAsync(
+        long id,
+        ChannelQueryService query,
+        CancellationToken cancellationToken)
+    {
+        // 与分类树复用同一个节点视图，允许直接读取新增响应中的 Location。
+        var category = (await query.ListCategoriesAsync(cancellationToken)).FirstOrDefault(item => item.Id == id);
+        return category is null ? Results.NotFound(new ApiError("not_found")) : Results.Ok(category);
     }
 
     private static async Task<IResult> ListTasksAsync(

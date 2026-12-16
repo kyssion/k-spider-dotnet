@@ -1,0 +1,48 @@
+using KSpider.Crawler.Adapter;
+using KSpider.Crawler.Parser;
+using KSpider.Crawler.Common;
+
+namespace KSpider.Crawler.Channel;
+
+/// <summary>节点身份与派发代次共同决定写入权，同一个任务重派不能共用旧凭据。</summary>
+internal sealed record Dispatch(long Id, Guid Node, string Token);
+
+/// <summary>取自持久任务和渠道的一次配置快照。重派后创建时间保持不变。</summary>
+internal sealed record ChannelRound(Dispatch Dispatch, DateTime Created, long ChannelId, int Limit,
+    string Source, string Detail, string Mode)
+{
+    /// <summary>同一轮的所有条目共用任务窗口，重派不引入新的采样时间。</summary>
+    internal string Key(string prefix, Uri address)
+    {
+        var window = Mode == "append"
+            ? FormattableString.Invariant($"{Created.ToUniversalTime():yyyy-MM-ddTHH:mm:ss.ffffffZ}:{Dispatch.Id}")
+            : null;
+        return RecordKey.Create(prefix, ChannelId, address, window);
+    }
+}
+
+/// <summary>按代码目录同时验证请求端点和解析器，避免错配时先写入不能回填的资源。</summary>
+internal sealed class ChannelBindings(AdapterRegistry registry)
+{
+    internal (IListEndpoint Endpoint, IListParser Parser) List(ChannelRound round)
+    {
+        var binding = registry.Resolve(round.Source);
+        if (Activator.CreateInstance(binding.Implementation) is not IListEndpoint endpoint ||
+            endpoint.DetailCode != round.Detail || Activator.CreateInstance(binding.Parser) is not IListParser parser)
+        {
+            throw new InvalidOperationException("列表与详情适配器不匹配");
+        }
+        return (endpoint, parser);
+    }
+
+    internal (IDetailEndpoint Endpoint, IDetailParser Parser) Detail(string code)
+    {
+        var binding = registry.Resolve(code);
+        if (Activator.CreateInstance(binding.Implementation) is not IDetailEndpoint endpoint ||
+            Activator.CreateInstance(binding.Parser) is not IDetailParser parser)
+        {
+            throw new InvalidOperationException("缺少可执行的详情适配器");
+        }
+        return (endpoint, parser);
+    }
+}

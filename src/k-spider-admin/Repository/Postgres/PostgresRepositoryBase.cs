@@ -43,6 +43,10 @@ internal abstract class PostgresRepositoryBase
         {
             throw;
         }
+        catch (ChannelUnavailableException)
+        {
+            throw;
+        }
         catch (KDbException)
         {
             throw;
