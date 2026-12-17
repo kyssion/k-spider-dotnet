@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Channel;
+using KSpider.Crawler.Engine;
 using KSpider.Crawler.Kernel;
 using KSpider.Crawler.Parser;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -84,6 +85,68 @@ public sealed class ReleaseTests
         Assert.AreNotEqual(Key(append), Key(append with { Created = append.Created.AddDays(1) }));
     }
 
+    [TestMethod]
+    public async Task MappedDnsDenialAndCooldownExplainCauseWithoutExposingRequest()
+    {
+        var domains = new CrawlDomains();
+        var mapped = IPAddress.Parse("198.18.0.10");
+        var denied = Assert.ThrowsExactly<HttpRequestException>(() => domains.SelectTargets([mapped]));
+        var inner = new HttpRequestException(HttpRequestError.ConnectionError, "https://example.org/?key=sensitive", denied);
+        var clock = new Clock();
+        using var handler = new ResponseHandler(_ => throw inner);
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, clock);
+        Task<byte[]> Fetch() => gateway.GetAsync(ReleaseList.Home, default);
+        var error = RoundEngine.Describe(await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch));
+        Assert.Contains("Crawler:AllowFakeIp", error);
+        Assert.DoesNotContain("sensitive", error);
+
+        foreach (var second in new[] { 10, 55 })
+        {
+            clock.Now = DateTimeOffset.UnixEpoch.AddSeconds(second);
+            var cooldown = RoundEngine.Describe(await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch));
+            Assert.Contains($"剩余约 {60 - second} 秒", cooldown);
+            Assert.EndsWith(error, cooldown);
+            Assert.AreEqual(1, handler.Calls);
+        }
+        clock.Now = DateTimeOffset.UnixEpoch.AddSeconds(60);
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch);
+        Assert.AreEqual(2, handler.Calls);
+    }
+
+    [TestMethod]
+    public void OnlyExplicitlyAllowedAddressesReachConnection()
+    {
+        var normal = new CrawlDomains();
+        var proxy = new CrawlDomains(allowFakeIp: true);
+        var mapped = IPAddress.Parse("198.19.255.254");
+        var direct = IPAddress.Parse("1.1.1.1");
+        Assert.AreEqual(direct, normal.SelectTargets([mapped, direct, IPAddress.Loopback]).Single());
+        Assert.AreEqual(mapped, proxy.SelectTargets([mapped, IPAddress.Loopback]).Single());
+        var denied = Assert.ThrowsExactly<HttpRequestException>(() => proxy.SelectTargets([IPAddress.Loopback]));
+        Assert.Contains("公开地址", RoundEngine.Describe(denied));
+        Assert.DoesNotContain("AllowFakeIp", RoundEngine.Describe(denied));
+    }
+
+    [TestMethod]
+    public void NetworkDiagnosticsOnlyExposeSafeReason()
+    {
+        const string unsafeText = "https://example.org/?key=sensitive";
+        foreach (var (kind, reason) in new[]
+        {
+            (HttpRequestError.NameResolutionError, "DNS"),
+            (HttpRequestError.SecureConnectionError, "证书"),
+            (HttpRequestError.ConfigurationLimitExceeded, "超出"),
+            (HttpRequestError.ConnectionError, "无法连接"),
+        })
+        {
+            var error = RoundEngine.Describe(new HttpRequestException(kind, unsafeText));
+            Assert.Contains(reason, error);
+            Assert.DoesNotContain("sensitive", error);
+        }
+        Assert.AreEqual("来源请求超时", RoundEngine.Describe(new HttpRequestException(unsafeText, new TaskCanceledException())));
+    }
+
     private sealed class Clock : TimeProvider
     {
         internal DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;
@@ -107,6 +170,7 @@ public sealed class ReleaseTests
         Task<byte[]> Fetch() => gateway.GetAsync(ReleaseList.Home, CancellationToken.None);
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch);
         Assert.AreEqual(status, error.StatusCode);
+        Assert.AreEqual($"来源响应 HTTP {(int)status}", RoundEngine.Describe(error));
         clock.Now = clock.Now.AddMinutes(2);
         await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch);
         Assert.AreEqual(1, handler.Calls);

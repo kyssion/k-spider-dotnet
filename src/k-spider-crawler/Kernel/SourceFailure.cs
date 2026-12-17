@@ -1,0 +1,42 @@
+using System.Net.Sockets;
+
+namespace KSpider.Crawler.Kernel;
+
+/// <summary>仅传递网关自行生成的安全说明。HTTP 客户端可能在外层异常拼入主机、请求参数等信息。</summary>
+internal sealed class SourceFailure : Exception
+{
+    private SourceFailure(string reason) : base(reason) { }
+
+    /// <summary>保留 HttpRequestException 供上层执行冷却和中断本轮，内层标识允许展示的原因。</summary>
+    internal static HttpRequestException Reject(string reason) => new(reason, new SourceFailure(reason));
+
+    /// <summary>不透传底层异常文案。ConnectCallback 被包装后仍能识别节点主动拒绝的原因。</summary>
+    internal static string Describe(HttpRequestException error)
+    {
+        if (error.GetBaseException() is SourceFailure failure)
+        {
+            return failure.Message;
+        }
+        if (error.StatusCode is { } status)
+        {
+            return $"来源响应 HTTP {(int)status}";
+        }
+        if (error.InnerException is OperationCanceledException)
+        {
+            return "来源请求超时";
+        }
+        if (error.GetBaseException() is SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.TryAgain or SocketError.NoData })
+        {
+            return "来源 DNS 解析失败";
+        }
+        return error.HttpRequestError switch
+        {
+            HttpRequestError.NameResolutionError => "来源 DNS 解析失败",
+            HttpRequestError.SecureConnectionError => "来源 HTTPS 握手或证书校验失败",
+            HttpRequestError.ConfigurationLimitExceeded => "来源响应超出客户端限制",
+            HttpRequestError.ResponseEnded => "来源响应提前中断",
+            HttpRequestError.ConnectionError => "无法连接来源服务器",
+            _ => "来源网络请求失败",
+        };
+    }
+}

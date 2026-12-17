@@ -16,6 +16,8 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
         internal SemaphoreSlim Mutex { get; } = new(1, 1);
         internal DateTimeOffset Next { get; set; }
         internal DateTimeOffset Cooldown { get; set; }
+        // 仅保留脱敏诊断，避免手动重试在冷却期内遮住首次失败的原因。
+        internal string? LastFailure { get; set; }
         public void Dispose() => Mutex.Dispose();
     }
 
@@ -43,10 +45,12 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
         await gate.Mutex.WaitAsync(ct);
         try
         {
-            if (gate.Cooldown > clock.GetUtcNow())
+            var remaining = gate.Cooldown - clock.GetUtcNow();
+            if (remaining > TimeSpan.Zero)
             {
-                throw new HttpRequestException("来源冷却中");
+                throw SourceFailure.Reject($"来源冷却中，剩余约 {Math.Ceiling(remaining.TotalSeconds)} 秒。上次失败原因：{gate.LastFailure}");
             }
+            gate.LastFailure = null;
             var wait = gate.Next - clock.GetUtcNow();
             if (wait > TimeSpan.Zero)
             {
@@ -76,10 +80,13 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
             gate.Cooldown = clock.GetUtcNow().AddMinutes(1);
-            throw new HttpRequestException("来源请求超时", ex);
+            gate.LastFailure = "来源请求超时";
+            throw new HttpRequestException(gate.LastFailure, ex);
         }
-        catch (HttpRequestException)
+        catch (HttpRequestException ex) when (gate.LastFailure is null)
         {
+            // 冷却中的点击不能续期，也不能把自己的错误再次拼进下一条提示。
+            gate.LastFailure = SourceFailure.Describe(ex);
             if (gate.Cooldown <= clock.GetUtcNow())
             {
                 gate.Cooldown = clock.GetUtcNow().AddMinutes(1);

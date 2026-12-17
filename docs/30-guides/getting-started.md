@@ -1,7 +1,7 @@
 # 首次跑通
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 本文范围：环境准备、数据库初始化、启动与首次验证；日常命令见 [dev-workflow.md](dev-workflow.md)。
 
 让新加入的人在最短时间内把仓库跑起来，并能判断「跑起来了」与「业务已实现」不是一回事。
@@ -82,7 +82,7 @@ export K_SPIDER__Crawler__AllowedHosts__2=finance.sina.com.cn
 
 选择“通用 JSON 列表”和“通用 HTML 详情”。可按 [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 的 Mixed 示例配置，列表数组填 `$.result.data`，详情链接字段填 `url`，详情域名填 `finance.sina.com.cn`，正文选择器填 `#artibody`。该示例基于仓库内的历史响应，开启调度前需核对当前站点结构。
 
-如果本机网络把公开站点映射为 198.18.0.0/15，确认处于可信的透明代理环境后，可仅在启动 crawler 的终端设置 `K_SPIDER__Crawler__AllowFakeIp=true`。无需改变渠道 URL。
+若任务提示「来源解析为代理映射地址」，先确认本机确实使用可信透明代理，限制见 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」。仅当前终端可设置 `K_SPIDER__Crawler__AllowFakeIp=true`。若希望本机 Development 后续启动也生效，可执行 `dotnet user-secrets set "Crawler:AllowFakeIp" "true" --project src/k-spider-crawler`，随后重启 crawler。退出该代理环境后用 `dotnet user-secrets remove "Crawler:AllowFakeIp" --project src/k-spider-crawler` 移除本机设置并重启。无需修改渠道 URL。
 
 ## 首次验证
 

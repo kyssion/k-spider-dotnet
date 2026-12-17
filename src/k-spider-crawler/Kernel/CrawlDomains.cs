@@ -30,14 +30,10 @@ public sealed class CrawlDomains
         var endpoint = context.DnsEndPoint;
         if (!Hosts.Contains(endpoint.Host) || endpoint.Port != 443)
         {
-            throw new HttpRequestException("来源不在部署允许范围内");
+            throw SourceFailure.Reject("来源不在节点允许范围内");
         }
         var addresses = await Dns.GetHostAddressesAsync(endpoint.Host, ct);
-        var targets = addresses.Where(CanConnect).ToArray();
-        if (targets.Length == 0)
-        {
-            throw new HttpRequestException("来源未解析到公开地址");
-        }
+        var targets = SelectTargets(addresses);
         var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
@@ -51,9 +47,25 @@ public sealed class CrawlDomains
         }
     }
 
+    /// <summary>连接时只使用本次校验通过的地址。仅当没有可用地址时才报告映射或非公开地址错误。</summary>
+    internal IPAddress[] SelectTargets(IPAddress[] addresses)
+    {
+        var targets = addresses.Where(CanConnect).ToArray();
+        if (targets.Length > 0)
+        {
+            return targets;
+        }
+        if (addresses.Any(IsFakeIp))
+        {
+            throw SourceFailure.Reject("来源解析为代理映射地址，节点未启用 Crawler:AllowFakeIp，请先确认本机代理可信");
+        }
+        throw SourceFailure.Reject(addresses.Length == 0 ? "来源 DNS 未返回地址" : "来源 DNS 未返回允许的公开地址");
+    }
+
     // 仅兼容部署方确认的透明 DNS 映射网段，不改变域名和 TLS 校验。
-    internal bool CanConnect(IPAddress address) =>
-        IsPublic(address) || (_allowFakeIp && address.GetAddressBytes() is [198, 18 or 19, _, _]);
+    internal bool CanConnect(IPAddress address) => IsPublic(address) || (_allowFakeIp && IsFakeIp(address));
+
+    private static bool IsFakeIp(IPAddress address) => address.GetAddressBytes() is [198, 18 or 19, _, _];
 
     private static bool IsPublic(IPAddress address)
     {

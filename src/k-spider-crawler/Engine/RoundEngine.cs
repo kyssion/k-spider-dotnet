@@ -135,8 +135,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     /// <summary>对外错误只包含阶段和状态码，避免响应、请求参数或数据库连接信息进入日志。</summary>
     internal static string Describe(Exception ex) => ex switch
     {
-        HttpRequestException { StatusCode: { } status } => $"来源响应 HTTP {(int)status}",
-        HttpRequestException => "来源连接异常、响应超限或冷却中",
+        HttpRequestException request => SourceFailure.Describe(request),
         InvalidDataException => "页面缺失或内容无效",
         KDbException => "数据库操作失败",
         InvalidOperationException or FormatException or JsonException => "渠道、任务或适配器配置不可用",

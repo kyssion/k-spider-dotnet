@@ -1,7 +1,7 @@
 # k-spider-crawler 技术文档
 
 > 状态：已确认
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 
 本文定义抓取服务的分层、适配器边界、抓取流程、反爬与数据访问；模块状态见根
 [README.md](../../README.md) 状态表。数据模型、调度与平台架构见本文「相关文档」。
@@ -83,6 +83,8 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 - 两段回填：目标态只保留“列表 → 详情”两段；v1 的三段历史不再作为目标契约。
 
 ### 异常与重试
+
+[SourceFailure.cs](../../src/k-spider-crawler/Kernel/SourceFailure.cs) 区分地址策略拒绝、DNS、连接、证书、超时、响应限制与 HTTP 状态码，不向任务暴露请求参数和底层异常原文。同主机冷却期间返回剩余等待时间和首次失败的脱敏原因，重复点击不会延长冷却期。透明代理排查见 [getting-started.md](../30-guides/getting-started.md)「使用通用采集规则」。
 
 按渠道粒度兜底；本轮失败由 admin 对账或下一轮任务包重派，见 [distributed.md](distributed.md)。数据访问异常（`KDbException`）与数据本身失败分开：前者不消耗重试计数。
 
