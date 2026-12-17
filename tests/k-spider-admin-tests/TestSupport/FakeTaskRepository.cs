@@ -21,6 +21,12 @@ internal sealed class FakeTaskRepository : ITaskRepository
 
     public IReadOnlyCollection<SysTaskRecord> Tasks => _tasks.Values;
 
+    /// <summary>允许测试单独推进数据库时间，模拟开发虚拟机挂起后与宿主机的偏差。</summary>
+    public DateTime? DatabaseUtcNow { get; set; }
+
+    public Task<DateTime> GetDatabaseUtcNowAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(DatabaseUtcNow ?? DateTime.UtcNow);
+
     public void Seed(SysTaskRecord task)
     {
         _tasks[task.Id] = task;
@@ -29,7 +35,7 @@ internal sealed class FakeTaskRepository : ITaskRepository
 
     public Task<SysTaskRecord> InsertAsync(SysTaskInsert insert, CancellationToken cancellationToken)
     {
-        var now = DateTime.UtcNow;
+        var now = DatabaseUtcNow ?? DateTime.UtcNow;
         var task = new SysTaskRecord(
             _nextId++,
             insert.NodeId,

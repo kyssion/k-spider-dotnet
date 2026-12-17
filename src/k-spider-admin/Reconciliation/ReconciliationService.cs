@@ -58,8 +58,9 @@ public sealed class ReconciliationService(
     /// <param name="cancellationToken">取消令牌。</param>
     public async Task ReconcileStaleTasksAsync(CancellationToken cancellationToken)
     {
-        var before = timeProvider.GetUtcNow().UtcDateTime
-            .AddSeconds(-_options.InactivityTimeoutSeconds);
+        // update_time 由数据库生成。宿主机时钟超前也不能让刚失败的任务立即耗尽重派额度。
+        var now = await tasks.GetDatabaseUtcNowAsync(cancellationToken);
+        var before = now.AddSeconds(-_options.InactivityTimeoutSeconds);
         var staleTasks = await tasks.FindStaleAsync(before, _options.ScanBatchSize, cancellationToken);
         foreach (var task in staleTasks)
         {

@@ -319,8 +319,13 @@ public sealed class PostgresRepositoryLiveTests
             var insert = new SysTaskInsert(Guid.NewGuid(), "channel_round",
                 JsonSerializer.Serialize(new { channel_id = channel.Value, round_type = "list", batch_limit = 2 }),
                 "push_failed", """{"dispatch_token":"old","fail_count":3,"last_error":"断开","retained":true}""", channel);
+            var before = await tasks.GetDatabaseUtcNowAsync(ct);
             var failed = await tasks.InsertAsync(insert, ct);
             ids.Add(failed.Id);
+            var after = await tasks.GetDatabaseUtcNowAsync(ct);
+            Assert.AreEqual(DateTimeKind.Utc, after.Kind);
+            Assert.IsTrue(before <= failed.CreateTime && failed.CreateTime <= after);
+            Assert.IsFalse((await tasks.FindStaleAsync(failed.UpdateTime, 100, ct)).Any(t => t.Id == failed.Id));
             var node = failed.NodeId;
             Assert.IsTrue(await channels.UpdateStatusAsync(channel.Value, "paused", ct));
             Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "paused", ct, manual: true));

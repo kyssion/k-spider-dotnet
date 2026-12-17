@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
 using LinqToDB;
@@ -65,7 +66,7 @@ internal sealed class PostgresNodeRepository(IAdminDbConnectionFactory connectio
             """;
 
         return ExecuteAsync(
-            db => db.ExecuteAsync(sql, cancellationToken, Parameter("cutoff", cutoffUtc)),
+            db => db.ExecuteAsync(sql, cancellationToken, Parameter("cutoff", cutoffUtc.ToString("O", CultureInfo.InvariantCulture))),
             cancellationToken);
     }
 

@@ -41,6 +41,14 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             .Select(status => $"'{status.ToDbValue()}'"));
 
 
+    /// <inheritdoc />
+    public Task<DateTime> GetDatabaseUtcNowAsync(CancellationToken cancellationToken)
+    {
+        // 读取 timestamptz 本身，不依赖连接时区，也不在宿主机和数据库之间缓存偏移。
+        return ExecuteAsync(async db => await db.ExecuteAsync<DateTime>(
+            "SELECT statement_timestamp()", cancellationToken), cancellationToken);
+    }
+
     public Task<SysTaskRecord> InsertAsync(SysTaskInsert insert, CancellationToken cancellationToken)
     {
         const string sql = """
@@ -139,7 +147,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 ReadTask,
                 sql,
                 cancellationToken,
-                Parameter("before", beforeUtc),
+                Parameter("before", beforeUtc.ToString("O", CultureInfo.InvariantCulture)),
                 Parameter("limit", limit)),
             cancellationToken);
     }
@@ -310,7 +318,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             db => db.ExecuteAsync(
                 sql,
                 cancellationToken,
-                Parameter("cutoff", cutoffUtc),
+                Parameter("cutoff", cutoffUtc.ToString("O", CultureInfo.InvariantCulture)),
                 Parameter("limit", batchSize)),
             cancellationToken);
     }

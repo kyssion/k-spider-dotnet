@@ -89,6 +89,30 @@ public sealed class ReconciliationServiceTests
         Assert.AreEqual(AliveNodeId, harness.Repository.Tasks.Single().NodeId);
     }
 
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(3)]
+    public async Task HostClockAheadCannotPrematurelyRedispatchOrAbandon(int failCount)
+    {
+        var harness = NewHarness(probeAlive: false);
+        harness.Seed("run_failed", failCount);
+        var task = harness.Repository.Tasks.Single();
+        var written = DateTime.UtcNow.AddDays(-1);
+        var fresh = task with { CreateTime = written, UpdateTime = written };
+        harness.Repository.Seed(fresh);
+
+        // 测试配置超时为一秒，严格超过窗口才允许处理。
+        harness.Repository.DatabaseUtcNow = written.AddSeconds(1);
+        await harness.Service.ReconcileStaleTasksAsync(default);
+        Assert.AreEqual(fresh, harness.Repository.Tasks.Single());
+        Assert.AreEqual(0, harness.Dispatcher.Dispatches.Count);
+
+        harness.Repository.DatabaseUtcNow = written.AddSeconds(2);
+        await harness.Service.ReconcileStaleTasksAsync(default);
+        Assert.AreEqual(failCount == 3 ? "abandoned" : "pushed", harness.Repository.Tasks.Single().Status);
+        Assert.AreEqual(failCount == 3 ? 0 : 1, harness.Dispatcher.Dispatches.Count);
+    }
+
     private static Harness NewHarness(bool probeAlive, NodeSnapshot? node = null)
     {
         var repository = new FakeTaskRepository();

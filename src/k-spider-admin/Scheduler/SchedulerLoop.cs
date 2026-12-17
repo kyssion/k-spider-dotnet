@@ -40,7 +40,6 @@ namespace KSpider.Admin.Scheduler;
 /// <param name="evaluator">schedule 到期判断。</param>
 /// <param name="planner">任务计划生成器。</param>
 /// <param name="nodeSelector">节点选择策略。</param>
-/// <param name="timeProvider">可测试时钟。</param>
 /// <param name="options">调度循环配置。</param>
 /// <param name="logger">结构化日志。</param>
 public sealed class SchedulerLoop(
@@ -54,7 +53,6 @@ public sealed class SchedulerLoop(
     ChannelScheduleEvaluator evaluator,
     TaskPlanner planner,
     NodeSelector nodeSelector,
-    TimeProvider timeProvider,
     IOptions<SchedulerOptions> options,
     ILogger<SchedulerLoop> logger)
     : PeriodicBackgroundService(TimeSpan.FromSeconds(options.Value.TickSeconds), logger)
@@ -76,7 +74,8 @@ public sealed class SchedulerLoop(
 
         var activeChannels = await channels.ListActiveForSchedulingAsync(cancellationToken);
         var availableNodes = nodeDirectory.GetOnlineNodes(NodeTypes.Crawler).ToList();
-        var now = timeProvider.GetUtcNow();
+        // 恢复的历史任务用数据库创建时间，首次调度与后续调度都按同一个时钟比较。
+        var now = new DateTimeOffset(await tasks.GetDatabaseUtcNowAsync(cancellationToken));
 
         foreach (var channel in activeChannels)
         {
@@ -140,7 +139,7 @@ public sealed class SchedulerLoop(
                 continue;
             }
 
-            runtimeCache.MarkStarted(channel.Id, now);
+            runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(task.CreateTime));
             availableNodes = ConsumeNodeCapacity(availableNodes, node.NodeId);
 
             var extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);

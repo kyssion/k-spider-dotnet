@@ -16,6 +16,9 @@ namespace KSpider.Admin.Repository.Abstractions;
 /// </remarks>
 public interface ITaskRepository
 {
+    /// <summary>读取持久化时间戳所在数据库的 UTC 时刻，调度、对账和清理均不得混用宿主机时间。</summary>
+    Task<DateTime> GetDatabaseUtcNowAsync(CancellationToken cancellationToken);
+
     /// <summary>
     ///     插入一条 pushing 任务并返回完整记录。
     /// </summary>

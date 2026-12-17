@@ -142,6 +142,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0017-stats-channel.md](0017-stats-channel.md) | 国家统计局首条渠道与列表内回填 | 已确认 |
 | [0018-channel-execution.md](0018-channel-execution.md) | 渠道采集规则、快照与按能力派发 | 已确认 |
 | [0019-manual-task-retry.md](0019-manual-task-retry.md) | 失败任务手动重试 | 已确认 |
+| [0020-database-clock.md](0020-database-clock.md) | 持久化任务的时间基准 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

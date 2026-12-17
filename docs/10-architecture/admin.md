@@ -61,6 +61,8 @@ k-spider-admin/
 
 ### 对账与节点判死
 
+调度、对账和清理的时钟来源见 [distributed.md](distributed.md)「时间基准」。
+
 `ReconciliationLoop` 扫描非终态且 `update_time` 超时的任务；`pushed` / `running` 先探测，探测失败才按
 `MaxFailCount` 重派或转 `abandoned`。`NodeHealthMonitor` 按心跳超时把节点写为 offline 墓碑并重派其名下任务；
 `TaskCleanupLoop` 分批删除终态任务与过期 offline 节点，非终态行永不清理。
