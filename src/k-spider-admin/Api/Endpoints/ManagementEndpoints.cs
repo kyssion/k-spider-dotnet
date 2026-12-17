@@ -34,6 +34,7 @@ public static class ManagementEndpoints
         group.MapGet("/tasks", ListTasksAsync);
         group.MapGet("/tasks/{id:long}", GetTaskAsync);
         group.MapPost("/tasks/{id:long}/cancel", CancelTaskAsync);
+        group.MapPost("/tasks/{id:long}/retry", RetryTaskAsync);
 
         group.MapGet("/nodes", ListNodesAsync);
         group.MapGet("/nodes/{nodeId:guid}", GetNodeAsync);
@@ -124,6 +125,28 @@ public static class ManagementEndpoints
     {
         var task = await query.GetAsync(id, cancellationToken);
         return task is null ? Results.NotFound(new ApiError("not_found")) : Results.Ok(task);
+    }
+
+    /// <summary>客户端只传任务 ID，错误提示区分未派发和已尝试但下行失败。</summary>
+    private static async Task<IResult> RetryTaskAsync(
+        long id, TaskRetryService retries, CancellationToken cancellationToken)
+    {
+        static IResult Conflict(string message) => Results.Conflict(new ApiError("conflict", message));
+
+        return await retries.RetryAsync(id, cancellationToken) switch
+        {
+            RetryOutcome.Dispatched => Results.NoContent(),
+            RetryOutcome.NotFound => Results.NotFound(new ApiError("not_found", "任务不存在或已被清理")),
+            RetryOutcome.NotFailed => Conflict("只有推送失败或运行失败的任务可以重新执行"),
+            RetryOutcome.InvalidTask => Conflict("任务类型或原始执行配置无效，无法重新执行"),
+            RetryOutcome.Inactive => Conflict("渠道未启用或已不存在，无法重新执行"),
+            RetryOutcome.Busy => Conflict("该渠道已有其他任务，请等待其结束"),
+            RetryOutcome.Unavailable => Conflict("没有匹配的在线节点，请检查节点连接、适配器和允许域名"),
+            RetryOutcome.Conflict => Conflict("任务或渠道状态已变化，请刷新后再试"),
+            RetryOutcome.DispatchFailed => Results.Json(
+                new ApiError("dispatch_failed", "推送失败，请检查节点连接后重试"), statusCode: StatusCodes.Status503ServiceUnavailable),
+            _ => throw new InvalidOperationException("未知的重试结果"),
+        };
     }
 
     private static async Task<IResult> CancelTaskAsync(

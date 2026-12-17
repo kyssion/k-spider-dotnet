@@ -1,4 +1,3 @@
-using System.Text.Json;
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
@@ -118,7 +117,7 @@ public sealed class ReconciliationService(
             return;
         }
 
-        var detail = TryReadDetail(task);
+        var detail = TaskDetail.ReadForDispatch(task.TaskDetailJson);
         if (detail is null)
         {
             AdminLog.TaskDetailMissing(logger, task.Id);
@@ -134,7 +133,7 @@ public sealed class ReconciliationService(
 
         if (extra.FailCount >= _options.MaxFailCount)
         {
-            await adminTasks.TryAbandonAsync(task.Id, reason, cancellationToken);
+            await adminTasks.TryAbandonAsync(task, reason, cancellationToken);
             return;
         }
 
@@ -149,17 +148,15 @@ public sealed class ReconciliationService(
             return;
         }
 
-        var plan = new TaskPlan(detail.ChannelId, task.TaskType, detail);
         var result = await adminTasks.TryRedispatchAsync(
-            task.Id,
-            plan,
+            task,
             selected.NodeId,
             _options.MaxFailCount,
             cancellationToken);
 
         if (result.Outcome == TaskTransitionOutcome.FailLimitReached)
         {
-            await adminTasks.TryAbandonAsync(task.Id, reason, cancellationToken);
+            await adminTasks.TryAbandonAsync(task, reason, cancellationToken);
             return;
         }
 
@@ -175,7 +172,7 @@ public sealed class ReconciliationService(
             return;
         }
 
-        var request = new DispatchRequest(task.Id, plan.TaskType, task.TaskDetailJson, result.Token.Value, detail.Execution);
+        var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, result.Token.Value, detail.Execution);
         var sent = await dispatcher.DispatchAsync(selected.NodeId, request, cancellationToken);
         if (sent)
         {
@@ -227,19 +224,5 @@ public sealed class ReconciliationService(
         }
 
         return false;
-    }
-
-    private static TaskDetail? TryReadDetail(SysTaskRecord task)
-    {
-        try
-        {
-            var detail = AdminJson.Deserialize<TaskDetail>(task.TaskDetailJson);
-            detail?.Execution?.Validate();
-            return detail;
-        }
-        catch (Exception ex) when (ex is JsonException or FormatException)
-        {
-            return null;
-        }
     }
 }

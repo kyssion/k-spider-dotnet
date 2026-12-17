@@ -29,6 +29,12 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             .Where(status => !status.IsTerminal())
             .Select(status => $"'{status.ToDbValue()}'"));
 
+    private static readonly string ManualRetryStatuses = string.Join(",",
+        Enum.GetValues<AdminTaskStatus>()
+            .Select(status => status.ToDbValue())
+            .Where(TaskStateMachine.CanRetryManually)
+            .Select(status => $"'{status}'"));
+
     private static readonly string TerminalStatuses = string.Join(",",
         Enum.GetValues<AdminTaskStatus>()
             .Where(status => status.IsTerminal())
@@ -218,42 +224,58 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             Parameter("reason", reason));
     }
 
+    // 自动对账和人工操作按同一代竞争。扫描中途节点上报进度也必须重新评估，不能误杀活任务。
+    private const string SameAttempt = """
+        id=@id::bigint AND status=@observedStatus::text AND task_detail=@observedDetail::jsonb
+        AND update_time=@observedTime::timestamptz
+        AND (extra->>'dispatch_token') IS NOT DISTINCT FROM (@observedExtra::jsonb->>'dispatch_token')
+        """;
+
+    private static DataParameter[] Observed(SysTaskRecord task) =>
+    [
+        Parameter("id", task.Id), Parameter("observedStatus", task.Status),
+        Parameter("observedDetail", task.TaskDetailJson), Parameter("observedExtra", task.ExtraJson),
+        Parameter("observedTime", task.UpdateTime.ToString("O", CultureInfo.InvariantCulture)),
+    ];
+
     public Task<bool> TryRedispatchAsync(
-        long id,
+        SysTaskRecord expected,
         Guid nodeId,
-        string taskDetailJson,
         string token,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool manual = false)
     {
-        // 重派覆盖全部非终态（含 running）：节点判死后 running 任务必须能重派，否则渠道互斥被永久占住。
-        // “running 仅在探测确认不可达后重派”的约束由对账服务承担；token 轮换保证旧节点迟到写入被拒绝。
+        // 旧任务的轮次窗口、配置和业务重试信息都不能因手动点击而改变。
+        var eligible = manual ? $"""
+            status IN ({ManualRetryStatuses}) AND task_type='channel_round'
+            AND task_detail->>'round_type'='list'
+            AND EXISTS (
+                SELECT 1 FROM channel c
+                WHERE c.id=(sys_task.task_detail->>'channel_id')::bigint AND c.status='active' FOR SHARE)
+            AND NOT EXISTS (
+                SELECT 1 FROM sys_task other
+                WHERE other.id<>sys_task.id AND other.status IN ({NonTerminalStatuses})
+                  AND other.task_detail->>'channel_id'=sys_task.task_detail->>'channel_id')
+            """ : $"status IN ({NonTerminalStatuses})";
         var sql = $"""
             UPDATE sys_task
             SET node_id=@nodeId::uuid,
                 status='pushing',
                 update_time=now(),
                 extra = (extra - 'dispatch_token' - 'last_error') ||
-                        jsonb_build_object(
-                            'dispatch_token', @token::text,
-                            'fail_count', COALESCE((extra->>'fail_count')::int, 0) + 1,
-                            'redispatched_at', to_jsonb(now()))
-            WHERE id=@id::bigint
-              AND task_detail=@taskDetail::jsonb
-              AND status IN ({NonTerminalStatuses})
+                        jsonb_build_object('dispatch_token', @token::text, 'redispatched_at', to_jsonb(now())) ||
+                        CASE WHEN @manual::boolean THEN jsonb_build_object()
+                             ELSE jsonb_build_object('fail_count', COALESCE((extra->>'fail_count')::int, 0) + 1) END
+            WHERE {SameAttempt} AND {eligible}
             """;
 
-        return ExecuteAffectedAsync(
-            sql,
-            cancellationToken,
-            Parameter("id", id),
-            Parameter("nodeId", nodeId),
-            Parameter("taskDetail", taskDetailJson),
-            Parameter("token", token));
+        return ExecuteAffectedAsync(sql, cancellationToken,
+            [.. Observed(expected), Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual)]);
     }
 
-    public Task<bool> TryAbandonAsync(long id, string reason, CancellationToken cancellationToken)
+    public Task<bool> TryAbandonAsync(SysTaskRecord expected, string reason, CancellationToken cancellationToken)
     {
-        // 放弃同样覆盖全部非终态：running 任务达失败上限后必须能收敛到 abandoned，不能永久滞留。
+        // 已达到自动重派上限的任务仍可能刚刚被手动重试，放弃动作不能跨越派发代次。
         var sql = $"""
             UPDATE sys_task
             SET status='abandoned',
@@ -261,15 +283,10 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 extra = extra || jsonb_build_object(
                     'abandoned_at', to_jsonb(now()),
                     'last_error', @reason::text)
-            WHERE id=@id::bigint
-              AND status IN ({NonTerminalStatuses})
+            WHERE {SameAttempt} AND status IN ({NonTerminalStatuses})
             """;
 
-        return ExecuteAffectedAsync(
-            sql,
-            cancellationToken,
-            Parameter("id", id),
-            Parameter("reason", reason));
+        return ExecuteAffectedAsync(sql, cancellationToken, [.. Observed(expected), Parameter("reason", reason)]);
     }
 
     public Task<int> DeleteTerminalOlderThanAsync(

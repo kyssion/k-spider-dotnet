@@ -221,12 +221,13 @@ public sealed class PostgresRepositoryLiveTests
         try
         {
             // 重派只轮换归属和代次，不能把其他批次的参数写进当前任务。
-            Assert.IsFalse(await tasks.TryRedispatchAsync(inserted.Id, newNodeId,
-                """{"channel_id":999999,"round_type":"list","batch_limit":2}""", newToken, CancellationToken.None));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(inserted with
+            {
+                TaskDetailJson = """{"channel_id":999999,"round_type":"list","batch_limit":2}""",
+            }, newNodeId, newToken, CancellationToken.None));
             Assert.IsTrue(await tasks.TryRedispatchAsync(
-                inserted.Id,
+                inserted,
                 newNodeId,
-                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
                 newToken,
                 CancellationToken.None));
 
@@ -279,15 +280,14 @@ public sealed class PostgresRepositoryLiveTests
 
         try
         {
-            Assert.IsTrue(await tasks.TryAbandonAsync(running.Id, "fail limit", CancellationToken.None));
+            Assert.IsTrue(await tasks.TryAbandonAsync(running, "fail limit", CancellationToken.None));
             Assert.AreEqual("abandoned", (await tasks.GetAsync(running.Id, CancellationToken.None))!.Status);
 
             // 终态不再是对账对象：放弃与重派都必须拒绝，且不改变状态。
-            Assert.IsFalse(await tasks.TryAbandonAsync(succeeded.Id, "again", CancellationToken.None));
+            Assert.IsFalse(await tasks.TryAbandonAsync(succeeded, "again", CancellationToken.None));
             Assert.IsFalse(await tasks.TryRedispatchAsync(
-                succeeded.Id,
+                succeeded,
                 Guid.NewGuid(),
-                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
                 $"live-{Guid.NewGuid():N}",
                 CancellationToken.None));
             Assert.AreEqual("success", (await tasks.GetAsync(succeeded.Id, CancellationToken.None))!.Status);
@@ -296,6 +296,73 @@ public sealed class PostgresRepositoryLiveTests
         {
             await DeleteTaskAsync(connectionString, running.Id);
             await DeleteTaskAsync(connectionString, succeeded.Id);
+        }
+    }
+
+    /// <summary>真实库内竞争同一失败任务。渠道停用、渠道冲突和过期代次都不能改写原任务。</summary>
+    [TestMethod]
+    public async Task ManualRetryClaimsOnlyOneAttemptAndProtectsTheNextFailure()
+    {
+        var connectionString = RequireConnectionString();
+        await using var provider = BuildProvider(connectionString);
+        var channels = provider.GetRequiredService<IChannelRepository>();
+        var tasks = provider.GetRequiredService<ITaskRepository>();
+        var ct = CancellationToken.None;
+        var category = new CategoryInput(null, $"retry-{Guid.NewGuid():N}", 0, "active");
+        var root = (await channels.SaveCategoryAsync(null, category, ct)).Id!.Value;
+        long? channel = null;
+        var ids = new List<long>();
+        try
+        {
+            var input = new ChannelInput(root, "重试", "feed", "feed", "skip", null, "active", "{}", "{}");
+            channel = (await channels.SaveChannelAsync(null, input, ct)).Id!.Value;
+            var insert = new SysTaskInsert(Guid.NewGuid(), "channel_round",
+                JsonSerializer.Serialize(new { channel_id = channel.Value, round_type = "list", batch_limit = 2 }),
+                "push_failed", """{"dispatch_token":"old","fail_count":3,"last_error":"断开","retained":true}""", channel);
+            var failed = await tasks.InsertAsync(insert, ct);
+            ids.Add(failed.Id);
+            var node = failed.NodeId;
+            Assert.IsTrue(await channels.UpdateStatusAsync(channel.Value, "paused", ct));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "paused", ct, manual: true));
+            Assert.IsTrue(await channels.UpdateStatusAsync(channel.Value, "active", ct));
+            var other = await tasks.InsertAsync(insert with { Status = "running" }, ct);
+            ids.Add(other.Id);
+            Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "busy", ct, manual: true));
+            Assert.IsTrue(await tasks.TryCancelAsync(other.Id, "释放测试渠道", ct));
+
+            var claims = await Task.WhenAll(
+                tasks.TryRedispatchAsync(failed, node, "first", ct, manual: true),
+                tasks.TryRedispatchAsync(failed, node, "second", ct, manual: true));
+            Assert.AreEqual(1, claims.Count(applied => applied));
+            var token = claims[0] ? "first" : "second";
+            var current = await tasks.GetAsync(failed.Id, ct);
+            Assert.IsNotNull(current);
+            Assert.AreEqual("pushing", current.Status);
+            Assert.AreEqual(failed.TaskDetailJson, current.TaskDetailJson);
+            Assert.AreEqual(failed.CreateTime, current.CreateTime);
+            using var extra = JsonDocument.Parse(current.ExtraJson);
+            Assert.AreEqual(token, extra.RootElement.GetProperty("dispatch_token").GetString());
+            Assert.AreEqual(3, extra.RootElement.GetProperty("fail_count").GetInt32());
+            Assert.IsTrue(extra.RootElement.GetProperty("retained").GetBoolean());
+            Assert.IsFalse(extra.RootElement.TryGetProperty("last_error", out _));
+            Assert.IsFalse(await tasks.TryMarkPushedAsync(failed.Id, "old", ct));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(current, node, "running", ct, manual: true));
+
+            // 即使又回到相同失败状态，旧扫描也不能放弃或重派新的代次。
+            Assert.IsTrue(await tasks.TryMarkPushFailedAsync(failed.Id, token, "再次失败", ct));
+            Assert.IsFalse(await tasks.TryAbandonAsync(failed, "过期扫描", ct));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "late", ct));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "duplicate", ct, manual: true));
+            var next = await tasks.GetAsync(failed.Id, ct);
+            Assert.IsNotNull(next);
+            Assert.AreEqual("push_failed", next.Status);
+            Assert.IsTrue(await tasks.TryRedispatchAsync(next, node, "next", ct, manual: true));
+        }
+        finally
+        {
+            foreach (var id in ids) await DeleteTaskAsync(connectionString, id);
+            if (channel.HasValue) await channels.DeleteChannelAsync(channel.Value, ct);
+            await channels.DeleteCategoryAsync(root, ct);
         }
     }
 

@@ -1,0 +1,148 @@
+import { expect, test } from '@playwright/test'
+
+/** 运行失败使用已保存的快照，推送失败覆盖无快照的旧任务。 */
+function task(id: number, status: string) {
+  return {
+    id,
+    status,
+    nodeId: '11111111-1111-1111-1111-111111111111',
+    taskType: 'channel_round',
+    taskDetailJson: JSON.stringify({
+      channel_id: 7,
+      round_type: 'list',
+      batch_limit: 10,
+      execution:
+        status === 'run_failed'
+          ? {
+              version: 1,
+              source_adapter: 'stats.zxfb.list',
+              detail_adapter: 'stats.zxfb.detail',
+              write_mode: 'skip',
+            }
+          : undefined,
+    }),
+    extraJson: '{"fail_count":2,"last_error":"连接超时"}',
+    createTime: '2026-11-10T11:00:00Z',
+    updateTime: '2026-11-10T11:01:00Z',
+  }
+}
+
+test('列表只为两种失败状态提供重试，确认期间不能重复提交', async ({ page }) => {
+  const states = [
+    'run_failed',
+    'push_failed',
+    'running',
+    'pushed',
+    'pushing',
+    'cancelled',
+    'success',
+    'abandoned',
+  ]
+  let sends = 0
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route(/\/api\/tasks\?/, (route) =>
+    route.fulfill({
+      json: {
+        items: states.map((status, i) => task(i + 1, status)),
+        total: states.length,
+        page: 1,
+        pageSize: 20,
+      },
+    }),
+  )
+  await page.route('**/api/tasks/1/retry', async (route) => {
+    sends++
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postData()).toBeNull()
+    await gate
+    states[0] = 'pushed'
+    await route.fulfill({ status: 204 })
+  })
+  await page.goto('/tasks')
+  const table = page.getByRole('table', { name: '任务列表' })
+  const buttons = table.getByRole('button', { name: '重新执行' })
+  await expect(buttons).toHaveCount(2)
+  await table
+    .getByRole('row')
+    .filter({ hasText: '已放弃' })
+    .getByRole('button', { name: '详情' })
+    .click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: /重新执行/ })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await buttons.first().click()
+  await expect(dialog).toContainText('原任务配置')
+  await expect(dialog).toContainText('保留自动重试次数')
+  await expect(dialog.getByText('失败原因', { exact: true })).toBeVisible()
+  await expect(dialog.getByText('连接超时', { exact: true })).toBeVisible()
+  expect(sends).toBe(0)
+  const confirm = dialog.getByRole('button', { name: '确认重新执行' })
+  await confirm.click()
+  await expect(confirm).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeVisible()
+  release()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('status')).toContainText('任务 #1 已重新派发')
+  await expect(buttons).toHaveCount(1)
+  expect(sends).toBe(1)
+})
+
+test('详情重试提示下行失败，手动再试后保留筛选和页码，并可跟踪原任务', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  let attempts = 0
+  await page.route(/\/api\/tasks\?/, (route) =>
+    route.fulfill({ json: { items: [task(33, 'push_failed')], page: 2, pageSize: 20, total: 21 } }),
+  )
+  await page.route('**/api/tasks/7', (route) =>
+    route.fulfill({ json: task(7, attempts === 2 ? 'running' : 'push_failed') }),
+  )
+  await page.route('**/api/tasks/7/retry', (route) => {
+    attempts++
+    return attempts === 1
+      ? route.fulfill({
+          status: 503,
+          json: { error: 'dispatch_failed', message: '推送失败，请检查节点连接后重试' },
+        })
+      : route.fulfill({ status: 204 })
+  })
+  await page.goto('/tasks?status=push_failed&page=2&task=7')
+  const dialog = page.getByRole('dialog', { name: '任务 #7' })
+  await dialog.getByRole('button', { name: '重新执行' }).click()
+  await expect(dialog).toContainText('将读取渠道当前配置')
+  const confirm = dialog.getByRole('button', { name: '确认重新执行' })
+  await confirm.click()
+  await expect(dialog.getByRole('alert')).toContainText('请检查节点连接')
+  expect(attempts).toBe(1)
+  await confirm.click()
+  await expect(dialog).toBeHidden()
+  await expect(page).toHaveURL(/\/tasks\?status=push_failed&page=2$/)
+  await page.getByRole('button', { name: '查看任务' }).click()
+  await expect(dialog).toContainText('运行中')
+  await expect(dialog.getByRole('button', { name: /重新执行/ })).toHaveCount(0)
+  expect(attempts).toBe(2)
+})
+
+test('后台已接手时刷新抽屉，过期按钮和取消确认都不能误触', async ({ page }) => {
+  let status = 'run_failed'
+  await page.route(/\/api\/tasks\?/, (route) =>
+    route.fulfill({ json: { items: [task(7, status)], total: 1, page: 1, pageSize: 20 } }),
+  )
+  await page.route('**/api/tasks/7/retry', (route) => {
+    status = 'running'
+    return route.fulfill({
+      status: 409,
+      json: { error: 'conflict', message: '任务或渠道状态已变化，请刷新后再试' },
+    })
+  })
+  await page.goto('/tasks')
+  await page.getByRole('button', { name: '重新执行' }).click()
+  const dialog = page.getByRole('dialog', { name: '任务 #7' })
+  await dialog.getByRole('button', { name: '确认重新执行' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('状态已变化')
+  await expect(dialog).toContainText('运行中')
+  await expect(dialog.getByRole('button', { name: /重新执行|确认取消/ })).toHaveCount(0)
+})

@@ -201,45 +201,12 @@ public sealed class AdminTaskService(
         return new TaskTransitionResult(TaskTransitionOutcome.Applied, task);
     }
 
-    /// <summary>
-    ///     把失败或被卡住的任务重派到指定节点。
-    /// </summary>
-    /// <remarks>
-    ///     <para>
-    ///         每次重派都会生成新 token 并让仓储把 fail_count 加一；旧节点的迟到终态会因 token
-    ///         不匹配而无法覆盖新进度。
-    ///     </para>
-    ///     <para>
-    ///         达到 <paramref name="maxFailCount" /> 时返回
-    ///         <see cref="TaskTransitionOutcome.FailLimitReached" />，由调用方决定转为 abandoned。
-    ///         本方法不直接放弃任务，避免策略散落在多个模块。
-    ///     </para>
-    /// </remarks>
-    /// <param name="taskId">任务主键。</param>
-    /// <param name="plan">原任务计划，用于渠道归属日志。执行参数沿用持久快照。</param>
-    /// <param name="nodeId">新执行节点。</param>
-    /// <param name="maxFailCount">允许的最大失败次数。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>状态迁移结果；成功时携带新 token。</returns>
+    /// <inheritdoc />
     public async Task<TaskTransitionResult> TryRedispatchAsync(
-        long taskId,
-        TaskPlan plan,
-        Guid nodeId,
-        int maxFailCount,
-        CancellationToken cancellationToken)
+        SysTaskRecord task, Guid nodeId, int maxFailCount, CancellationToken cancellationToken)
     {
-        var task = await tasks.GetAsync(taskId, cancellationToken);
-        if (task is null)
-        {
-            return new TaskTransitionResult(TaskTransitionOutcome.NotFound);
-        }
-
-        if (!AdminTaskStatusExtensions.TryParse(task.Status, out var current))
-        {
-            return new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task);
-        }
-
-        if (!TaskStateMachine.CanTransition(current, AdminTaskStatus.Pushing, TransitionActor.Admin))
+        if (!AdminTaskStatusExtensions.TryParse(task.Status, out var current) ||
+            !TaskStateMachine.CanTransition(current, AdminTaskStatus.Pushing, TransitionActor.Admin))
         {
             return new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task);
         }
@@ -251,45 +218,46 @@ public sealed class AdminTaskService(
         }
 
         var token = DispatchToken.New();
-        var applied = await tasks.TryRedispatchAsync(
-            taskId,
-            nodeId,
-            task.TaskDetailJson,
-            token.Value,
-            cancellationToken);
-        if (!applied)
+        if (!await tasks.TryRedispatchAsync(task, nodeId, token.Value, cancellationToken))
         {
-            return await ConflictAsync(taskId, cancellationToken);
+            return await ConflictAsync(task.Id, cancellationToken);
         }
-
-        AdminLog.ReconciliationRedispatch(
-            logger,
-            taskId,
-            plan.ChannelId,
-            nodeId,
-            extra.FailCount + 1,
-            token.Value);
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            var channelId = ChannelIdOf(task);
+            AdminLog.ReconciliationRedispatch(logger, task.Id, channelId, nodeId, extra.FailCount + 1, token.Value);
+        }
         return new TaskTransitionResult(TaskTransitionOutcome.Applied, task, token);
     }
 
-    /// <summary>
-    ///     把任务转为 abandoned 终态。
-    /// </summary>
-    /// <param name="taskId">任务主键。</param>
-    /// <param name="reason">放弃原因；会截断后写入 extra.last_error。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>状态迁移结果；已放弃时幂等返回 Applied。</returns>
-    public async Task<TaskTransitionResult> TryAbandonAsync(
-        long taskId,
-        string reason,
-        CancellationToken cancellationToken)
+    /// <inheritdoc />
+    public async Task<TaskTransitionResult> TryManualRetryAsync(
+        SysTaskRecord task, Guid nodeId, CancellationToken cancellationToken)
     {
-        var task = await tasks.GetAsync(taskId, cancellationToken);
-        if (task is null)
+        // 手动操作不能接管运行中的任务，也不能重新打开任何终态。
+        if (!TaskStateMachine.CanRetryManually(task.Status) || task.TaskType != TaskTypes.ChannelRound)
         {
-            return new TaskTransitionResult(TaskTransitionOutcome.NotFound);
+            return new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task);
         }
 
+        var token = DispatchToken.New();
+        if (!await tasks.TryRedispatchAsync(task, nodeId, token.Value, cancellationToken, manual: true))
+        {
+            return await ConflictAsync(task.Id, cancellationToken);
+        }
+        if (logger.IsEnabled(LogLevel.Information))
+        {
+            var channelId = ChannelIdOf(task);
+            AdminLog.ManualRetry(logger, task.Id, channelId, nodeId);
+        }
+        return new TaskTransitionResult(TaskTransitionOutcome.Applied, task, token);
+    }
+
+    /// <inheritdoc />
+    public async Task<TaskTransitionResult> TryAbandonAsync(
+        SysTaskRecord task, string reason, CancellationToken cancellationToken)
+    {
+        var taskId = task.Id;
         if (!AdminTaskStatusExtensions.TryParse(task.Status, out var current))
         {
             return new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task);
@@ -305,7 +273,7 @@ public sealed class AdminTaskService(
             return new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task);
         }
 
-        var applied = await tasks.TryAbandonAsync(taskId, Truncate(reason), cancellationToken);
+        var applied = await tasks.TryAbandonAsync(task, Truncate(reason), cancellationToken);
         if (!applied)
         {
             return await ConflictAsync(taskId, cancellationToken);
@@ -318,16 +286,15 @@ public sealed class AdminTaskService(
     }
 
     /// <summary>
-    ///     处理节点上报的终态消息。
+    ///     处理节点上报的执行结果。
     /// </summary>
     /// <remarks>
-    ///     节点已经直接写数据库；本方法只做两件事：校验 token 与数据库状态，然后在确认终态后
-    ///     通知观察者释放互斥。若数据库尚未落到终态（例如节点写库失败），返回 Conflict，
-    ///     由对账扫描兜底，admin 不在这里补写终态。
+    ///     节点直接写库，admin 校验令牌与已持久化的运行结果。只有库内终态才通知观察者释放互斥。
+    ///     运行失败仍等待重派。节点尚未写入结果时交给对账扫描兜底。
     /// </remarks>
     /// <param name="taskId">任务主键。</param>
     /// <param name="token">节点回报携带的派发 token。</param>
-    /// <param name="nodeStatus">节点自报状态；仅用于日志与一致性诊断。</param>
+    /// <param name="nodeStatus">节点自报状态，用于识别本代失败回报。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <returns>状态迁移结果。</returns>
     public async Task<TaskTransitionResult> ObserveNodeResultAsync(
@@ -348,6 +315,12 @@ public sealed class AdminTaskService(
         {
             AdminLog.TaskStaleResult(logger, taskId, token.Value);
             return new TaskTransitionResult(TaskTransitionOutcome.Conflict, task);
+        }
+
+        // 运行失败已落库时本次执行结束，任务本身仍可重派。旧代次回报必须先通过上面的令牌校验。
+        if (nodeStatus == AdminTaskStatus.RunFailed && task.Status == nodeStatus.ToDbValue())
+        {
+            return new TaskTransitionResult(TaskTransitionOutcome.Applied, task);
         }
 
         if (!AdminTaskStatusExtensions.TryParse(task.Status, out var current) || !current.IsTerminal())

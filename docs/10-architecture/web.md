@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -79,7 +79,7 @@ app → pages → features → components
 | `/channels` | 分类和渠道维护 | 见本文路由表下方的配置维护说明 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
 | `/channels/:id` | 渠道详情 | 渠道详情、暂停/恢复 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
 | `/tasks` | 任务列表 | `GET /api/tasks` | 本页 |
-| `/tasks?task=:id` | 任务详情 Sheet | 任务详情、取消 | 本页 |
+| `/tasks?task=:id` | 任务详情 Sheet | 任务详情、取消与重新执行 | 本页 |
 | `/nodes` | 节点状态 | `GET /api/nodes` | 本页 |
 | `/raw-data` | 原始数据浏览 | `GET /api/raw-data/sources` | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
 | `/raw-data/sources/:id` | 原始数据详情 | 详情与 raw | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
@@ -87,6 +87,7 @@ app → pages → features → components
 
 - 用户系统暂缓期间全部页面匿名可访问（ADR 0014）；登录/账号路由已移除，未来回归时按 auth.md 重建。
 - 总览用 CSS 绘制环图，原始数据阅读页按路由延迟加载。
+- 失败任务可从列表或抽屉确认重新执行。交互见 [0009-task-retry.md](../40-specs/0009-task-retry.md)。
 - `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
 
 渠道配置维护沿用渠道页，写入和目录接口见 [admin.md](admin.md)「配置维护」，交互见 [0005-channel-configuration.md](../40-specs/0005-channel-configuration.md)。

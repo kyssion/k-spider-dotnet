@@ -95,33 +95,21 @@ public interface ITaskRepository
     /// <returns>更新成功返回 true。</returns>
     Task<bool> TryCancelAsync(long id, string reason, CancellationToken cancellationToken);
 
-    /// <summary>
-    ///     条件重派：任意非终态 → pushing，校验原任务包，更新节点和 token，并把 fail_count 加一。
-    /// </summary>
-    /// <remarks>
-    ///     running 任务的重派只由对账在探测确认节点不可达后发起；新 token 使旧节点的迟到写入失效。
-    /// </remarks>
-    /// <param name="id">任务主键。</param>
+    /// <summary>按选点时读取的任务快照换代，拒绝并发重派、取消和过期扫描结果。</summary>
+    /// <param name="expected">原任务的状态、代次和不可变任务包。</param>
     /// <param name="nodeId">新执行节点。</param>
-    /// <param name="taskDetailJson">原任务包 JSON，重派不能改写执行参数。</param>
-    /// <param name="token">新派发 token。</param>
+    /// <param name="token">新派发令牌。</param>
     /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>更新成功返回 true。</returns>
+    /// <param name="manual">人工操作仅适用于失败任务，保留自动重派计数并复核渠道可用性。</param>
     Task<bool> TryRedispatchAsync(
-        long id,
+        SysTaskRecord expected,
         Guid nodeId,
-        string taskDetailJson,
         string token,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool manual = false);
 
-    /// <summary>
-    ///     条件更新非终态 → abandoned，并记录原因。
-    /// </summary>
-    /// <param name="id">任务主键。</param>
-    /// <param name="reason">放弃原因。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
-    /// <returns>更新成功返回 true。</returns>
-    Task<bool> TryAbandonAsync(long id, string reason, CancellationToken cancellationToken);
+    /// <summary>只允许放弃扫描时的那一代非终态任务。</summary>
+    Task<bool> TryAbandonAsync(SysTaskRecord expected, string reason, CancellationToken cancellationToken);
 
     /// <summary>
     ///     分批删除超过保留期的终态任务；非终态行永不删除。

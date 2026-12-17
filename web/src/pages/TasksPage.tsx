@@ -15,7 +15,7 @@ import { Pagination } from '../components/data/Pagination'
 import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
-import { useCancelTask, useTask, useTasks } from '../features/tasks/queries'
+import { useCancelTask, useRetryTask, useTask, useTasks } from '../features/tasks/queries'
 import { isApiError } from '../api/errors'
 import { formatJson, truncate } from '../lib/format'
 import { getTaskStatus, TASK_STATUSES } from '../lib/status'
@@ -26,21 +26,45 @@ const PAGE_SIZE = 20
 /** 终态不再提供取消入口；与后端状态机保持一致。 */
 const TERMINAL = new Set(['success', 'abandoned', 'cancelled'])
 
+/** 老任务没有快照，确认时应提示会读取当前渠道配置。完整性仍由服务端校验。 */
+function retryScope(task: TaskView): string {
+  try {
+    const detail = JSON.parse(task.taskDetailJson) as { execution?: unknown }
+    return detail.execution
+      ? '将按原任务配置重新执行。'
+      : '该任务没有配置快照，将读取渠道当前配置。'
+  } catch {
+    return '无法读取原任务配置，提交时将由服务端复核。'
+  }
+}
+
+/** 只展示可人工介入的失败状态。是否满足派发条件由服务端在提交时复核。 */
+function canRetry(task: TaskView): boolean {
+  return (
+    task.taskType === 'channel_round' &&
+    (task.status === 'push_failed' || task.status === 'run_failed')
+  )
+}
+
 /**
  * 任务列表页。
  *
- * 支持按状态筛选、分页与取消；详情/取消共用一个右侧抽屉，
+ * 支持按状态筛选和分页。详情、取消与失败重试共用一个右侧抽屉，
  * `?task=` 用于从总览直接定位最近失败的任务。
  */
 export function TasksPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const page = positiveInt(searchParams.get('page'), 1)
   const status = searchParams.get('status') ?? undefined
-  const taskId = positiveInt(searchParams.get('task'), 0)
   const tasks = useTasks({ page, pageSize: PAGE_SIZE, status })
   const cancel = useCancelTask()
-  // 用户手动点开的任务；URL 指定的任务只作为派生值，二者合并为 activeTask。
-  const [selected, setSelected] = useState<TaskView | null>(null)
+  const retry = useRetryTask()
+  const busy = cancel.isPending || retry.isPending
+  // 只持有 ID，状态冲突后以刷新结果为准，避免旧行对象继续提供操作。
+  const [selectedId, setSelectedId] = useState<number | null>(null)
+  const taskId = selectedId ?? positiveInt(searchParams.get('task'), 0)
+  const [retryId, setRetryId] = useState<number | null>(null)
+  const [dispatchedId, setDispatchedId] = useState<number | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   // 总览按更新时间排序，列表按 ID 排序。等本页返回后再补查，避免重复请求或误用翻页占位数据。
   const onPage = tasks.isPlaceholderData
@@ -49,11 +73,22 @@ export function TasksPage() {
   const detail = useTask(
     !taskId || onPage || tasks.isPending || tasks.isPlaceholderData ? null : taskId,
   )
-  const activeTask = selected ?? onPage ?? (detail.isError ? null : detail.data)
+  const activeTask = onPage ?? (detail.isError ? null : detail.data)
+  const failure = activeTask && failureInfo(activeTask.extraJson)
+  const confirmingRetry = activeTask && retryId === taskId && canRetry(activeTask)
+
+  /** 列表入口和详情入口共用确认步骤，避免在操作切换时带入上次错误。 */
+  function openTask(id: number, forRetry = false) {
+    setSelectedId(id)
+    setRetryId(forRetry ? id : null)
+    setActionError(null)
+    setDispatchedId(null)
+  }
 
   /** 关闭对话框并清掉 URL 中的 task，避免刷新后重复弹出。 */
   function closeDialog() {
-    setSelected(null)
+    setSelectedId(null)
+    setRetryId(null)
     setActionError(null)
     if (searchParams.has('task')) {
       const next = new URLSearchParams(searchParams)
@@ -77,9 +112,22 @@ export function TasksPage() {
     setSearchParams(next)
   }
 
+  /** 原任务可能离开当前筛选结果，用任务编号提供查看最新状态的入口。 */
+  async function confirmRetry() {
+    if (!activeTask || !confirmingRetry || busy) return
+    setActionError(null)
+    try {
+      await retry.mutateAsync(activeTask.id)
+      closeDialog()
+      setDispatchedId(activeTask.id)
+    } catch (error) {
+      setActionError(isApiError(error) ? error.message : '未能确认派发结果，请先刷新任务状态')
+    }
+  }
+
   /** 二次确认后取消任务；成功后关闭并让列表重新拉取。 */
   async function confirmCancel() {
-    if (!activeTask) {
+    if (!activeTask || busy) {
       return
     }
     setActionError(null)
@@ -133,8 +181,8 @@ export function TasksPage() {
     },
     {
       key: 'failure',
-      header: '失败次数',
-      render: (task) => failCount(task.extraJson),
+      header: '自动重试',
+      render: (task) => failureInfo(task.extraJson).count,
     },
     {
       key: 'updated',
@@ -152,16 +200,21 @@ export function TasksPage() {
             variant="ghost"
             size="sm"
             className="text-primary"
-            onClick={() => setSelected(task)}
+            onClick={() => openTask(task.id)}
           >
             详情
           </Button>
+          {canRetry(task) && (
+            <Button variant="outline" size="sm" onClick={() => openTask(task.id, true)}>
+              重新执行
+            </Button>
+          )}
           {TERMINAL.has(task.status) ? null : (
             <Button
               variant="outline"
               size="sm"
               className="text-destructive hover:border-destructive hover:text-destructive"
-              onClick={() => setSelected(task)}
+              onClick={() => openTask(task.id)}
             >
               取消
             </Button>
@@ -178,6 +231,20 @@ export function TasksPage() {
         description="跟踪任务进度，查看执行详情与失败原因"
         actions={<RefreshButton busy={tasks.isFetching} onClick={() => void tasks.refetch()} />}
       />
+
+      {dispatchedId !== null && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          <span>任务 #{dispatchedId} 已重新派发，执行结果请查看任务状态。</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-primary"
+            onClick={() => openTask(dispatchedId)}
+          >
+            查看任务
+          </Button>
+        </div>
+      )}
 
       <Card className="overflow-hidden">
         <TableToolbar
@@ -219,9 +286,9 @@ export function TasksPage() {
       </Card>
 
       <Dialog
-        open={selected !== null || taskId > 0}
+        open={taskId > 0}
         placement="right"
-        busy={cancel.isPending}
+        busy={busy}
         title={`任务 #${activeTask?.id ?? taskId}`}
         onClose={closeDialog}
         footer={
@@ -231,12 +298,29 @@ export function TasksPage() {
                 {actionError}
               </p>
             )}
-            <Button variant="ghost" disabled={cancel.isPending} onClick={closeDialog}>
+            {confirmingRetry && (
+              <p className="w-full text-sm">
+                {retryScope(activeTask)}保留自动重试次数，尚未到重试时间的资源会跳过。
+              </p>
+            )}
+            <Button variant="ghost" disabled={busy} onClick={closeDialog}>
               关闭
             </Button>
-            {activeTask && !TERMINAL.has(activeTask.status) && (
+            {activeTask &&
+              canRetry(activeTask) &&
+              (confirmingRetry ? (
+                <Button loading={retry.isPending} onClick={() => void confirmRetry()}>
+                  确认重新执行
+                </Button>
+              ) : (
+                <Button disabled={busy} onClick={() => openTask(activeTask.id, true)}>
+                  重新执行
+                </Button>
+              ))}
+            {activeTask && retryId !== taskId && !TERMINAL.has(activeTask.status) && (
               <Button
                 variant="danger"
+                disabled={busy}
                 loading={cancel.isPending}
                 onClick={() => void confirmCancel()}
               >
@@ -261,7 +345,13 @@ export function TasksPage() {
               />
               <Info label="创建时间" value={<TableTime value={activeTask.createTime} absolute />} />
               <Info label="更新时间" value={<TableTime value={activeTask.updateTime} absolute />} />
-              <Info label="失败次数" value={failCount(activeTask.extraJson)} />
+              <Info label="自动重试次数" value={failure?.count} />
+              {failure?.reason && canRetry(activeTask) && (
+                <Info
+                  label="失败原因"
+                  value={<span className="text-destructive">{failure.reason}</span>}
+                />
+              )}
             </div>
             <JsonBlock title="task_detail" value={activeTask.taskDetailJson} />
             <JsonBlock title="extra" value={activeTask.extraJson} />
@@ -307,13 +397,16 @@ function JsonBlock({ title, value }: { title: string; value: string }) {
   )
 }
 
-/** 从 extra 解析 fail_count；脏数据回退 0。 */
-function failCount(extraJson: string): number {
+/** 自动重试次数与本次失败原因用于确认前核对，历史异常字段仍可在原文中查看。 */
+function failureInfo(extraJson: string): { count: number; reason?: string } {
   try {
-    const parsed = JSON.parse(extraJson) as { fail_count?: unknown }
-    return typeof parsed.fail_count === 'number' ? parsed.fail_count : 0
+    const parsed = JSON.parse(extraJson) as { fail_count?: unknown; last_error?: unknown }
+    return {
+      count: typeof parsed.fail_count === 'number' ? parsed.fail_count : 0,
+      reason: typeof parsed.last_error === 'string' ? parsed.last_error : undefined,
+    }
   } catch {
-    return 0
+    return { count: 0 }
   }
 }
 

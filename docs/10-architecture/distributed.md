@@ -1,7 +1,7 @@
 # k-spider 分布式架构方案
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 
 本文定义 `sys_node` / `sys_task` 语义、状态机、调度、对账、取消与故障边界；物理结构以
 [002_sys_tables.sql](../../db/002_sys_tables.sql) 为唯一权威。业务表、平台架构与认证见本文「相关文档」。
@@ -85,9 +85,15 @@ admin 周期扫描非终态任务，统一判据：`status` 非终态 AND `updat
 
 ### 重派与取消
 
-- `run_failed` 或节点判死 → 回退状态重发（`fail_count+1`）；达上限（默认 3）转 `abandoned` 终态，防坏任务无限重派占住渠道互斥位；
+- 自动对账发现 `run_failed` 或节点判死 → 回退状态重发（`fail_count+1`）；达上限（默认 3）转 `abandoned` 终态，防坏任务无限重派占住渠道互斥位；
 - 取消：admin 改状态为 `cancelled` + 流上发 `task_cancel`（快路径）；节点收到后取消当前执行上下文，并在每批 / 每页 / 每次请求前检查取消。通知丢失由条件更新兜底，但这只阻止状态写入，不阻止已开始的执行，因此取消检查点必须显式实现；
 - 取消后是否补发新任务包由调度另行决定，不混入取消变迁。
+
+### 手动重试
+
+[0019-manual-task-retry.md](../20-adr/0019-manual-task-retry.md) 只允许 `push_failed`、`run_failed` 的渠道列表轮从原任务回到 `pushing`。渠道须处于 active，无同渠道其他非终态任务。手动重试不要求开启定时调度，按原任务能力要求选择负载最小的兼容节点，允许原节点。无匹配节点时原状返回。
+
+保留 ID、创建时间、任务包、自动重派次数和已有资源的退避规则，更新归属、派发令牌与重派时间，清除上次错误。无快照旧任务仍走原兼容路径。人工操作、自动重派与放弃都以读取时的状态、更新时间和派发代次为条件，过期操作不再下发。重新推送失败仍回写 `push_failed`。所有终态保持不变。
 
 ### 故障行为
 
@@ -133,7 +139,7 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 新任务在 `task_detail.execution` 写入 version（1）、source_adapter、detail_adapter、write_mode 及可选 crawl（见 [crawler.md](crawler.md)「渠道采集规则」），batch_limit 为本次实际上限。其他扩展字段不随任务分发。建立任务时复核渠道更新时间。任务重派沿用已保存的 JSON，不重新读取渠道参数，crawler 只复核渠道状态、归属及代次。
 
-首次派发和重派要求同一在线节点声明对应执行版本、两种适配器及所需域名。筛选后仍按运行任务数、节点 ID 排序。无匹配则等待，首次不建空单，重派不消耗额度。重派仍排除先前失败的节点，发送前复核当前连接。原有无 execution 的存量任务走原选点和渠道读取路径。
+首次派发和重派要求同一在线节点声明对应执行版本、两种适配器及所需域名。筛选后仍按运行任务数、节点 ID 排序。无匹配则等待，首次不建空单，重派不消耗额度。自动重派仍排除先前失败的节点，发送前复核当前连接。原有无 execution 的存量任务走原选点和渠道读取路径。
 
 ### 监听端点
 
@@ -154,7 +160,7 @@ REST 管理 API 与 gRPC 使用**分离的监听端点**：REST 走 HTTP/1.1，g
 
 - 状态机、派发 token、条件更新、对账重派、取消检查点必须有测试；admin 侧已在 `tests/k-spider-admin-tests/` 覆盖状态机、同渠道互斥、任务生命周期与对账重派/放弃；
 - gRPC 契约消息 round-trip 已在 `tests/k-spider-grpc-tests/`；字段定稿后补字段 / 错误码 / 流控契约测试；
-- admin 的 gRPC 服务端消息处理与节点联调仍待补测试；真实 DB 条件更新已由 `tests/k-spider-admin-tests/Live/` 覆盖 pushing / 取消与 running 重派 / 放弃（手动执行，不进入默认门禁）；
+- admin 的 gRPC 服务端消息处理与节点联调仍待补测试；真实 DB 条件更新已由 `tests/k-spider-admin-tests/Live/` 覆盖 pushing / 取消、running 重派 / 放弃与手动重试的并发竞争（手动执行，不进入默认门禁）；
 - `task_detail` / `extra` JSON 契约测试在键名与 casing 定稿后补齐；admin 当前使用的键见 [admin.md](admin.md)「数据与接口」；
 - 节点认证与端口拆分属于部署验收项；
 - 文档与 DDL 的引用检查见 [testing.md](../30-guides/testing.md)「测试分层」。

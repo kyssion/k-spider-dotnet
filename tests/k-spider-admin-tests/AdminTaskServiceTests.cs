@@ -68,8 +68,7 @@ public sealed class AdminTaskServiceTests
         var task = await SeedTaskAsync(repository, "run_failed", failCount: 3);
 
         var result = await service.TryRedispatchAsync(
-            task.Id,
-            NewPlan(),
+            task,
             NodeId,
             3,
             CancellationToken.None);
@@ -90,8 +89,7 @@ public sealed class AdminTaskServiceTests
             extraJson: """{"dispatch_token":"token-1","fail_count":1,"test_keep":"node-value"}""");
 
         var result = await service.TryRedispatchAsync(
-            task.Id,
-            NewPlan(),
+            task,
             NodeId,
             3,
             CancellationToken.None);
@@ -114,8 +112,7 @@ public sealed class AdminTaskServiceTests
         var task = await SeedTaskAsync(repository, "success", failCount: 0);
 
         var result = await service.TryRedispatchAsync(
-            task.Id,
-            NewPlan(),
+            task,
             NodeId,
             3,
             CancellationToken.None);
@@ -130,7 +127,7 @@ public sealed class AdminTaskServiceTests
         var (service, repository, _, observer) = NewService();
         var task = await SeedTaskAsync(repository, "running", failCount: 3);
 
-        var result = await service.TryAbandonAsync(task.Id, "fail limit", CancellationToken.None);
+        var result = await service.TryAbandonAsync(task, "fail limit", CancellationToken.None);
 
         Assert.IsTrue(result.Applied);
         Assert.AreEqual("abandoned", repository.Tasks.Single().Status);
@@ -152,6 +149,24 @@ public sealed class AdminTaskServiceTests
         Assert.IsTrue(result.Applied);
         Assert.AreEqual("success", repository.Tasks.Single().Status);
         Assert.AreEqual(1, observer.Notifications.Count);
+    }
+
+    [TestMethod]
+    public async Task FailedResultKeepsGuardAndBecomesStaleAfterManualRetry()
+    {
+        var (service, repository, _, observer) = NewService();
+        var task = await SeedTaskAsync(repository, "run_failed", failCount: 1);
+        var token = TokenOf(task);
+        var observed = await service.ObserveNodeResultAsync(task.Id, token, AdminTaskStatus.RunFailed, default);
+        Assert.IsTrue(observed.Applied);
+        Assert.AreEqual(task, repository.Tasks.Single());
+
+        var retry = await service.TryManualRetryAsync(task, NodeId, default);
+        Assert.IsTrue(retry.Applied);
+        var stale = await service.ObserveNodeResultAsync(task.Id, token, AdminTaskStatus.RunFailed, default);
+        Assert.AreEqual(TaskTransitionOutcome.Conflict, stale.Outcome);
+        Assert.AreEqual("pushing", repository.Tasks.Single().Status);
+        Assert.AreEqual(0, observer.Notifications.Count);
     }
 
     [TestMethod]

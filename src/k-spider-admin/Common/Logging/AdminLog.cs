@@ -51,6 +51,10 @@ internal static partial class AdminLog
         long channelId,
         string observer);
 
+    [LoggerMessage(EventId = 1010, Level = LogLevel.Information,
+        Message = "手动重试任务 task_id={TaskId} channel_id={ChannelId} node_id={NodeId}")]
+    public static partial void ManualRetry(ILogger logger, long taskId, long channelId, Guid nodeId);
+
     [LoggerMessage(EventId = 1007, Level = LogLevel.Information,
         Message = "任务重派 task_id={TaskId} channel_id={ChannelId} node_id={NodeId} fail_count={FailCount} token={Token}")]
     public static partial void ReconciliationRedispatch(

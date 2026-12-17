@@ -1,7 +1,7 @@
 # 功能与数据源清单
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 
 k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 / 现状 / 缺口"，不定义规则与机制；规则分别以 [data-model.md](../10-architecture/data-model.md)、[crawler.md](../10-architecture/crawler.md)、[distributed.md](../10-architecture/distributed.md)、[auth.md](../10-architecture/auth.md) 为准。
 
@@ -72,7 +72,7 @@ v1 曾有总览 / 新闻 / 快讯 / 分析 / 任务 / 重放页面；前端代�
 - 总览：任务状态、管线积压、快讯实时性、反爬告警、节点状态；
 - 源与渠道管理：源站分类、渠道、适配器目录与健康状态，目录范围见 [0006-adapter-catalog.md](../40-specs/0006-adapter-catalog.md)；
 - 数据浏览：schema 驱动的动态表格（筛选/分页/联查）；首期先做原始表只读浏览，schema 注册待分析层立项；
-- 任务控制：手动触发、取消；渠道暂停/恢复经 admin 调度接口受理（任务状态在 `sys_task`，见 [distributed.md](../10-architecture/distributed.md)）；
+- 任务控制：手动触发、取消、失败重试（[0009-task-retry.md](../40-specs/0009-task-retry.md)）；渠道暂停/恢复经 admin 调度接口受理（任务状态在 `sys_task`，见 [distributed.md](../10-architecture/distributed.md)）；
 - 派生表管理：定义/血缘/刷新触发（依赖分析层）；
 - 分析看板：视图驱动的图表（依赖分析层）；
 - 数据重放：按原始响应重跑解析（依赖 process，引擎能力而非一次性工具）。

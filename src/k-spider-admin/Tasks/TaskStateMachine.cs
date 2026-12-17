@@ -47,6 +47,11 @@ public static class TaskStateMachine
         };
     }
 
+    /// <summary>人工重试只开放两种非终态失败，其他异常迁移由对账处理。</summary>
+    public static bool CanRetryManually(string status) =>
+        AdminTaskStatusExtensions.TryParse(status, out var state) &&
+        state is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed;
+
     private static bool CanAdminTransition(AdminTaskStatus from, AdminTaskStatus to)
     {
         if (to == AdminTaskStatus.Cancelled)

@@ -57,34 +57,20 @@ public interface IAdminTaskService
         string reason,
         CancellationToken cancellationToken);
 
-    /// <summary>
-    ///     重派失败/卡住的任务，生成新 token。
-    /// </summary>
-    /// <param name="taskId">任务主键。</param>
-    /// <param name="plan">新任务计划。</param>
-    /// <param name="nodeId">新执行节点。</param>
-    /// <param name="maxFailCount">最大失败次数。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
+    /// <summary>自动重派必须沿用扫描时的任务快照，防止旧决策跨过已完成的人工重试。</summary>
     Task<TaskTransitionResult> TryRedispatchAsync(
-        long taskId,
-        TaskPlan plan,
-        Guid nodeId,
-        int maxFailCount,
-        CancellationToken cancellationToken);
+        SysTaskRecord task, Guid nodeId, int maxFailCount, CancellationToken cancellationToken);
 
-    /// <summary>
-    ///     把任务转为 abandoned 终态。
-    /// </summary>
-    /// <param name="taskId">任务主键。</param>
-    /// <param name="reason">放弃原因。</param>
-    /// <param name="cancellationToken">取消令牌。</param>
+    /// <summary>只允许人工重试失败的渠道轮，轮换令牌但不改自动重试计数。</summary>
+    Task<TaskTransitionResult> TryManualRetryAsync(
+        SysTaskRecord task, Guid nodeId, CancellationToken cancellationToken);
+
+    /// <summary>达到自动重试上限时，仅放弃本次扫描所见的任务代次。</summary>
     Task<TaskTransitionResult> TryAbandonAsync(
-        long taskId,
-        string reason,
-        CancellationToken cancellationToken);
+        SysTaskRecord task, string reason, CancellationToken cancellationToken);
 
     /// <summary>
-    ///     校验节点终态回报并释放互斥；不写终态。
+    ///     校验节点执行回报，仅在确认终态后释放互斥。
     /// </summary>
     /// <param name="taskId">任务主键。</param>
     /// <param name="token">节点回报携带的 token。</param>

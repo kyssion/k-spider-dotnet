@@ -1,7 +1,7 @@
 # k-spider-admin 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 
 本文定义 admin 服务的实现结构、调度/对账落点、REST/gRPC 与前端托管；调度语义与业务数据语义分别以
 [distributed.md](distributed.md)、[data-model.md](data-model.md) 为准。模块状态以根
@@ -94,11 +94,15 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 
 | 端点组 | 状态 | 说明 |
 | --- | --- | --- |
-| `/api/channels`、`/api/channel-categories` | 已实现 | 分类与渠道维护、暂停/恢复，见下节 |
-| `/api/tasks`、`/api/nodes` | 已实现 | 任务查询/取消、节点镜像查询 |
+| `/api/channels`、`/api/channel-categories` | 已实现 | 分类与渠道维护、暂停/恢复，见本文「配置维护」 |
+| `/api/tasks`、`/api/nodes` | 已实现 | 任务查询、取消与手动重试，节点镜像查询 |
 | `/api/health` | 已实现 | 数据库健康检查；匿名可访问 |
 | `/api/overview` | 已实现 | 渠道/任务/节点统计与最近失败；DTO 见 [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) |
 | `/api/raw-data/*` | 已实现 | 只读分页；列表不含 raw，详情返回 base64；DTO 见 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
+
+### 手动重试接口
+
+`POST /api/tasks/{id}/retry` 无请求体，执行条件见 [distributed.md](distributed.md)「手动重试」。成功返回 204，表示派发已受理，最终状态通过任务查询读取。任务不存在返回 404 not_found。状态不符、渠道不可用、任务参数无效、互斥冲突或没有兼容节点返回 409 conflict。下行失败且已写回推送失败时返回 503 dispatch_failed。错误消息可直接展示。
 
 ### 适配器目录
 

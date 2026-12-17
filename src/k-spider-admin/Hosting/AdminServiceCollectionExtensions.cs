@@ -62,6 +62,7 @@ public static class AdminServiceCollectionExtensions
         services.AddSingleton<TaskPlanner>();
         // 节点选择器：从调用方传入的在线 crawler 候选中挑选运行任务数最少的节点。
         services.AddSingleton<NodeSelector>();
+        services.AddSingleton<TaskRetryService>();
         // 渠道命令服务：暂停/恢复渠道，仅改 channel.status，不隐式取消在跑任务。
         services.AddSingleton<ChannelCommandService>();
         services.AddSingleton<ConfigurationService>();

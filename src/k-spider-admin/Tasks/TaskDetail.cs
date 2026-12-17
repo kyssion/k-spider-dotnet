@@ -1,3 +1,4 @@
+using System.Text.Json;
 using KSpider.Grpc.Execution;
 
 namespace KSpider.Admin.Tasks;
@@ -38,4 +39,27 @@ public sealed record TaskDetail(
     int BatchLimit,
     DateTimeOffset? WindowStart = null,
     DateTimeOffset? WindowEnd = null,
-    ChannelExecution? Execution = null);
+    ChannelExecution? Execution = null)
+{
+    /// <summary>重派只读取建单时的任务包。显式空快照或无效快照不能降级为无能力限制的旧任务。</summary>
+    internal static TaskDetail? ReadForDispatch(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var detail = document.RootElement.Deserialize<TaskDetail>(ChannelExecution.Json);
+            if (detail is not { ChannelId: > 0, BatchLimit: > 0 } ||
+                (detail.Execution is null && document.RootElement.TryGetProperty("execution", out _)) ||
+                (detail.Execution?.Crawl?.BatchLimit is int limit && limit != detail.BatchLimit))
+            {
+                return null;
+            }
+            detail.Execution?.Validate();
+            return detail;
+        }
+        catch (Exception ex) when (ex is JsonException or FormatException)
+        {
+            return null;
+        }
+    }
+}

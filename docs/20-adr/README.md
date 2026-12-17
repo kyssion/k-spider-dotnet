@@ -1,7 +1,7 @@
 # 架构决策记录（ADR）
 
 > 状态：已确认
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 
 本目录登记契约与架构决策；已确认决策的正文仍以对应权威文档为准，决策记录只写「决定了什么、为什么、
 影响哪里」。本文同时是 `20-adr/` 的文件索引。
@@ -141,6 +141,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0016-adapter-registry.md](0016-adapter-registry.md) | 适配器代码注册、自动同步与节点能力展示 | 已确认 |
 | [0017-stats-channel.md](0017-stats-channel.md) | 国家统计局首条渠道与列表内回填 | 已确认 |
 | [0018-channel-execution.md](0018-channel-execution.md) | 渠道采集规则、快照与按能力派发 | 已确认 |
+| [0019-manual-task-retry.md](0019-manual-task-retry.md) | 失败任务手动重试 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

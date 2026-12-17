@@ -1,7 +1,7 @@
 # 功能规格
 
 > 状态：已确认
-> 最后更新：2026-12-16
+> 最后更新：2026-12-17
 
 本目录回答「某个功能做到什么程度算完成」。规格的写法、状态与索引以本文为准；契约与架构决策见
 [20-adr/README.md](../20-adr/README.md)。
@@ -95,5 +95,6 @@ M5 首期功能规格见本文「索引」：登录 / 账号管理、原始数�
 | [0006-adapter-catalog.md](0006-adapter-catalog.md) | 适配器自动登记与目录 | 已实现 |
 | [0007-stats-channel.md](0007-stats-channel.md) | 国家统计局最新发布 | 已实现 |
 | [0008-channel-execution.md](0008-channel-execution.md) | 渠道采集规则配置 | 已实现 |
+| [0009-task-retry.md](0009-task-retry.md) | 失败任务手动重试 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

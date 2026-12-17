@@ -34,6 +34,15 @@ export function getTask(id: number): Promise<TaskView> {
 }
 
 /**
+ * 触发一次原任务重派，快照和节点完全由服务端决定。
+ * @param id 失败任务主键。
+ * @returns 派发成功时无响应体，执行结果需查询任务状态。
+ */
+export function retryTask(id: number): Promise<void> {
+  return apiRequest<void>(`/api/tasks/${id}/retry`, { method: 'POST' })
+}
+
+/**
  * 人工取消任务；终态任务会被后端拒绝。
  * @param id 任务主键。
  * @param reason 取消原因；为空时后端使用默认文案。

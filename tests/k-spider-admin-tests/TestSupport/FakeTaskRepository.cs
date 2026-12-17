@@ -113,10 +113,11 @@ internal sealed class FakeTaskRepository : ITaskRepository
         string failure,
         CancellationToken cancellationToken)
     {
-        return Task.FromResult(UpdateIf(id, "pushing", token, task => task with
+        return Task.FromResult(UpdateIf(id, "pushing", token, task =>
         {
-            Status = "push_failed",
-            UpdateTime = DateTime.UtcNow,
+            var extra = AdminJson.Deserialize<Dictionary<string, JsonElement>>(task.ExtraJson) ?? new();
+            extra["last_error"] = JsonSerializer.SerializeToElement(failure);
+            return task with { Status = "push_failed", ExtraJson = AdminJson.Serialize(extra), UpdateTime = DateTime.UtcNow };
         }));
     }
 
@@ -130,27 +131,37 @@ internal sealed class FakeTaskRepository : ITaskRepository
     }
 
     public Task<bool> TryRedispatchAsync(
-        long id,
+        SysTaskRecord expected,
         Guid nodeId,
-        string taskDetailJson,
         string token,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool manual = false)
     {
-        if (!_tasks.TryGetValue(id, out var existing) || !JsonElement.DeepEquals(
-            JsonSerializer.Deserialize<JsonElement>(existing.TaskDetailJson), JsonSerializer.Deserialize<JsonElement>(taskDetailJson)))
+        if (!_tasks.TryGetValue(expected.Id, out var existing) || existing != expected)
         {
             return Task.FromResult(false);
         }
-        return Task.FromResult(UpdateIf(id, null, null, task =>
+        if (manual)
         {
-            // 镜像 SQL 的 (extra - 'dispatch_token' - 'last_error') || {...}：
-            // 保留节点维护的未知键，轮换 token，fail_count 加一。
+            var detail = AdminJson.Deserialize<TaskDetail>(expected.TaskDetailJson);
+            if (expected.Status is not ("push_failed" or "run_failed") || expected.TaskType != TaskTypes.ChannelRound ||
+                detail?.RoundType != RoundTypes.List || _tasks.Values.Any(other => other.Id != expected.Id &&
+                    !IsTerminal(other.Status) && AdminJson.Deserialize<TaskDetail>(other.TaskDetailJson)?.ChannelId == detail.ChannelId))
+            {
+                return Task.FromResult(false);
+            }
+        }
+        return Task.FromResult(UpdateIf(expected.Id, expected.Status, null, task =>
+        {
+            // 与 SQL 一样只改派发字段，手动重试不消耗后台重试次数。
             var extra = AdminJson.Deserialize<Dictionary<string, JsonElement>>(task.ExtraJson) ?? new();
-            var failCount = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson)?.FailCount ?? 0;
-            extra.Remove("dispatch_token");
             extra.Remove("last_error");
             extra["dispatch_token"] = JsonSerializer.SerializeToElement(token);
-            extra["fail_count"] = JsonSerializer.SerializeToElement(failCount + 1);
+            if (!manual)
+            {
+                var failCount = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson)?.FailCount ?? 0;
+                extra["fail_count"] = JsonSerializer.SerializeToElement(failCount + 1);
+            }
             extra["redispatched_at"] = JsonSerializer.SerializeToElement(DateTime.UtcNow);
             return task with
             {
@@ -162,13 +173,14 @@ internal sealed class FakeTaskRepository : ITaskRepository
         }, NonTerminalStatuses));
     }
 
-    public Task<bool> TryAbandonAsync(long id, string reason, CancellationToken cancellationToken)
+    public Task<bool> TryAbandonAsync(SysTaskRecord expected, string reason, CancellationToken cancellationToken)
     {
-        return Task.FromResult(UpdateIf(id, null, null, task => task with
-        {
-            Status = "abandoned",
-            UpdateTime = DateTime.UtcNow,
-        }, NonTerminalStatuses));
+        return Task.FromResult(_tasks.GetValueOrDefault(expected.Id) == expected &&
+            UpdateIf(expected.Id, expected.Status, null, task => task with
+            {
+                Status = "abandoned",
+                UpdateTime = DateTime.UtcNow,
+            }, NonTerminalStatuses));
     }
 
     public Task<int> DeleteTerminalOlderThanAsync(

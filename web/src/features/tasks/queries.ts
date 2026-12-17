@@ -1,5 +1,11 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { cancelTask, getTask, listTasks, type TaskListFilters } from '../../api/endpoints/tasks'
+import {
+  cancelTask,
+  getTask,
+  listTasks,
+  retryTask,
+  type TaskListFilters,
+} from '../../api/endpoints/tasks'
 import { queryKeys } from '../../lib/query-keys'
 
 /** 任务列表；保留上一页数据避免分页闪烁。 */
@@ -16,6 +22,21 @@ export function useTask(id: number | null) {
   return useQuery({
     queryKey: queryKeys.tasks.detail(id),
     queryFn: id === null ? skipToken : () => getTask(id),
+  })
+}
+
+/** 手动操作只提交一次。下行失败或任务状态冲突时，列表、详情和总览也可能已经变化。 */
+export function useRetryTask() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: retryTask,
+    retry: false,
+    onSettled: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
+      ])
+    },
   })
 }
 
