@@ -55,10 +55,12 @@ public interface ITaskRepository
     /// <param name="beforeUtc">update_time 上限（UTC）。</param>
     /// <param name="limit">单批上限。</param>
     /// <param name="cancellationToken">取消令牌。</param>
+    /// <param name="after">上次已检查的末行双键，首批为空。</param>
     Task<IReadOnlyList<SysTaskRecord>> FindStaleAsync(
         DateTime beforeUtc,
         int limit,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        (DateTime UpdatedAt, long Id)? after = null);
 
     /// <summary>
     ///     读取每个渠道最近一次任务创建时间；用于恢复调度到期计算。

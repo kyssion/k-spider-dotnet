@@ -1,4 +1,5 @@
 using System.Data.Common;
+using System.Globalization;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
 using LinqToDB;
@@ -14,10 +15,10 @@ internal sealed class PostgresOverviewRepository(IAdminDbConnectionFactory conne
 {
     private const string RecentFailuresSql = """
         SELECT id,
-               COALESCE((task_detail->>'channel_id')::bigint, 0) AS channel_id,
+               task_detail->>'channel_id' AS channel_id,
                node_id,
                status,
-               COALESCE((extra->>'fail_count')::int, 0) AS fail_count,
+               extra->>'fail_count' AS fail_count,
                left(extra->>'last_error', 500) AS last_error,
                update_time
         FROM sys_task
@@ -93,12 +94,15 @@ internal sealed class PostgresOverviewRepository(IAdminDbConnectionFactory conne
 
     private static RecentTaskFailure ReadRecentFailure(DbDataReader reader)
     {
+        // 只对最近十行做容错转换，坏元数据沿用缺失时的零值，避免排障页面也随之失效。
+        long.TryParse(GetNullableString(reader, 1), NumberStyles.None, CultureInfo.InvariantCulture, out var channelId);
+        int.TryParse(GetNullableString(reader, 4), NumberStyles.None, CultureInfo.InvariantCulture, out var failCount);
         return new RecentTaskFailure(
             reader.GetInt64(0),
-            reader.GetInt64(1),
+            channelId,
             reader.GetGuid(2),
             reader.GetString(3),
-            reader.GetInt32(4),
+            failCount,
             GetNullableString(reader, 5),
             GetDateTime(reader, 6));
     }

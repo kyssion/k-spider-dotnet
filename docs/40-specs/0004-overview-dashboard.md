@@ -1,7 +1,7 @@
 # 0004. 总览
 
-> 状态：实现中
-> 最后更新：2026-12-16
+> 状态：已实现
+> 最后更新：2026-12-23
 > 关联 ADR：[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)（页面设计见 [web.md](../10-architecture/web.md)，管理 API 见 [admin.md](../10-architecture/admin.md)）
 
 ## 目标
@@ -38,7 +38,7 @@
 | `channels` | object | `total` / `active` / `paused` / `retired` |
 | `tasks` | object | `total` / `byStatus`（八个任务状态计数） |
 | `nodes` | object | `total` / `online` / `offline` |
-| `recentFailures` | array | 最近失败任务，最多 10 条，按 `updateTime` 倒序 |
+| `recentFailures` | array | 最近失败任务，最多 10 条，按 `updatedAt` 倒序 |
 
 `recentFailures[]` 字段：
 
@@ -56,10 +56,10 @@
 
 - [x] 匿名访问 `GET /api/overview` 返回 `200 application/json`（用户系统暂缓，ADR 0014）。
 - [x] 空库返回 200，渠道/任务/节点计数均为 0，`recentFailures` 为空数组。
-- [ ] `channels` 各状态计数之和等于渠道总数；`nodes` 在线/离线计数之和等于节点总数。
-- [ ] `tasks.byStatus` 覆盖八个状态，计数与 `sys_task` 当前快照一致。
-- [ ] `recentFailures` 最多 10 条，按 `updateTime` 倒序，状态只包含失败/放弃类。
-- [ ] 响应只读，不提供任何写方法。
+- [x] `channels` 各状态计数之和等于渠道总数；`nodes` 在线/离线计数之和等于节点总数。
+- [x] `tasks.byStatus` 覆盖八个状态，计数与 `sys_task` 当前快照一致。
+- [x] `recentFailures` 最多 10 条，按 `updatedAt` 倒序，状态只包含失败/放弃类。
+- [x] 响应只读，不提供任何写方法。
 - [x] 前端总览页展示加载、空、错误状态，不把失败当空数据。
 - [x] 任务分布按当前快照展示，图例可跳转到相应状态的任务列表；零任务时不画占比。
 - [x] 节点概况区分在线数和节点总数，提供节点列表入口。展示时区切换只改变时间格式。
@@ -70,6 +70,7 @@
 - 空数据：所有计数返回 0，`recentFailures` 返回空数组。
 - 大表统计：计数使用聚合查询；若性能下降，再评估物化/缓存，不在首期引入。
 - 并发更新：计数是同一请求内的近似快照，不要求跨表事务一致。
+- 旧任务的渠道编号或失败计数缺失、越界时，展示沿用缺失字段的零值。原任务保持不变。
 - 超长错误：`lastError` 按约定截断，避免响应过大。
 - 网络失败：前端统一错误态并可重试，不乐观展示不存在的计数。
 
@@ -79,4 +80,5 @@
 
 `web/tests/core.spec.ts` 覆盖加载、首次失败后重试、刷新失败保留快照、时区切换、节点概况、图例跳转及失败任务跨页定位；
 `web/src/features/overview/TaskDistribution.test.tsx` 覆盖缺失快照、零计数和图例交互。浏览器核对了空库的中性底环与非空样例的分布。
-非空库统计一致性、失败记录的顺序与上限、写方法限制仍待单独验收。
+
+2026-12-23 补验通过。[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 PostgreSQL schema 启动真实 HTTP 服务，核对 4 个渠道、3 个节点、17 个任务的状态计数和 12 个失败任务中的最新 10 条。端点只映射 GET，四种写请求均落到 API 的 404 兜底。

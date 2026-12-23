@@ -52,6 +52,10 @@ public sealed class ReconciliationService(
 {
     private readonly ReconciliationOptions _options = options.Value;
 
+    // 仅由串行的 ReconciliationLoop 推进。节点判死走独立查询，不参与分页。
+    private (DateTime UpdatedAt, long Id)? _after;
+    private DateTime _cutoffUtc;
+
     /// <summary>
     ///     扫描并处理超过无活动超时的非终态任务。
     /// </summary>
@@ -59,12 +63,32 @@ public sealed class ReconciliationService(
     public async Task ReconcileStaleTasksAsync(CancellationToken cancellationToken)
     {
         // update_time 由数据库生成。宿主机时钟超前也不能让刚失败的任务立即耗尽重派额度。
-        var now = await tasks.GetDatabaseUtcNowAsync(cancellationToken);
-        var before = now.AddSeconds(-_options.InactivityTimeoutSeconds);
-        var staleTasks = await tasks.FindStaleAsync(before, _options.ScanBatchSize, cancellationToken);
+        var before = (await tasks.GetDatabaseUtcNowAsync(cancellationToken)).AddSeconds(-_options.InactivityTimeoutSeconds);
+        if (_after is null || before < _cutoffUtc)
+        {
+            // 数据库时间回拨时重开一轮，不能提前重试尚在冷却的任务。
+            _cutoffUtc = before;
+            _after = null;
+        }
+
+        var staleTasks = await tasks.FindStaleAsync(_cutoffUtc, _options.ScanBatchSize, cancellationToken, _after);
+        if (staleTasks.Count == 0 && _after is not null)
+        {
+            // 上轮恰好整页时，当前节拍仍有完整处理预算。
+            _after = null;
+            _cutoffUtc = before;
+            staleTasks = await tasks.FindStaleAsync(_cutoffUtc, _options.ScanBatchSize, cancellationToken);
+        }
         foreach (var task in staleTasks)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+            // 探测异常也不能使余下所有渠道永久排在同一行后面。
+            _after = (task.UpdateTime, task.Id);
             await ReconcileTaskAsync(task, cancellationToken);
+        }
+        if (staleTasks.Count < _options.ScanBatchSize)
+        {
+            _after = null;
         }
     }
 
@@ -126,14 +150,23 @@ public sealed class ReconciliationService(
         var detail = TaskDetail.ReadForDispatch(task.TaskDetailJson);
         if (detail is null)
         {
-            AdminLog.TaskDetailMissing(logger, task.Id);
+            AdminLog.ReconciliationInvalidField(logger, task.Id, "task_detail");
             return;
         }
 
-        var extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);
-        if (extra is null)
+        TaskExtraView? extra;
+        try
         {
-            AdminLog.TaskDetailMissing(logger, task.Id);
+            extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            // 异常计数不能按零次重试处理，否则坏任务可能反复执行。
+            extra = null;
+        }
+        if (extra is null || extra.FailCount < 0)
+        {
+            AdminLog.ReconciliationInvalidField(logger, task.Id, "extra");
             return;
         }
 

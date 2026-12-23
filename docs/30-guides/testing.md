@@ -71,6 +71,8 @@
 
 ### admin PostgreSQL Live
 
+[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 schema 与临时 HTTP 端口核对总览和仓储分页。用例关闭后台循环，数据库故障和定时触发另行验证。
+
 [NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 需要临时回环端口与创建 schema 的权限。它使用本次生成的测试证书和两个 gRPC 客户端，手动驱动对账。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
 
 同目录的仓储用例直接调用真实仓储，覆盖总览、资源筛选、分类与渠道维护、任务条件更新和建单时的状态复核；

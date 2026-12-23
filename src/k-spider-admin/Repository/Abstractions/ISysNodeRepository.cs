@@ -25,6 +25,10 @@ public interface ISysNodeRepository
     /// <param name="cancellationToken">取消令牌。</param>
     Task MarkOfflineAsync(Guid nodeId, CancellationToken cancellationToken);
 
+    /// <summary>恢复时只读取在线标识，避免加载离线历史和设备载荷。</summary>
+    /// <param name="cancellationToken">宿主停止令牌。</param>
+    Task<IReadOnlyList<Guid>> ListOnlineIdsAsync(CancellationToken cancellationToken);
+
     /// <summary>
     ///     删除超过保留期的 offline 墓碑。
     /// </summary>

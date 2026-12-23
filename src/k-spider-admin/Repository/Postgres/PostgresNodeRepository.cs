@@ -50,13 +50,19 @@ internal sealed class PostgresNodeRepository(IAdminDbConnectionFactory connectio
         const string sql = """
             UPDATE sys_node
             SET status='offline', update_time=now()
-            WHERE node_id=@nodeId::uuid
+            WHERE node_id=@nodeId::uuid AND status='online'
             """;
 
         return ExecuteAsync(
             async db => await db.ExecuteAsync(sql, cancellationToken, Parameter("nodeId", nodeId)),
             cancellationToken);
     }
+
+    /// <inheritdoc />
+    public Task<IReadOnlyList<Guid>> ListOnlineIdsAsync(CancellationToken cancellationToken) =>
+        ExecuteAsync(async db => (IReadOnlyList<Guid>)await db.QueryToListAsync(
+            reader => reader.GetGuid(0), "SELECT node_id FROM sys_node WHERE status='online'", cancellationToken),
+            cancellationToken);
 
     public Task<int> DeleteOfflineOlderThanAsync(DateTime cutoffUtc, CancellationToken cancellationToken)
     {

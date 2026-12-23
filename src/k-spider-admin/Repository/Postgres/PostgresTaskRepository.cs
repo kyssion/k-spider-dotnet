@@ -131,13 +131,15 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
     public Task<IReadOnlyList<SysTaskRecord>> FindStaleAsync(
         DateTime beforeUtc,
         int limit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        (DateTime UpdatedAt, long Id)? after = null)
     {
         var sql = $"""
             SELECT {TaskColumns}
             FROM sys_task
             WHERE status IN ({NonTerminalStatuses})
               AND update_time < @before::timestamptz
+              AND (@updated::timestamptz IS NULL OR (update_time, id) > (@updated::timestamptz, @lastId::bigint))
             ORDER BY update_time, id
             LIMIT @limit::int
             """;
@@ -147,6 +149,8 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 ReadTask,
                 sql,
                 cancellationToken,
+                Parameter("updated", after?.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)),
+                Parameter("lastId", after?.Id),
                 Parameter("before", beforeUtc.ToString("O", CultureInfo.InvariantCulture)),
                 Parameter("limit", limit)),
             cancellationToken);
@@ -155,7 +159,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
     public Task<IReadOnlyDictionary<long, DateTime>> GetLastRunTimesAsync(CancellationToken cancellationToken)
     {
         const string sql = """
-            SELECT (task_detail->>'channel_id')::bigint AS channel_id, max(create_time) AS last_run
+            SELECT task_detail->>'channel_id' AS channel_id, max(create_time) AS last_run
             FROM sys_task
             WHERE jsonb_exists(task_detail, 'channel_id')
             GROUP BY 1
@@ -164,10 +168,20 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         return ExecuteAsync(async db =>
         {
             var rows = await db.QueryToListAsync(
-                reader => new ChannelLastRun(reader.GetInt64(0), GetDateTime(reader, 1)),
+                reader => new ChannelLastRun(GetNullableString(reader, 0), GetDateTime(reader, 1)),
                 sql,
                 cancellationToken);
-            return (IReadOnlyDictionary<long, DateTime>)rows.ToDictionary(row => row.ChannelId, row => row.LastRun);
+            // 历史 JSONB 的单个脏值不能使整批聚合转换失败。不同文本也可能对应同一数字主键。
+            var latest = new Dictionary<long, DateTime>();
+            foreach (var row in rows)
+            {
+                if (long.TryParse(row.ChannelId, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+                    && id > 0 && (!latest.TryGetValue(id, out var previous) || previous < row.LastRun))
+                {
+                    latest[id] = row.LastRun;
+                }
+            }
+            return (IReadOnlyDictionary<long, DateTime>)latest;
         }, cancellationToken);
     }
 
@@ -397,5 +411,5 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             GetDateTime(reader, 7));
     }
 
-    private sealed record ChannelLastRun(long ChannelId, DateTime LastRun);
+    private sealed record ChannelLastRun(string? ChannelId, DateTime LastRun);
 }

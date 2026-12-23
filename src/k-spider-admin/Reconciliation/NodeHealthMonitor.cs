@@ -1,6 +1,7 @@
 using KSpider.Admin.Common.Background;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Tasks;
 using KSpider.Admin.Tasks.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -16,7 +17,7 @@ namespace KSpider.Admin.Reconciliation;
 ///     再写数据库 offline 墓碑；随后立即触发任务重派，不必等待对账的常规超时窗口。
 /// </remarks>
 /// <param name="nodeDirectory">在线节点目录。</param>
-/// <param name="transitions"></param>
+/// <param name="transitions">注册、离线和校正共用的节点锁。</param>
 /// <param name="nodes">sys_node 镜像仓储。</param>
 /// <param name="reconciliation">对账服务；用于立即重派节点名下任务。</param>
 /// <param name="options">心跳与对账周期配置。</param>
@@ -34,12 +35,57 @@ public sealed class NodeHealthMonitor(
 {
     private readonly ReconciliationOptions _options = options.Value;
 
+    private bool _mirrorRestored;
+
+    /// <summary>先校正上次退出时留下的在线镜像，再启动常规心跳检测。</summary>
+    /// <param name="cancellationToken">启动取消令牌。</param>
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await RestoreMirrorAsync(cancellationToken);
+        await base.StartAsync(cancellationToken);
+    }
+
+    private async Task RestoreMirrorAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            foreach (var id in await nodes.ListOnlineIdsAsync(cancellationToken))
+            {
+                var lifecycle = transitions.For(id);
+                await lifecycle.WaitAsync(cancellationToken);
+                try
+                {
+                    // 注册会先写镜像再发布连接，必须在锁内重查，以免断开新会话的在线标记。
+                    if (!nodeDirectory.TryGet(id, out _))
+                    {
+                        await nodes.MarkOfflineAsync(id, cancellationToken);
+                    }
+                }
+                finally
+                {
+                    lifecycle.Release();
+                }
+            }
+            _mirrorRestored = true;
+        }
+        catch (KDbException ex)
+        {
+            // 不阻塞健康端点启动。部分成功后仅剩余在线行需要重查。
+            AdminLog.LoopFailed(logger, ex, nameof(RestoreMirrorAsync));
+        }
+    }
+
     /// <summary>
     ///     执行一轮节点健康检查。
     /// </summary>
     /// <param name="cancellationToken">宿主停止令牌。</param>
     protected override async Task RunOnceAsync(CancellationToken cancellationToken)
     {
+        if (!_mirrorRestored)
+        {
+            await RestoreMirrorAsync(cancellationToken);
+        }
+
         var now = timeProvider.GetUtcNow();
         var timeout = TimeSpan.FromSeconds(_options.HeartbeatTimeoutSeconds);
         var nodesSnapshot = nodeDirectory.GetOnlineNodes(NodeTypes.Crawler)

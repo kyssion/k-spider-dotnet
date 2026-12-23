@@ -65,6 +65,38 @@
 Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 admin 已在 5094 运行并连接目标 PostgreSQL；
 `LIVE_BASE_URL` 由环境注入（默认 5094）。用户系统暂缓期间 Live 用例匿名执行，无需凭据（ADR 0014）。
 
+## 自包含发布与恢复演练
+
+在通过全量校验的干净工作区运行。发布目录使用仓库外尚不存在的路径。运行时标识要匹配目标操作系统和架构，例如本机 Apple Silicon 用 `osx-arm64`，Linux x64 用 `linux-x64`。首次发布需要对应的 .NET 运行时包。
+
+```bash
+./scripts/publish.sh osx-arm64 "$HOME/k-spider-release-$(git rev-parse --short HEAD)"
+```
+
+脚本重新构建 web，按服务分目录发布 Release 可执行文件，附上当前 SQL 基线。仅当三个入口、前端和配置检查都成功才生成 `READY` 文件。失败目录留作排查，禁止用作部署包。切换版本前保留上一份完整目录，检查目标机执行权限、服务工作目录、环境变量及本文「远程节点接入」。脚本不安装服务、不连接数据库。
+
+备份演练在无并发写入的**隔离测试库**执行。用 PostgreSQL 客户端的 `PGHOST`、`PGPORT`、`PGUSER` 和独立凭据文件选择实例，显式指定 `PGDATABASE`。以下命令仅向新建的空库恢复可信备份，目标已存在时立即停止。备份含原始载荷和任务元数据，须限制访问并置于仓库外。
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  : "${PGDATABASE:?请显式设置来源测试库}"
+  archive=$(mktemp -d)
+  echo "演练目录 $archive"
+  target="k_spider_restore_$(date +%Y%m%d%H%M%S)"
+  psql -X -qAt -v ON_ERROR_STOP=1 -f deploy/verify-restore.sql > "$archive/before"
+  pg_dump -Fc -Z0 -f "$archive/backup.dump" "$PGDATABASE"
+  createdb -T template0 "$target"
+  pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -d "$target" "$archive/backup.dump"
+  psql -X -qAt -v ON_ERROR_STOP=1 -d "$target" -f deploy/verify-restore.sql > "$archive/after"
+  diff -u "$archive/before" "$archive/after"
+  echo "恢复核对完成 $target"
+)
+```
+
+核对项目见 [verify-restore.sql](../../deploy/verify-restore.sql)。还应抽查原文、文章和渠道配置，验证增量复跑不会重复产出。此演练不包含角色、对象权限、证书或外部配置。不要让两个 admin 同时连接同一库。回滚应用前先核对旧版本与现有结构是否兼容，需要恢复数据时先停写、保留现场，再从新库核对，避免覆盖原库。演练完成后按环境要求回收临时库与备份。
+
 ## 脚本行为
 
 - `scripts/verify.sh`：依次跑文档引用 / 重复 / 结构 / 状态四检查、技能清单、前端校验

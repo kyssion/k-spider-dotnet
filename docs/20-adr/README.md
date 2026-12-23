@@ -85,6 +85,9 @@ ADR 就是为了把「权衡过程」固化下来。
 
 | 事项 | 入口 |
 | --- | --- |
+| 失败恢复与调度进度 | [distributed.md](../10-architecture/distributed.md) |
+| 周期加工、结果查询与重放管理 | [process.md](../10-architecture/process.md) |
+| 保留期执行与运行保障范围 | [admin.md](../10-architecture/admin.md) |
 | 用户系统回归形态与时间（认证/账号/权限，ADR 0014 移除后待定） | [auth.md](../10-architecture/auth.md) |
 | 跨模块架构待确认入口 | [system-overview.md](../10-architecture/system-overview.md) |
 | 新增专用来源的 `record_key` 格式 | [data-model.md](../10-architecture/data-model.md) |
@@ -103,7 +106,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | DTO 生成 | [web.md](../10-architecture/web.md) |
 | 前端 i18n | [web.md](../10-architecture/web.md) |
 | 富文本 / HTML 注入策略 | [web.md](../10-architecture/web.md) |
-| 加工结果查询及 process 节点接入 | [process.md](../10-architecture/process.md) / [distributed.md](../10-architecture/distributed.md) |
+| process 节点接入 | [process.md](../10-architecture/process.md) / [distributed.md](../10-architecture/distributed.md) |
 | `data_detail` 失败行语义 | [data-model.md](../10-architecture/data-model.md) |
 | 列表即全文的 detail 行 | [crawler.md](../10-architecture/crawler.md) |
 

@@ -167,6 +167,14 @@ internal static partial class AdminLog
         long channelId,
         string status);
 
+    /// <summary>记录无法对账的字段名，不将任务内容或令牌写入日志。</summary>
+    /// <param name="logger">结构化日志。</param>
+    /// <param name="taskId">需要人工核查的任务编号。</param>
+    /// <param name="field">解析失败的字段名。</param>
+    [LoggerMessage(EventId = 1308, Level = LogLevel.Warning,
+        Message = "对账跳过无法解析的任务 task_id={TaskId} field={Field}")]
+    public static partial void ReconciliationInvalidField(ILogger logger, long taskId, string field);
+
     [LoggerMessage(EventId = 9001, Level = LogLevel.Error,
         Message = "API 未处理异常 method={Method} path={Path}")]
     public static partial void ApiUnhandledException(

@@ -128,6 +128,25 @@ public sealed class NodeRecoveryLiveTests
                 using var second = Open(token);
                 await RegisterAsync(first, a, nodes, ct);
                 await RegisterAsync(second, b, nodes, ct);
+                // 模拟前一进程崩溃后留下的在线行及已有墓碑。恢复与注册交错时以当前连接为准。
+                var ghost = Guid.NewGuid();
+                var tombstone = Guid.NewGuid();
+                await Execute($"""
+                    INSERT INTO sys_node(node_id,node_type,status,update_time)
+                    VALUES ('{ghost}', 'crawler','online','2020-01-01Z'),
+                           ('{tombstone}', 'crawler','offline','2020-01-01Z')
+                    """, ct);
+                var mirrors = app.Services.GetRequiredService<ISysNodeRepository>();
+                using (var monitor = ActivatorUtilities.CreateInstance<NodeHealthMonitor>(app.Services))
+                {
+                    await monitor.StartAsync(ct);
+                    await monitor.StopAsync(ct);
+                }
+                Assert.AreEqual("offline", (await mirrors.GetAsync(ghost, ct))!.Status);
+                Assert.AreEqual(2020, (await mirrors.GetAsync(tombstone, ct))!.UpdateTime.Year);
+                Assert.AreEqual("online", (await mirrors.GetAsync(a, ct))!.Status);
+                Assert.AreEqual("online", (await mirrors.GetAsync(b, ct))!.Status);
+
                 var probe = app.Services.GetRequiredService<IProbeService>();
                 var pending = probe.ProbeAsync(a, 42, ct);
                 var id = (await ReadAsync(first, ct)).ProbeRequest.RequestId;

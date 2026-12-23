@@ -73,11 +73,13 @@ internal sealed class FakeTaskRepository : ITaskRepository
     public Task<IReadOnlyList<SysTaskRecord>> FindStaleAsync(
         DateTime beforeUtc,
         int limit,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        (DateTime UpdatedAt, long Id)? after = null)
     {
         return Task.FromResult<IReadOnlyList<SysTaskRecord>>(
             _tasks.Values
                 .Where(task => !IsTerminal(task.Status) && task.UpdateTime < beforeUtc)
+                .Where(task => after is null || (task.UpdateTime, task.Id).CompareTo(after.Value) > 0)
                 .OrderBy(task => task.UpdateTime)
                 .ThenBy(task => task.Id)
                 .Take(limit)
