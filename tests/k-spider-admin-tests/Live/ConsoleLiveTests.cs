@@ -3,6 +3,9 @@ using System.Net.Http.Json;
 using KSpider.Admin.Api.Contracts;
 using KSpider.Admin.Hosting;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Repository.Models;
+using KSpider.Admin.Repository.Postgres;
+using KSpider.Admin.Scheduler;
 using KSpider.Admin.WebHosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -95,6 +98,100 @@ public sealed class ConsoleLiveTests
         Assert.AreEqual(3, result.RecentFailures.Count);
         Assert.AreEqual(2, result.RecentFailures.Single(row => row.ChannelId == 7).FailCount);
         Assert.AreEqual(2, result.RecentFailures.Count(row => row.ChannelId == 0 && row.FailCount == 0));
+    });
+
+    /// <summary>从真实 HTTP 验证文章、查询、影响预览、失败原因及缺失唯一键时的启动保护。</summary>
+    [TestMethod]
+    public Task OperationsPreviewNeverRemovesSourceAndQueuesExplicitRanges() => WithConsoleAsync(async (client, db, services, ct) =>
+    {
+        var store = services.GetRequiredService<PostgresOperationsRepository>();
+        await store.CheckSchemaAsync(ct);
+        await using var setup = new NpgsqlCommand("""
+            INSERT INTO channel_category(name,path) VALUES ('测试','test');
+            INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter,retention_days,schedule,update_time)
+            VALUES (1,'测试渠道','s','d',1,'{"enabled":true}',now()-interval '7 days'),(1,'永久','s','d',NULL,'{}',now());
+            INSERT INTO data_source(channel_id,record_key,adapter,raw,detail_adapter,create_time,update_time)
+            SELECT id,'a','s','abc','d',now()-interval '3 days',now()-interval '3 days' FROM channel ORDER BY id;
+            INSERT INTO data_detail(channel_id,source_id,record_key,fetch_url,adapter,raw)
+            SELECT 1,1,n::text,'https://www.stats.gov.cn/','stats.zxfb.detail','raw' FROM generate_series(1,2) n;
+            INSERT INTO processed_article(detail_id,input_update_time,parser_code,parser_version,source_url,title,body,status)
+            VALUES (1,now(),'test',1,'https://www.stats.gov.cn/','标题','测试%正文','success');
+            INSERT INTO processed_article(detail_id,input_update_time,parser_code,parser_version,source_url,status,fail_count,next_retry_at,last_error)
+            VALUES (2,now(),'test',1,'https://www.stats.gov.cn/','failed',1,now(),'没有正文');
+            INSERT INTO sys_task(node_id,task_type,task_detail,status)
+            SELECT gen_random_uuid(),'channel_round','{"channel_id":1}','abandoned' FROM generate_series(1,3);
+            INSERT INTO sys_article_job(kind,status,pending_count) VALUES ('incremental','completed',120);
+            """, db);
+        await setup.ExecuteNonQueryAsync(ct);
+        var items = await client.GetFromJsonAsync<PageResponse<ArticleView>>("/api/articles?channelId=1&q=%25", ct);
+        Assert.AreEqual(1L, items!.Total);
+        Assert.IsNull(items.Items.Single().Body);
+        var article = await client.GetFromJsonAsync<ArticleView>("/api/articles/1", ct);
+        Assert.AreEqual("测试%正文", article!.Body);
+        var failed = await client.GetFromJsonAsync<PageResponse<ArticleView>>("/api/articles?status=failed", ct);
+        Assert.AreEqual("没有正文", failed!.Items.Single().LastError);
+        using var invalid = await client.GetAsync("/api/articles?pageSize=101", ct);
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var reversed = await client.PostAsJsonAsync("/api/article-jobs", new ReplayRequest(3, 2), ct);
+        Assert.AreEqual(HttpStatusCode.BadRequest, reversed.StatusCode);
+        using var enqueue = await client.PostAsJsonAsync("/api/article-jobs", new ReplayRequest(1, 2), ct);
+        Assert.AreEqual(HttpStatusCode.Accepted, enqueue.StatusCode);
+        var jobs = await client.GetFromJsonAsync<ArticleJobView[]>("/api/article-jobs", ct);
+        Assert.AreEqual(2L, jobs!.Single(j => j.Status == "queued").ToId);
+        var data = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
+        Assert.AreEqual(120L, data!.Pending);
+        Assert.AreEqual(1L, data.FailedArticles);
+        Assert.AreEqual(1L, data.QueuedJobs);
+        Assert.AreEqual(5, data.Alerts.Count);
+        var channel = data.Channels.Single(c => c.ChannelId == 1);
+        Assert.IsTrue(channel.Stale);
+        Assert.IsTrue(channel.RepeatedFailure);
+        Assert.AreEqual(1L, channel.ExpiredSources);
+        Assert.AreEqual(2L, channel.AffectedDetails);
+        Assert.AreEqual(2L, channel.AffectedArticles);
+        Assert.AreEqual(0L, data.Channels.Single(c => c.ChannelId == 2).ExpiredSources);
+        await using var count = new NpgsqlCommand("""
+            SELECT (SELECT count(*) FROM data_source)+(SELECT count(*) FROM data_detail)+(SELECT count(*) FROM processed_article)
+            """, db);
+        Assert.AreEqual(6L, await count.ExecuteScalarAsync(ct));
+        await using var change = new NpgsqlCommand("ALTER TABLE data_source DROP CONSTRAINT data_source_uk", db);
+        await change.ExecuteNonQueryAsync(ct);
+        await Assert.ThrowsExactlyAsync<KSpider.Admin.Repository.Exceptions.KDbException>(() => store.CheckSchemaAsync(ct));
+    });
+
+    /// <summary>回填历史可重复执行，清理后进度仍在，版本冲突不推进。</summary>
+    [TestMethod]
+    public Task ScheduleProgressSurvivesHistoryCleanup() => WithConsoleAsync(async (_, db, services, ct) =>
+    {
+        var store = services.GetRequiredService<ITaskRepository>();
+        await using var seed = new NpgsqlCommand("""
+            INSERT INTO channel_category(name,path) VALUES ('调度','调度');
+            INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter) VALUES (1,'频道','a','b');
+            INSERT INTO sys_task(node_id,task_type,task_detail,status,create_time)
+            VALUES(gen_random_uuid(),'channel_round','{"channel_id":1}','success','2026-01-01 09:00+00')
+            """, db);
+        await seed.ExecuteNonQueryAsync(ct);
+        var baseline = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "002_sys_tables.sql"), ct);
+        await using var upgrade = new NpgsqlCommand(baseline, db);
+        await upgrade.ExecuteNonQueryAsync(ct);
+        var cutoff = (await store.GetDatabaseUtcNowAsync(ct)).AddDays(1);
+        Assert.AreEqual(1, await store.DeleteTerminalOlderThanAsync(cutoff, 10, ct));
+        Assert.AreEqual(new DateTime(2026, 1, 1, 9, 0, 0, DateTimeKind.Utc), (await store.GetLastRunTimesAsync(ct))[1]);
+        // 月初只触发一次，历史在第八天清空也不能让重启后的第十二天重复补跑。
+        var cache = new ChannelRuntimeCache();
+        cache.Reset(await store.GetLastRunTimesAsync(ct));
+        var monthly = ChannelSchedule.Parse("""{"enabled":true,"cron":"0 9 1 * *","timezone":"UTC"}""");
+        var evaluator = new ChannelScheduleEvaluator();
+        var start = new DateTimeOffset(2026, 1, 1, 9, 0, 0, TimeSpan.Zero);
+        Assert.IsFalse(evaluator.IsDue(monthly, start.AddDays(11), cache.GetLastRun(1), start.AddDays(-1)));
+        Assert.IsTrue(evaluator.IsDue(monthly, start.AddMonths(1), cache.GetLastRun(1), start.AddDays(-1)));
+        var input = new SysTaskInsert(Guid.NewGuid(), "channel_round", """{"channel_id":1}""", "success", "{}", 1);
+        var task = await store.InsertAsync(input, ct);
+        await Assert.ThrowsExactlyAsync<KSpider.Admin.Repository.Exceptions.ChannelUnavailableException>(() =>
+            store.InsertAsync(input with { RequiredChannelUpdateTime = cutoff }, ct));
+        Assert.AreEqual(1, await store.DeleteTerminalOlderThanAsync(cutoff, 10, ct));
+        await upgrade.ExecuteNonQueryAsync(ct);
+        Assert.AreEqual(task.CreateTime, (await store.GetLastRunTimesAsync(ct))[1]);
     });
 
     /// <summary>跨页期间即使前一行已转终态，也不能跳过同时间戳的剩余任务。</summary>

@@ -1,0 +1,27 @@
+[Unit]
+Description=k-spider process
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=k-spider
+Group=k-spider
+WorkingDirectory=/opt/k-spider/current/process
+Environment=DOTNET_ENVIRONMENT=Production
+EnvironmentFile=/etc/k-spider/process.env
+ExecStart=/opt/k-spider/current/process/k-spider-process --watch 30 --limit 100
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=60s
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

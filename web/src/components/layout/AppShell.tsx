@@ -13,6 +13,8 @@ const NAV_ITEMS: Array<{ to: string; label: string; icon: IconName }> = [
   { to: '/channels', label: '渠道', icon: 'layers' },
   { to: '/adapters', label: '适配器', icon: 'code' },
   { to: '/raw-data', label: '数据浏览', icon: 'inbox' },
+  { to: '/articles', label: '文章', icon: 'panel' },
+  { to: '/operations', label: '运行保障', icon: 'activity' },
   { to: '/tasks', label: '任务', icon: 'list' },
   { to: '/nodes', label: '节点', icon: 'server' },
 ]
@@ -43,7 +45,10 @@ function Navigation({
   onNavigate?: () => void
 }) {
   return (
-    <nav aria-label="主导航" className={cn('flex', horizontal ? 'gap-1' : 'flex-col gap-1.5')}>
+    <nav
+      aria-label="主导航"
+      className={cn('flex', horizontal ? 'gap-1 whitespace-nowrap' : 'flex-col gap-1.5')}
+    >
       {NAV_ITEMS.map(({ to, label, icon }) => (
         <NavLink
           key={to}
@@ -150,7 +155,7 @@ export function AppShell({ children }: AppShellProps) {
             </Button>
             <Brand compact />
           </div>
-          <div className="hidden md:block lg:hidden">
+          <div className="hidden min-w-0 overflow-x-auto md:block lg:hidden">
             <Navigation horizontal />
           </div>
           <div className="hidden items-center gap-2.5 text-sm text-muted-foreground lg:flex">

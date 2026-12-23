@@ -10,8 +10,16 @@ namespace KSpider.Crawler.Hosting;
 
 /// <summary>执行生命周期跟随宿主。连接丢失时保留在途任务，重连后仍能接收精确到代次的取消。</summary>
 internal sealed partial class NodeJobs(CrawlerRegistration registration, RoundRepository repository,
-    RoundEngine engine, ILogger<NodeJobs> logger)
+    RoundEngine engine, ILogger<NodeJobs> logger, int maxConcurrentJobs = 4) : IDisposable
 {
+    // 等待名额的任务仍登记于 _active，接收流可以继续处理探测和取消。
+    private readonly SemaphoreSlim _slots = maxConcurrentJobs is >= 1 and <= 128
+        ? new(maxConcurrentJobs, maxConcurrentJobs)
+        : throw new ArgumentOutOfRangeException(nameof(maxConcurrentJobs));
+
+    /// <summary>宿主停止并等待任务退出后释放节点并发控制器。</summary>
+    public void Dispose() => _slots.Dispose();
+
     private readonly Lock _gate = new();
     private readonly Dictionary<Dispatch, (CancellationTokenSource Stop, Task Work)> _active = [];
 
@@ -68,16 +76,21 @@ internal sealed partial class NodeJobs(CrawlerRegistration registration, RoundRe
 
             // 先登记再允许任务完成时移除，读取流不等待数据库或网络。
             var stop = CancellationTokenSource.CreateLinkedTokenSource(stopping);
-            var work = Task.Run(() => ExecuteAsync(task, results, stop), CancellationToken.None);
+            var work = ExecuteAsync(task, results, stop);
             _active.Add(task, (stop, work));
         }
     }
 
     private async Task ExecuteAsync(Dispatch task, ChannelWriter<NodeMessage> results, CancellationTokenSource stop)
     {
+        // 先退出登记路径，避免同步完成时在加入字典前就移除了任务。
+        await Task.Yield();
         var ct = stop.Token;
+        var acquired = false;
         try
         {
+            await _slots.WaitAsync(ct);
+            acquired = true;
             if (!await repository.ClaimAsync(task, ct))
             {
                 return;
@@ -119,6 +132,11 @@ internal sealed partial class NodeJobs(CrawlerRegistration registration, RoundRe
         }
         finally
         {
+            // 从活动集合移除前归还名额，避免停机 Drain 已结束时仍访问并发控制器。
+            if (acquired)
+            {
+                _slots.Release();
+            }
             lock (_gate)
             {
                 _active.Remove(task);

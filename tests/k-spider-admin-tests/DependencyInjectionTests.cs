@@ -43,6 +43,9 @@ public sealed class DependencyInjectionTests
         Assert.IsNotNull(app.Services.GetRequiredService<RawDataQueryService>());
         Assert.IsTrue(app.Services.GetRequiredService<IEnumerable<IHostedService>>()
             .Any(service => service is SchedulerLoop));
+        // 不能为 HTTP 再创建一个调度循环，否则初始化和建单锁会彼此独立。
+        Assert.AreSame(app.Services.GetRequiredService<SchedulerLoop>(),
+            app.Services.GetServices<IHostedService>().OfType<SchedulerLoop>().Single());
         Assert.IsNotNull(app.Services.GetRequiredService<NodeConnectionRegistry>());
         Assert.IsNotNull(app.Services.GetRequiredService<SchedulerGrpcService>());
         Assert.IsNotNull(app.Services.GetRequiredService<DatabaseHealthCheck>());

@@ -12,6 +12,8 @@ import { NotFoundPage } from '../pages/NotFoundPage'
 
 /** 大载荷的解码、阅读与下载仅在打开浏览页时加载。 */
 const RawDataPage = lazy(() => import('../pages/RawDataPage'))
+const ArticlesPage = lazy(() => import('../pages/ArticlesPage'))
+const OperationsPage = lazy(() => import('../pages/OperationsPage'))
 const browser = (
   <Suspense fallback={<LoadingState />}>
     <RawDataPage />
@@ -35,6 +37,22 @@ export function AppRoutes() {
         { path: 'channels/:id', element: <ChannelDetailPage /> },
         { path: 'raw-data', element: browser },
         { path: 'raw-data/sources/:id', element: browser },
+        {
+          path: 'articles',
+          element: (
+            <Suspense fallback={<LoadingState />}>
+              <ArticlesPage />
+            </Suspense>
+          ),
+        },
+        {
+          path: 'operations',
+          element: (
+            <Suspense fallback={<LoadingState />}>
+              <OperationsPage />
+            </Suspense>
+          ),
+        },
         { path: 'tasks', element: <TasksPage /> },
         { path: 'nodes', element: <NodesPage /> },
       ],

@@ -1,4 +1,5 @@
 using KSpider.Admin.Hosting;
+using KSpider.Admin.Repository.Postgres;
 using KSpider.Admin.WebHosting;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -24,4 +25,6 @@ app.MapAdminEndpoints();
 app.MapSpaFallback();
 
 // 启动 Kestrel 与所有 IHostedService（调度、对账、节点健康、任务清理）。
-app.Run();
+// 先验证数据库写入前提。配置错误要在开始接单前暴露。
+await app.Services.GetRequiredService<PostgresOperationsRepository>().CheckSchemaAsync(CancellationToken.None);
+await app.RunAsync();

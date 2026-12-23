@@ -38,6 +38,7 @@
 | 启动 crawler | `dotnet run --project src/k-spider-crawler` |
 | 离线校验并列出编译进 crawler 的适配器 | `dotnet run --project src/k-spider-crawler -- --list-adapters` |
 | 部署时同步目录后退出（连接设置见 [crawler.md](../10-architecture/crawler.md)） | `dotnet run --project src/k-spider-crawler --no-launch-profile -- --sync-adapters` |
+| process 持续加工和消费重放 | `dotnet run --project src/k-spider-process -- --watch 30 --limit 100` |
 | process 增量执行一批 | `dotnet run --project src/k-spider-process -- --limit 100` |
 | process 重放详情 ID 10 到 20 | `dotnet run --project src/k-spider-process -- --replay 10 20` |
 | process 数据库回归 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-process-tests --filter "TestCategory=Live"` |
@@ -73,7 +74,7 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 ./scripts/publish.sh osx-arm64 "$HOME/k-spider-release-$(git rev-parse --short HEAD)"
 ```
 
-脚本重新构建 web，按服务分目录发布 Release 可执行文件，附上当前 SQL 基线。仅当三个入口、前端和配置检查都成功才生成 `READY` 文件。失败目录留作排查，禁止用作部署包。切换版本前保留上一份完整目录，检查目标机执行权限、服务工作目录、环境变量及本文「远程节点接入」。脚本不安装服务、不连接数据库。
+脚本重新构建 web，按服务分目录发布 Release 可执行文件，附上当前 SQL 基线、恢复核对脚本、systemd 单元与版本切换脚本。仅当三个入口、前端和配置检查都成功才生成 `READY` 文件。失败目录留作排查，禁止用作部署包。切换版本前保留上一份完整目录，检查目标机执行权限、服务工作目录、环境变量及本文「远程节点接入」。脚本不安装服务、不连接数据库。
 
 备份演练在无并发写入的**隔离测试库**执行。用 PostgreSQL 客户端的 `PGHOST`、`PGPORT`、`PGUSER` 和独立凭据文件选择实例，显式指定 `PGDATABASE`。以下命令仅向新建的空库恢复可信备份，目标已存在时立即停止。备份含原始载荷和任务元数据，须限制访问并置于仓库外。
 
@@ -96,6 +97,34 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 ```
 
 核对项目见 [verify-restore.sql](../../deploy/verify-restore.sql)。还应抽查原文、文章和渠道配置，验证增量复跑不会重复产出。此演练不包含角色、对象权限、证书或外部配置。不要让两个 admin 同时连接同一库。回滚应用前先核对旧版本与现有结构是否兼容，需要恢复数据时先停写、保留现场，再从新库核对，避免覆盖原库。演练完成后按环境要求回收临时库与备份。
+
+### Linux 托管与版本回滚
+
+使用 [deploy/README.md](../../deploy/README.md) 中的模板。以下示例由部署管理员在单机执行。准备无登录权限的 `k-spider` 用户和同名组，安装根目录与发布目录归 root，服务只需读取和执行权限。把可信的 Linux 产物按版本放到 `/opt/k-spider/releases/`，保留上一个完整版本和环境配置。每台机器只启用相应角色，整个部署仅运行一个 admin。
+
+在 `/etc/k-spider/` 按角色准备 `admin.env`、`crawler.env`、`process.env`，root 持有且权限 0600。每行写一个 `键=值`，不加 export。三者的 `K_SPIDER__Database__ConnectionString` 必须指向同一目标库。远程节点另见本文「远程节点接入」。证书放在服务可读的受控路径。按 [admin.md](../10-architecture/admin.md)「配置」核对加工超时和巡检频率。
+
+升级前暂停管理写入并排空重放。已有服务先执行下方停机命令，首次安装跳过停机。备份并按 [getting-started.md](getting-started.md)「初始化数据库」顺序应用目标版本的业务和系统基线。以下操作串行执行，遇错停止。
+
+```bash
+set -e
+root=/opt/k-spider
+version=release-001
+units=(k-spider-admin.service k-spider-crawler.service k-spider-process.service)
+# 已有部署停机时执行
+systemctl stop "${units[@]}"
+# 完成备份与基线升级后切换
+"$root/releases/$version/switch-release.sh" "$root" "$version"
+install -m 0644 "$root"/current/systemd/*.service /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now "${units[@]}"
+systemctl is-active "${units[@]}"
+journalctl -u 'k-spider-*' --since '10 minutes ago' --no-pager
+```
+
+检查本机 `GET /api/health`、节点注册、周期心跳、作业及告警。启动失败时先看对应单元日志。异常退出由 systemd 重启，排除反复启动的故障后用 `systemctl reset-failed` 和 `systemctl restart` 指定对应单元。日志保留由目标机 journald 控制，勿在日志中输出环境文件。
+
+切回上版时先按相同顺序停写、停机、保存现场。核对 `readlink /opt/k-spider/previous` 和数据库兼容性。使用 `/opt/k-spider/current/switch-release.sh /opt/k-spider --rollback`，还原对应配置，重新安装切回版本的单元并从 daemon-reload 起复做检查。脚本只替换目录链接，成功后 previous 指向切换前的版本，重复回滚会再次切换。旧包不含单元时使用原托管配置。数据库不兼容时按上节另库恢复并改连接，禁止直接覆盖原库。
 
 ## 脚本行为
 
@@ -199,7 +228,7 @@ lsof -nP -iTCP:5094 -sTCP:LISTEN
 
 ## 待确认事项
 
-- 生产部署的进程托管、日志与回滚方式。
+- 目标主机的日志留存时长、备份位置和跨机恢复演练窗口。
 
 ## 相关文档
 

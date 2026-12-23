@@ -52,7 +52,7 @@ k-spider 是“抓取 → 处理 → 展示”的数据平台。crawler 把外�
 1. admin 读取 `channel.schedule` 规划渠道轮任务包，按节点负载派发给 crawler；
 2. crawler 按任务包执行列表轮，把列表条目写入 `data_source`；在同一轮内回填详情，写入 `data_detail`；
 3. process 从成功详情提取文章并写入独立结果表；
-4. web 通过 admin 的同源 REST API 浏览采集原文与执行管理操作，尚无文章结果页；
+4. web 通过 admin 的同源 REST API 检索文章、核对原文、发起采集与重放，入口见 [web.md](web.md)；
 5. admin 周期对账非终态任务，处理节点失联、任务超时、重派与取消。
 
 流程的详细状态机、重试与失败边界分别见 [distributed.md](distributed.md)、[crawler.md](crawler.md) 与 [process.md](process.md)。

@@ -100,5 +100,6 @@
 | [0011-node-access.md](0011-node-access.md) | 远程采集节点接入 | 已实现 |
 | [0012-calendar-schedule.md](0012-calendar-schedule.md) | 日历调度 | 已实现 |
 | [0013-news-presets.md](0013-news-presets.md) | 财经渠道预设 | 已实现 |
+| [0014-operations.md](0014-operations.md) | 从手动采集到文章运维 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

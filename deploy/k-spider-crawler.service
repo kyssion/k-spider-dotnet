@@ -1,0 +1,27 @@
+[Unit]
+Description=k-spider crawler
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=k-spider
+Group=k-spider
+WorkingDirectory=/opt/k-spider/current/crawler
+Environment=DOTNET_ENVIRONMENT=Production
+EnvironmentFile=/etc/k-spider/crawler.env
+ExecStart=/opt/k-spider/current/crawler/k-spider-crawler
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=60s
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

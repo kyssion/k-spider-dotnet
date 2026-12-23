@@ -4,6 +4,7 @@ using System.Text.Json;
 using KSpider.Admin.Grpc;
 using KSpider.Admin.Hosting;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Scheduler;
 using KSpider.Admin.WebHosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -53,6 +54,9 @@ internal sealed class AdminApiHarness : IAsyncDisposable
     }
 
     public NodeConnectionRegistry Registry => _app.Services.GetRequiredService<NodeConnectionRegistry>();
+
+    /// <summary>手动建单后核对与定时调度共用的内存基准。</summary>
+    public ChannelRuntimeCache Runtime => _app.Services.GetRequiredService<ChannelRuntimeCache>();
 
     public FakeChannelRepository Channels { get; }
 

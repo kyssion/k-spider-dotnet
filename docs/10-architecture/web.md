@@ -32,7 +32,7 @@
 - Playwright（页面 E2E）。
 
 不引入运行时 UI 组件库、表格库或表单库：基础组件用原生 HTML + Tailwind + `clsx` / `tailwind-merge`
-与自建 Icon 组件；表格用自定义 DataTable + 服务端分页；表单用受控组件 + 轻量校验。决策见
+与自建 Icon 组件；表格用自定义 DataTable，大列表由服务端分页，最近作业在已返回的记录内翻页；表单用受控组件 + 轻量校验。决策见
 [0012-web-minimal-stack-and-component-tests.md](../20-adr/0012-web-minimal-stack-and-component-tests.md)。
 
 ### 目录结构
@@ -77,12 +77,14 @@ app → pages → features → components
 | `/` | 总览 | `GET /api/overview` | [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) |
 | `/adapters` | 适配器目录 | `GET /api/crawler-adapters/catalog` | [0006-adapter-catalog.md](../40-specs/0006-adapter-catalog.md) |
 | `/channels` | 分类和渠道维护 | 见本文路由表下方的配置维护说明 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
-| `/channels/:id` | 渠道详情 | 渠道详情、暂停/恢复 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
+| `/channels/:id` | 渠道详情 | 渠道详情、暂停/恢复、手动采集 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
 | `/tasks` | 任务列表 | `GET /api/tasks` | 本页 |
 | `/tasks?task=:id` | 任务详情 Sheet | 任务详情、取消与重新执行 | 本页 |
 | `/nodes` | 节点状态 | `GET /api/nodes` | 本页 |
 | `/raw-data` | 原始数据浏览 | `GET /api/raw-data/sources` | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
 | `/raw-data/sources/:id` | 原始数据详情 | 详情与 raw | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
+| `/articles` | 文章 | 见本文「文章和运行状态」 | [0014-operations.md](../40-specs/0014-operations.md) |
+| `/operations` | 运行保障 | 告警、作业与保留期 | [0014-operations.md](../40-specs/0014-operations.md) |
 | `*` | 404 | 无 | 本页 |
 
 - 用户系统暂缓期间全部页面匿名可访问（ADR 0014）；登录/账号路由已移除，未来回归时按 auth.md 重建。
@@ -179,10 +181,14 @@ app → pages → features → components
 
 ### admin 接口依赖
 
-- 渠道、任务、节点、总览、原始数据与健康检查接口已在 admin 实现；具体行为见 [admin.md](admin.md)。
+- 接口范围与实现状态见 [admin.md](admin.md)「REST 端点状态」。
 - 原始数据浏览与总览端点设计见 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) 与
   [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md)；实现完成前页面使用空态占位，不造 mock 数据。
 - `raw` 只按纯文本/JSON 展示，不渲染 HTML，不使用 `dangerouslySetInnerHTML`；详情提供复制/下载。
+
+### 文章和运行状态
+
+`/articles` 支持按渠道、关键词与加工状态筛选，详情只渲染文本，提供原文定位和重放确认。`/operations` 展示运行告警、加工进度、作业历史与只读保留期预览。接口见 [admin.md](admin.md)「文章与运行保障」。
 
 ## 配置
 

@@ -122,3 +122,12 @@ export interface AdapterCatalog {
 export function getAdapterCatalog() {
   return apiRequest<AdapterCatalog>('/api/crawler-adapters/catalog')
 }
+
+/**
+ * 按当前配置新建采集任务，实际执行结果须到任务页核对。
+ * @param id 启用的渠道编号。
+ * @returns 新任务编号。
+ */
+export function runChannel(id: number) {
+  return apiRequest<{ taskId: number }>('/api/channels/' + id + '/run', { method: 'POST' })
+}

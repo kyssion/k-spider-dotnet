@@ -52,7 +52,7 @@ v1 源知识与夹具登记见 [TestData/README.md](../../src/k-spider-test/Test
 
 ## 数据加工
 
-当前可在独立命令中加工文章、重试失败项和按范围重放，验收见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
+周期加工和控制台重放见 [0014-operations.md](../40-specs/0014-operations.md)，独立命令见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
 
 ## 分析功能
 
@@ -75,11 +75,11 @@ v1 曾有总览 / 新闻 / 快讯 / 分析 / 任务 / 重放页面；前端代�
 
 - 总览：任务状态、管线积压、快讯实时性、反爬告警、节点状态；
 - 源与渠道管理：源站分类、渠道、适配器目录与健康状态，目录范围见 [0006-adapter-catalog.md](../40-specs/0006-adapter-catalog.md)；
-- 数据浏览：schema 驱动的动态表格（筛选/分页/联查）；首期先做原始表只读浏览，schema 注册待分析层立项；
+- 数据浏览：schema 驱动的动态表格（筛选/分页/联查）；原文支持只读浏览，schema 注册待分析层立项；
 - 任务控制：手动触发、取消、失败重试（[0009-task-retry.md](../40-specs/0009-task-retry.md)）；渠道暂停/恢复经 admin 调度接口受理（任务状态在 `sys_task`，见 [distributed.md](../10-architecture/distributed.md)）；
 - 派生表管理：定义/血缘/刷新触发（依赖分析层）；
 - 分析看板：视图驱动的图表（依赖分析层）；
-- 数据重放页面属于后续目标，当前入口见本文「数据加工」。
+- 文章检索、原文核对与重放见本文「数据加工」。
 
 首期页面规格见 [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md)、
 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md)、
@@ -93,6 +93,6 @@ v1 有配置 / 部署 / 监控基础；以下为目标能力，部署与运维�
 
 - 配置：遵循 [AGENTS.md](../../AGENTS.md) 的配置约定；各服务专属键见对应技术文档；
 - 健康探测：注册即覆盖（接口可用性/新鲜度/积压/反爬冷却），阈值按数据节奏配置；
-- 告警：通道插件化（日志/飞书/Webhook），规则注册；
+- 告警：当前控制台与日志范围见 [admin.md](../10-architecture/admin.md)「文章与运行保障」，外部通道待规划；
 - 部署：自包含发布、systemd 托管、进程优雅停机；集群行为见 [distributed.md](../10-architecture/distributed.md)；
-- 启动自检：库对象幂等补齐、批量 upsert 唯一约束自检。
+- 启动自检见 [admin.md](../10-architecture/admin.md)「启动与监听」，基线升级由部署方执行。

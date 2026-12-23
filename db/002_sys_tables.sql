@@ -1,5 +1,5 @@
 -- ============================================================
--- k-spider 系统设施表物理结构基线 : sys_node / sys_task
+-- k-spider 系统设施表物理结构基线
 -- 语义、状态机与调度机制唯一权威见 docs/10-architecture/distributed.md
 -- 本文件只定义物理结构 / 约束 / 索引 / 注释，不重复规则
 -- 幂等脚本 : 全部 IF NOT EXISTS，可重复执行
@@ -88,3 +88,49 @@ CREATE INDEX IF NOT EXISTS sys_task_reconcile_idx ON sys_task (status, update_ti
 
 -- 节点维度：节点判死后重派其名下非终态任务
 CREATE INDEX IF NOT EXISTS sys_task_node_idx ON sys_task (node_id, status);
+
+-- 调度进度与短期任务历史分离，重跑基线只推进，不降低进度。
+CREATE TABLE IF NOT EXISTS sys_channel_schedule (
+    channel_id bigint PRIMARY KEY REFERENCES channel(id) ON DELETE CASCADE,
+    last_run_at timestamptz NOT NULL
+);
+COMMENT ON TABLE sys_channel_schedule IS '每渠道最近建单时间，独立于任务历史保留期';
+COMMENT ON COLUMN sys_channel_schedule.channel_id IS '渠道主键，随渠道删除';
+COMMENT ON COLUMN sys_channel_schedule.last_run_at IS '最近一次成功建单的数据库时间';
+
+INSERT INTO sys_channel_schedule(channel_id,last_run_at)
+SELECT c.id,max(t.create_time) FROM sys_task t
+JOIN channel c ON c.id::text = ltrim(t.task_detail->>'channel_id','0')
+GROUP BY c.id
+ON CONFLICT(channel_id) DO UPDATE SET last_run_at=excluded.last_run_at
+WHERE sys_channel_schedule.last_run_at < excluded.last_run_at;
+
+-- 周期加工的运行记录兼作可断点续做的重放队列。
+CREATE TABLE IF NOT EXISTS sys_article_job (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    kind text NOT NULL CHECK(kind IN ('incremental','replay')),
+    status text NOT NULL CHECK(status IN ('queued','completed')),
+    from_id bigint,
+    to_id bigint,
+    last_id bigint NOT NULL DEFAULT 0,
+    succeeded bigint NOT NULL DEFAULT 0 CHECK(succeeded >= 0),
+    failed bigint NOT NULL DEFAULT 0 CHECK(failed >= 0),
+    pending_count bigint,
+    create_time timestamptz NOT NULL DEFAULT now(),
+    update_time timestamptz NOT NULL DEFAULT now(),
+    CHECK ((kind='replay' AND from_id IS NOT NULL AND to_id IS NOT NULL AND from_id>0 AND to_id>=from_id)
+        OR (kind='incremental' AND status='completed' AND from_id IS NULL AND to_id IS NULL))
+);
+COMMENT ON TABLE sys_article_job IS '周期增量和管理端重放的批次结果与进度';
+COMMENT ON COLUMN sys_article_job.id IS '作业编号';
+COMMENT ON COLUMN sys_article_job.kind IS '增量或区间重放';
+COMMENT ON COLUMN sys_article_job.status IS '待消费或已处理完，解析失败另计';
+COMMENT ON COLUMN sys_article_job.from_id IS '重放详情下界，含';
+COMMENT ON COLUMN sys_article_job.to_id IS '重放详情上界，含';
+COMMENT ON COLUMN sys_article_job.last_id IS '最近提交的详情编号，零表示尚无';
+COMMENT ON COLUMN sys_article_job.succeeded IS '成功文章数';
+COMMENT ON COLUMN sys_article_job.failed IS '解析失败文章数';
+COMMENT ON COLUMN sys_article_job.pending_count IS '增量批次提交前可立即加工的剩余数';
+COMMENT ON COLUMN sys_article_job.create_time IS '入队时间';
+COMMENT ON COLUMN sys_article_job.update_time IS '最近批次提交时刻';
+CREATE INDEX IF NOT EXISTS sys_article_job_status_idx ON sys_article_job(status,id);

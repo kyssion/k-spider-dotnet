@@ -23,9 +23,21 @@ public static class ManagementEndpoints
         var group = endpoints.MapGroup("/api");
 
         group.MapConfigurationEndpoints();
+        group.MapOperationsEndpoints();
         group.MapGet("/overview", GetOverviewAsync);
         group.MapGet("/channels", ListChannelsAsync);
         group.MapGet("/channels/{id:long}", GetChannelAsync);
+        group.MapPost("/channels/{id:long}/run", async (long id, SchedulerLoop scheduler, CancellationToken ct) =>
+        {
+            var (taskId, error) = await scheduler.RunChannelAsync(id, ct);
+            return error switch
+            {
+                null => Results.Json(new { taskId }, statusCode: StatusCodes.Status202Accepted),
+                "not_found" => Results.NotFound(new ApiError(error)),
+                "validation" => Results.BadRequest(new ApiError(error, "采集规则无效")),
+                _ => Results.Conflict(new ApiError("conflict", error)),
+            };
+        });
         group.MapPost("/channels/{id:long}/pause", PauseChannelAsync);
         group.MapPost("/channels/{id:long}/resume", ResumeChannelAsync);
         group.MapGet("/channel-categories", ListCategoriesAsync);

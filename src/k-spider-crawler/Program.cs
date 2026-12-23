@@ -48,7 +48,8 @@ if (!synchronizeOnly)
     builder.Services.AddSingleton<HttpGateway>();
     builder.Services.AddSingleton<ChannelBindings>();
     builder.Services.AddSingleton<RoundEngine>();
-    builder.Services.AddSingleton<NodeJobs>();
+    builder.Services.AddSingleton(sp => ActivatorUtilities.CreateInstance<NodeJobs>(sp,
+        builder.Configuration.GetValue("Crawler:MaxConcurrentJobs", 4)));
     builder.Services.AddHostedService<CrawlerWorker>();
 }
 

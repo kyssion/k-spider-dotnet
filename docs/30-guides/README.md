@@ -29,7 +29,7 @@
 | Live 用例触发方式与凭据 | [testing.md](testing.md)「待确认事项」 |
 | v1 测试替换时间与迁移范围 | [testing.md](testing.md)「待确认事项」/ [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
 | CI 缓存与耗时调优 | [0007-ci-parallel-jobs.md](../20-adr/0007-ci-parallel-jobs.md) / [testing.md](testing.md)「待确认事项」 |
-| 生产部署托管、日志与回滚 | [dev-workflow.md](dev-workflow.md)「待确认事项」/ [roadmap.md](../00-overview/roadmap.md)「M6」 |
-| 生产托管与反向代理拓扑 | [getting-started.md](getting-started.md)「待确认事项」 |
+| 目标环境日志、备份及跨机恢复窗口 | [dev-workflow.md](dev-workflow.md)「待确认事项」/ [roadmap.md](../00-overview/roadmap.md)「M6」 |
+| 生产网络与反向代理拓扑 | [getting-started.md](getting-started.md)「待确认事项」 |
 | 规格模板与验收结论细化程度 | [add-a-feature.md](add-a-feature.md)「待确认事项」/ [40-specs/README.md](../40-specs/README.md) |
 | 新服务测试项目接入步骤 | [add-a-feature.md](add-a-feature.md)「待确认事项」 |

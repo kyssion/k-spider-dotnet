@@ -46,6 +46,12 @@ public static class AdminServiceCollectionExtensions
         services.AddSingleton<IOverviewRepository, PostgresOverviewRepository>();
         // 原始数据只读：列表不读 raw，详情才按需读取大字段。
         services.AddSingleton<IRawDataRepository, PostgresRawDataRepository>();
+        services.AddSingleton<PostgresArticleRepository>();
+        services.AddSingleton<PostgresOperationsRepository>();
+        services.AddSingleton<OperationsQuery>();
+        services.AddOptions<MonitoringOptions>().Bind(configuration.GetSection("Admin:Monitoring"))
+            .ValidateDataAnnotations().ValidateOnStart();
+        services.AddHostedService<OperationsMonitor>();
 
         // 任务生命周期入口：创建、推送、取消、重派、放弃与终态通知。
         services.AddSingleton<IAdminTaskService, AdminTaskService>();
@@ -104,9 +110,11 @@ public static class AdminServiceCollectionExtensions
         services.AddSingleton<NodeQueryService>();
         services.AddSingleton<OverviewQueryService>();
         services.AddSingleton<RawDataQueryService>();
+        services.AddSingleton<ArticleService>();
 
         // 后台循环：调度新轮次、对账卡住任务、判死节点、清理过期终态任务。
-        services.AddHostedService<SchedulerLoop>();
+        services.AddSingleton<SchedulerLoop>();
+        services.AddHostedService(sp => sp.GetRequiredService<SchedulerLoop>());
         services.AddHostedService<ReconciliationLoop>();
         services.AddHostedService<NodeHealthMonitor>();
         services.AddHostedService<TaskCleanupLoop>();

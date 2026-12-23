@@ -38,6 +38,8 @@ psql -d k_spider -f db/002_sys_tables.sql
 psql -d k_spider -f db/003_auth_tables.sql
 ```
 
+升级已有实例时先停写、备份，依次重跑最新的 001、002。系统基线依赖业务渠道表，升级时从尚存的任务历史补入调度进度。已清除的记录无法补回。
+
 物理结构以 DDL 为唯一权威；业务语义、系统设施表分别见
 [data-model.md](../10-architecture/data-model.md)、[distributed.md](../10-architecture/distributed.md)；
 003 认证表为预留基线（用户系统待定，见 [0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)），
@@ -65,7 +67,7 @@ crawler 不监听 HTTP，启动时自动同步已编入的适配器。空清单�
 
 1. 在「适配器」搜索“国家统计局”，核对列表和详情均有同一个在线节点支持。单独同步目录不会接单。
 2. 在「渠道」新建分类“国家统计局”，选中该分类并新建“最新发布”。列表选择 `stats.zxfb.list`，详情选择 `stats.zxfb.detail`，点击“填入统计局预设”。将每轮批量上限设为 1，写入选“跳过重复”。确认表单显示有在线节点可执行。
-3. 将渠道状态设为“启用”，勾选“启用定时调度”，间隔填 3600 秒并保存。等待调度后从「任务」查看执行状态。
+3. 将渠道状态设为“启用”，勾选“启用定时调度”，间隔填 3600 秒并保存。等待调度，或在渠道详情点击「立即采集」，从「任务」查看执行状态。
 4. 在渠道详情点“浏览资源”，打开有详情的条目，从“阅读内容”选择对应发布稿。可逐段阅读 HTML 原文或下载完整文件。验证结束后如需停止后续采集，在「渠道」暂停。
 
 范围和已验证边界见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。
@@ -87,7 +89,7 @@ export K_SPIDER__Crawler__AllowedHosts__3=www.nbd.com.cn
 
 ## 加工已入库的文章
 
-为 process 单独注入 `K_SPIDER__Database__ConnectionString`，指向已执行最新业务基线的同一数据库。执行 [dev-workflow.md](dev-workflow.md)「常用命令」中的增量命令，核对输出计数。若要周期加工，由部署方定时调用。重放会替换指定区间的已有结果，范围和退出码见 [process.md](../10-architecture/process.md)。
+为 process 单独注入 `K_SPIDER__Database__ConnectionString`，指向与 admin 相同的数据库。按 [dev-workflow.md](dev-workflow.md)「常用命令」启动持续加工。在「运行保障」检查心跳、待办和失败数，在「文章」搜索并核对正文和原文。重放前确认详情编号范围，已有结果会被覆盖。独立命令、周期行为及退出码见 [process.md](../10-architecture/process.md)。
 
 ```sql
 SELECT detail_id, status, title, source_url, fail_count, next_retry_at
@@ -115,7 +117,7 @@ FROM processed_article ORDER BY detail_id DESC LIMIT 10;
 
 ## 待确认事项
 
-- 生产托管与反向代理拓扑仍待确定，节点接入步骤见 [dev-workflow.md](dev-workflow.md)「远程节点接入」。
+- 生产网络与反向代理拓扑仍待确定，节点接入步骤见 [dev-workflow.md](dev-workflow.md)「远程节点接入」。
 
 ## 相关文档
 

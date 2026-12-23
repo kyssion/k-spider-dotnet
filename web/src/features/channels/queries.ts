@@ -7,6 +7,7 @@ import {
   listChannelCategories,
   listChannels,
   pauseChannel,
+  runChannel,
   resumeChannel,
   type ChannelListFilters,
 } from '../../api/endpoints/channels'
@@ -85,5 +86,18 @@ export function useAdapterCatalog() {
     queryKey: queryKeys.channels.catalog,
     queryFn: getAdapterCatalog,
     refetchInterval: 15000,
+  })
+}
+
+/** 手动建单共享调度进度，同步更新任务与总览缓存。 */
+export function useRunChannel() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: runChannel,
+    onSuccess: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.tasks.all }),
+        client.invalidateQueries({ queryKey: queryKeys.overview }),
+      ]),
   })
 }

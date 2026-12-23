@@ -17,6 +17,8 @@ internal sealed class FakeTaskRepository : ITaskRepository
             .ToHashSet();
 
     private readonly Dictionary<long, SysTaskRecord> _tasks = new();
+    // 模拟独立于 sys_task 的进度，清理终态行时仍保留调度基准。
+    private readonly Dictionary<long, DateTime> _progress = new();
     private long _nextId = 1;
 
     public IReadOnlyCollection<SysTaskRecord> Tasks => _tasks.Values;
@@ -30,6 +32,11 @@ internal sealed class FakeTaskRepository : ITaskRepository
     public void Seed(SysTaskRecord task)
     {
         _tasks[task.Id] = task;
+        if (TaskDetail.ReadForDispatch(task.TaskDetailJson) is { } detail &&
+            task.CreateTime > _progress.GetValueOrDefault(detail.ChannelId))
+        {
+            _progress[detail.ChannelId] = task.CreateTime;
+        }
         _nextId = Math.Max(_nextId, task.Id + 1);
     }
 
@@ -45,7 +52,7 @@ internal sealed class FakeTaskRepository : ITaskRepository
             insert.ExtraJson,
             now,
             now);
-        _tasks[task.Id] = task;
+        Seed(task);
         return Task.FromResult(task);
     }
 
@@ -88,22 +95,7 @@ internal sealed class FakeTaskRepository : ITaskRepository
 
     public Task<IReadOnlyDictionary<long, DateTime>> GetLastRunTimesAsync(CancellationToken cancellationToken)
     {
-        var result = new Dictionary<long, DateTime>();
-        foreach (var task in _tasks.Values)
-        {
-            var detail = AdminJson.Deserialize<TaskDetail>(task.TaskDetailJson);
-            if (detail is null)
-            {
-                continue;
-            }
-
-            if (!result.TryGetValue(detail.ChannelId, out var last) || task.CreateTime > last)
-            {
-                result[detail.ChannelId] = task.CreateTime;
-            }
-        }
-
-        return Task.FromResult<IReadOnlyDictionary<long, DateTime>>(result);
+        return Task.FromResult<IReadOnlyDictionary<long, DateTime>>(new Dictionary<long, DateTime>(_progress));
     }
 
     public Task<bool> TryMarkPushedAsync(long id, string token, CancellationToken cancellationToken)

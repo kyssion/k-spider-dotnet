@@ -186,6 +186,24 @@ public sealed class ReconciliationServiceTests
         Assert.AreEqual("run_failed", harness.Repository.Tasks.Single(t => t.Id == 1).Status);
     }
 
+    /// <summary>单节点明确失败可回派，失联和归属不明则保留等待。</summary>
+    [TestMethod]
+    [DataRow("push_failed", true)]
+    [DataRow("run_failed", true)]
+    [DataRow("pushing", false)]
+    [DataRow("pushed", false)]
+    [DataRow("running", false)]
+    public async Task OnlyExplicitFailureCanReturnToOriginalNode(string status, bool retried)
+    {
+        var harness = NewHarness(false, new NodeSnapshot(DeadNodeId, NodeTypes.Crawler, 0, DateTimeOffset.UtcNow));
+        harness.Seed(status, 1);
+        await harness.Service.ReconcileStaleTasksAsync(default);
+        var row = harness.Repository.Tasks.Single();
+        Assert.AreEqual(retried ? "pushed" : status, row.Status);
+        Assert.AreEqual(retried ? 2 : 1, AdminJson.Deserialize<TaskExtraView>(row.ExtraJson)!.FailCount);
+        Assert.AreEqual(retried ? 1 : 0, harness.Dispatcher.Dispatches.Count);
+    }
+
     private static Harness NewHarness(bool probeAlive, NodeSnapshot? node = null)
     {
         var repository = new FakeTaskRepository();

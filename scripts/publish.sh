@@ -35,7 +35,9 @@ if [[ ! -s "$output/admin/wwwroot/index.html" ]]; then
   echo "发布中止，控制台入口缺失" >&2
   exit 1
 fi
-mkdir "$output/db"
+mkdir "$output/db" "$output/systemd"
+cp deploy/k-spider-*.service "$output/systemd/"
+cp deploy/verify-restore.sql scripts/switch-release.sh "$output/"
 cp db/001_business_tables.sql db/002_sys_tables.sql db/003_auth_tables.sql "$output/db/"
 printf '%s\n' "$rid" > "$output/READY"
 echo "自包含发布完成 $output"

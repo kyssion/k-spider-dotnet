@@ -137,7 +137,7 @@ function Content({ raw, name }: { raw: string; name: string }) {
 }
 
 /** 从详情返回资源时不使用详情缓存，核对归属后才展示正文。 */
-function PayloadPanel({ id, sourceId }: { id: number | null; sourceId: number }) {
+export function PayloadPanel({ id, sourceId }: { id: number | null; sourceId: number }) {
   const query = useRaw(id ?? sourceId, id !== null)
   if (query.isError)
     return <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />

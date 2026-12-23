@@ -30,7 +30,7 @@
 - 采集行只存数据语义；采集执行进度以 `exec_status` 显式表达，重试细节在 `extra` 约定键；执行引擎状态可重建、可重放；
 - `data_status` 记数据事实，`exec_status` 记执行进度，两列独立；执行细节在 `extra` 约定键（`fail_count` / `next_retry_at` / `last_error`；新增约定键须先与项目所有者确认）；
 - 采集表只存原始数据：解析仅限抓取必需（record_key 预映射、详情抓取目标现场解析），正文提取与解析产物归加工侧；
-- 治理按 `create_time` 范围分批归档 + 保留期声明（`channel.retention_days`）；首期不分区。
+- 首期不分区。保留策略见本文「保留与归档」。
 
 ### record_key
 
@@ -47,7 +47,7 @@
 ### 原始载荷
 
 - raw（bytea）为未解析原始载荷，双侧留存（source 条目 / detail 全量）；
-- 在 `channel.retention_days` 声明的保留期内必须可达，超出保留期后可归档或清理。
+- 原文在到期后仍可访问，详见本文「保留与归档」。
 
 ### 写入规则
 
@@ -96,7 +96,7 @@ crawler 拉取列表 → parser 生成 record_key 预映射与详情目标 → r
 
 ### 保留与归档
 
-按 `create_time` 范围分批归档，保留期由 `channel.retention_days` 声明；超出保留期后才可清理原始载荷。
+依据 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)，当前只预览和统计，不执行归档或删除。`channel.retention_days` 为空时永久保留。资源 `create_time` 严格早于数据库当前时刻减去相应天数（每天 24 小时）才算到期。详情和加工结果按关联关系统计潜在级联影响，包含比资源更新的子记录。
 
 ## 数据与接口
 

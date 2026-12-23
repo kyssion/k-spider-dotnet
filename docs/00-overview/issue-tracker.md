@@ -18,21 +18,18 @@
 | 1 | v1 过渡测试仍需保留 | 新服务已有测试，旧来源全部替代前仍有覆盖差异 | `src/k-spider-test/` 引用归档项目，当前覆盖见 [testing.md](../30-guides/testing.md)「测试分层」 | 逐项核对已迁移来源和断言，确认替代范围后再退出过渡门禁 |
 | 6 | 待确认事项分散在架构文档与指南 | 实现前需要逐项确认，指南项与架构项需要分别核对 | 契约 / 架构类见 [20-adr/README.md](../20-adr/README.md)「待确认」；指南类见 [30-guides/README.md](../30-guides/README.md)「指南待确认索引」 | 实现前先关闭对应模块的契约 / 架构项；指南项按索引逐项跟进 |
 | 7 | `src/k-spider-dotnet-old/` 归档仍在仓库 | 全仓检索、依赖扫描与新手阅读会命中历史代码 | 根 [README.md](../../README.md) 项目结构 | 新测试替换 v1 后评估移出仓库或保持只读归档 |
-| 9 | 清理终态历史后重启会重复判定到期 | 长周期渠道可能重复采集 | 月初运行，12 日清理七天前历史并重建缓存后该月判定再次到期 | 见 [distributed.md](../10-architecture/distributed.md)「待确认事项」 |
-| 11 | 单节点失败后等待其他节点 | 失败任务占用同渠道互斥 | 只有一个兼容节点时，本节点的 `run_failed` 超时后仍找不到重派目标 | 当前可按 [0009-task-retry.md](../40-specs/0009-task-retry.md) 手动重试，自动策略见 [distributed.md](../10-architecture/distributed.md)「待确认事项」 |
 
 ## 能力缺口（按 roadmap 推进）
 
-> 这些是模块状态 / 能力缺口，不是可复现缺陷；进度以 [roadmap.md](roadmap.md) 为准。
-
-| # | 缺口 | 影响 | 方向 |
-| --- | --- | --- | --- |
-| 3 | 加工结果尚无展示入口 | [0010-article-batch.md](../40-specs/0010-article-batch.md) 已覆盖独立加工，控制台仍浏览原文 | 结果查询和页面另行立项，见 [process.md](../10-architecture/process.md)「待确认事项」 |
+后续能力按 [roadmap.md](roadmap.md)「M6 · 分析与运维」推进。
 
 ## 已处理
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 9 | 清理终态历史后重启会重复判定到期 | 2026-12-23 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证月初运行、清理历史及重建缓存后 12 日不补跑，下月仍到期。规则见 [distributed.md](../10-architecture/distributed.md)「调度进度」 |
+| 11 | 单节点执行失败后没有其他节点重派，持续占用渠道互斥 | 2026-12-23 [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖单节点冷却、重试上限和失联隔离。规则见 [distributed.md](../10-architecture/distributed.md)「重派与取消」 |
+| 3 | 加工结果缺少展示入口 | 2026-12-23 文章查询、详情及原文定位见 [0014-operations.md](../40-specs/0014-operations.md)「验收结论」 |
 | 8 | 首批任务无法重派时，后续任务永久等不到对账 | 2026-12-23 按 [admin.md](../10-architecture/admin.md)「对账与节点判死」续读并隔离异常行。[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖跨页和回绕，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证同微秒记录和前页状态变化 |
 | 10 | admin 异常退出后旧在线镜像未更新 | 2026-12-23 [NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 验证遗留在线行、原有墓碑和已重连节点，修复范围见 [admin.md](../10-architecture/admin.md)「启动与监听」 |
 | 12 | 历史任务的非法渠道编号或失败计数导致调度恢复、对账或总览失败 | 2026-12-23 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证超出 bigint 的编号、空编号和错误计数，[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 验证跳过坏行 |

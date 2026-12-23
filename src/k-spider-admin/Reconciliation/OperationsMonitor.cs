@@ -1,0 +1,87 @@
+using System.ComponentModel.DataAnnotations;
+using KSpider.Admin.Repository.Models;
+using KSpider.Admin.Common.Background;
+using KSpider.Admin.Repository.Postgres;
+using KSpider.Admin.Tasks;
+using KSpider.Admin.Tasks.Abstractions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace KSpider.Admin.Reconciliation;
+
+/// <summary>巡检阈值独立于采集重试，监控不得改变调度行为。</summary>
+internal sealed class MonitoringOptions
+{
+    [Range(1, 86400)] public int IntervalSeconds { get; set; } = 60;
+    [Range(1, 604800)] public int ProcessTimeoutSeconds { get; set; } = 300;
+    [Range(1, 87600)] public int SourceStaleHours { get; set; } = 24;
+    [Range(1, int.MaxValue)] public int BacklogThreshold { get; set; } = 100;
+    [Range(1, 100)] public int FailureThreshold { get; set; } = 3;
+}
+
+/// <summary>监控快照和周期告警共用一次规则判定，在线节点以连接目录为准。</summary>
+internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeDirectory nodes, IOptions<MonitoringOptions> options)
+{
+    internal async Task<OperationsView> ReadAsync(CancellationToken ct, bool preview = true)
+    {
+        var online = nodes.GetOnlineNodes(NodeTypes.Crawler).Count;
+        var metrics = await store.ReadAsync(options.Value.FailureThreshold, options.Value.SourceStaleHours, preview, ct);
+        var alerts = new List<string>();
+        if (online == 0)
+        {
+            alerts.Add("无在线采集节点");
+        }
+        if (metrics.LastCycleAt is null || metrics.LastCycleAt < metrics.Now.AddSeconds(-options.Value.ProcessTimeoutSeconds))
+        {
+            alerts.Add("周期加工未启动或心跳超时");
+        }
+        if (metrics.Pending >= options.Value.BacklogThreshold)
+        {
+            alerts.Add("加工待办达到告警阈值");
+        }
+        if (metrics.Failed > 0)
+        {
+            alerts.Add("存在解析失败的文章");
+        }
+        foreach (var channel in metrics.Channels)
+        {
+            if (channel.Stale)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 数据长时间未更新");
+            }
+            if (channel.RepeatedFailure)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 连续采集失败");
+            }
+        }
+        return new OperationsView(online, metrics.Pending, metrics.LastCycleAt, metrics.Failed, metrics.Queued,
+            metrics.Channels, alerts);
+    }
+}
+
+/// <summary>只通知告警状态变化，减少持续异常期间的重复日志。</summary>
+internal sealed partial class OperationsMonitor(OperationsQuery query, IOptions<MonitoringOptions> options,
+    ILogger<OperationsMonitor> logger) : PeriodicBackgroundService(TimeSpan.FromSeconds(options.Value.IntervalSeconds), logger)
+{
+    private IReadOnlyList<string> _previous = [];
+
+    protected override async Task RunOnceAsync(CancellationToken cancellationToken)
+    {
+        var current = (await query.ReadAsync(cancellationToken, preview: false)).Alerts;
+        foreach (var item in current.Except(_previous))
+        {
+            Warn(logger, item);
+        }
+        foreach (var item in _previous.Except(current))
+        {
+            Recovered(logger, item);
+        }
+        _previous = current;
+    }
+
+    [LoggerMessage(1401, LogLevel.Warning, "运行告警 {Alert}")]
+    private static partial void Warn(ILogger logger, string alert);
+
+    [LoggerMessage(1402, LogLevel.Information, "运行恢复 {Alert}")]
+    private static partial void Recovered(ILogger logger, string alert);
+}

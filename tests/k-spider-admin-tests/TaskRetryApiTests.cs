@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Grpc.Core;
 using KSpider.Admin.Repository.Models;
+using KSpider.Admin.Scheduler;
 using KSpider.Admin.Tasks;
 using KSpider.Admin.Tests.TestSupport;
 using KSpider.Grpc.Execution;
@@ -124,6 +125,50 @@ public sealed class TaskRetryApiTests
         using var error = await AdminApiHarness.ReadJsonAsync(response);
         Assert.Contains(message, error.RootElement.GetProperty("message").GetString()!);
         Assert.AreEqual(task, await app.Tasks.GetAsync(task.Id, default));
+    }
+
+    /// <summary>定时未配置也可以立即采集，同渠道并发请求只有一个能建单。</summary>
+    [TestMethod]
+    public async Task ManualRoundUsesSharedGuardAndCompatibleNode()
+    {
+        await using var app = await AdminApiHarness.StartAsync();
+        const string path = "/api/channels/7/run";
+        using var missing = await app.PostJsonAsync(path);
+        Assert.AreEqual(HttpStatusCode.NotFound, missing.StatusCode);
+        var now = DateTime.UtcNow;
+        var channel = new ChannelRecord(7, 1, "采集", "stats.zxfb.list", "stats.zxfb.detail", "skip",
+            null, "{}", "active", "{}", now, now);
+        app.Channels.Seed(channel);
+        using var unavailable = await app.PostJsonAsync(path);
+        Assert.IsNull(app.Runtime.GetLastRun(7));
+        Assert.AreEqual(HttpStatusCode.Conflict, unavailable.StatusCode);
+        Assert.IsEmpty(app.Tasks.Tasks);
+        var writer = new Writer();
+        using var node = app.Registry.Register(Guid.NewGuid(), "crawler", null, writer,
+            ["stats.zxfb.list", "stats.zxfb.detail"], 1, [ChannelExecution.StatsHost]);
+        app.Channels.Seed(channel with { Status = "paused" });
+        using var paused = await app.PostJsonAsync(path);
+        Assert.AreEqual(HttpStatusCode.Conflict, paused.StatusCode);
+        Assert.IsNull(app.Runtime.GetLastRun(7));
+        app.Channels.Seed(channel);
+        var results = await Task.WhenAll(app.PostJsonAsync(path), app.PostJsonAsync(path));
+        using var success = results.Single(r => r.StatusCode == HttpStatusCode.Accepted);
+        using var blocked = results.Single(r => r.StatusCode == HttpStatusCode.Conflict);
+        using var json = await AdminApiHarness.ReadJsonAsync(success);
+        Assert.AreEqual(app.Tasks.Tasks.Single().Id, json.RootElement.GetProperty("taskId").GetInt64());
+        Assert.AreEqual(1, writer.Messages.Count);
+        // 释放互斥后，下一轮仍须等满间隔。调度重启恢复的时间必须和进程内一致。
+        var task = app.Tasks.Tasks.Single();
+        app.Tasks.Seed(task with { Status = "success" });
+        var started = new DateTimeOffset(task.CreateTime);
+        var last = app.Runtime.GetLastRun(7);
+        Assert.AreEqual(started, last);
+        var evaluator = new ChannelScheduleEvaluator();
+        var interval = new ChannelSchedule(true, 60);
+        Assert.IsFalse(evaluator.IsDue(interval, started.AddSeconds(59), last));
+        Assert.IsTrue(evaluator.IsDue(interval, started.AddSeconds(60), last));
+        Assert.AreEqual(1, await app.Tasks.DeleteTerminalOlderThanAsync(task.UpdateTime.AddDays(8), 1, default));
+        Assert.AreEqual(started.UtcDateTime, (await app.Tasks.GetLastRunTimesAsync(default))[7]);
     }
 
     private static SysTaskRecord Seed(AdminApiHarness app, string status = "run_failed", string channelStatus = "active")

@@ -15,10 +15,10 @@
 | 技能清单检查 | `scripts/check-skills-manifest.mjs` | 是 | 受管技能与磁盘一致 |
 | v2 架构 / 契约守卫 | `tests/k-spider-guards/` | 是 | 解决方案布局、DDL 幂等与表清单、CPM/编译门禁配置 |
 | gRPC 契约 | `tests/k-spider-grpc-tests/` | 是 | v1 双向流、oneof、字段编号与类型、消息往返、执行快照 |
-| admin 核心测试 | `tests/k-spider-admin-tests/` | 是 | 任务状态机、schedule、同渠道互斥、任务生命周期、对账重派/放弃、DI 图；渠道启停、安全头、异常边界与匿名访问的 HTTP 行为（进程内 Kestrel + 内存仓储） |
+| admin 核心测试 | `tests/k-spider-admin-tests/` | 是 | 任务状态机、schedule、同渠道互斥、手动建单、任务生命周期、对账重派/放弃、DI 图；渠道启停、安全头、异常边界与匿名访问的 HTTP 行为（进程内 Kestrel + 内存仓储） |
 | crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 适配器发现与规则、三个来源的真实响应、注册与连接限制、去重键与 HTTP 冷却 |
-| process 服务 | `tests/k-spider-process-tests/` | 是，排除 Live | 解析已登记文章原文、校验批量与重放参数 |
-| crawler 与 process PostgreSQL Live | 上述两个项目 | 否 | 采集轮写入、并发进度、失败重试与重放，见本文各服务的 Live 说明 |
+| process 服务 | `tests/k-spider-process-tests/` | 是，排除 Live | 解析已登记文章原文、校验批量、周期和重放参数 |
+| crawler 与 process PostgreSQL Live | 上述两个项目 | 否 | 采集轮写入、并发上限、排队取消、失败重试与重放，见本文各服务的 Live 说明 |
 | admin PostgreSQL Live | `tests/k-spider-admin-tests/Live/` | 否 | 仓储与 TLS 双节点故障恢复，需 `K_SPIDER_LIVE_DB`，按 `TestCategory=Live` 排除 |
 | 注释一致性 | `web` ESLint jsdoc + C# XML doc | 是 | `@param`/`@returns`/类型/标签与签名一致；业务项目缺失 XML 文档也会阻断；语义描述由评审确认 |
 | v1 过渡测试 | `src/k-spider-test/` | 是 | 排除 `TestCategory=Live`；替换条件见 [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
@@ -67,11 +67,11 @@
 
 ### process PostgreSQL Live
 
-[ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 在随机 schema 中加载业务基线，验证晚提交、版本变化、退避、重放边界和批内回滚。使用具备建 schema 权限的独立库，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。
+[ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 在随机 schema 中依次加载业务和系统基线，验证晚提交、版本变化、退避、跨进程重放恢复和批内回滚。使用具备建 schema 权限的独立库，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。
 
 ### admin PostgreSQL Live
 
-[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 schema 与临时 HTTP 端口核对总览和仓储分页。用例关闭后台循环，数据库故障和定时触发另行验证。
+[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 schema 与临时 HTTP 端口核对总览、仓储分页、清理后调度恢复、文章检索、告警、到期预览及缺失约束。用例关闭后台循环，定时触发另行验证。
 
 [NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 需要临时回环端口与创建 schema 的权限。它使用本次生成的测试证书和两个 gRPC 客户端，手动驱动对账。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
 

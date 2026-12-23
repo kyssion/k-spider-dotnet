@@ -18,7 +18,7 @@ namespace KSpider.Admin.Scheduler;
 /// <remarks>
 ///     <para>
 ///         单轮流程是“渠道级”的：同一渠道在 guard 持有时直接跳过，不会因为上一轮未结束而
-///         重复建任务。首次运行时先从 sys_task 恢复最近运行时间与非终态任务的互斥映射，
+///         重复建任务。首次运行恢复持久化进度与非终态任务的互斥映射，
 ///         因此 admin 重启不会丢失调度现场。
 ///     </para>
 ///     <para>
@@ -58,7 +58,9 @@ public sealed class SchedulerLoop(
     : PeriodicBackgroundService(TimeSpan.FromSeconds(options.Value.TickSeconds), logger)
 {
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
-    private bool _initialized;
+    // 在同一把锁内判断到期、检查互斥并建单，手动和定时请求不会同时越过检查。
+    private readonly SemaphoreSlim[] _channels = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private volatile bool _initialized;
 
     /// <summary>
     ///     执行一轮调度。
@@ -91,15 +93,46 @@ public sealed class SchedulerLoop(
                 continue;
             }
 
-            if (!evaluator.IsDue(schedule, now, runtimeCache.GetLastRun(channel.Id), new DateTimeOffset(channel.UpdateTime)))
+            var result = await DispatchRoundAsync(channel, availableNodes, schedule, now, cancellationToken);
+            if (result.NodeId is Guid nodeId)
             {
-                continue;
+                availableNodes = ConsumeNodeCapacity(availableNodes, nodeId);
             }
+        }
+    }
 
-            if (await roundGuard.IsStillRunningAsync(channel.Id, tasks, cancellationToken))
+    /// <summary>手动请求只绕过到期判断，其余互斥和执行能力检查与自动轮次一致。</summary>
+    internal async Task<(long? TaskId, string? Error)> RunChannelAsync(long id, CancellationToken ct)
+    {
+        await EnsureInitializedAsync(ct);
+        var channel = await channels.GetAsync(id, ct);
+        if (channel is null)
+        {
+            return (null, "not_found");
+        }
+        if (channel.Status != "active")
+        {
+            return (null, "渠道未启用");
+        }
+        var result = await DispatchRoundAsync(channel, nodeDirectory.GetOnlineNodes(NodeTypes.Crawler), null, default, ct);
+        return (result.TaskId, result.Error);
+    }
+
+    private async Task<(long? TaskId, Guid? NodeId, string? Error)> DispatchRoundAsync(
+        ChannelRecord channel, IReadOnlyList<NodeSnapshot> nodes, ChannelSchedule? schedule, DateTimeOffset now, CancellationToken ct)
+    {
+        var gate = _channels[channel.Id & 63];
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (schedule is not null && !evaluator.IsDue(schedule, now, runtimeCache.GetLastRun(channel.Id), new DateTimeOffset(channel.UpdateTime)))
+            {
+                return default;
+            }
+            if (await roundGuard.IsStillRunningAsync(channel.Id, tasks, ct))
             {
                 AdminLog.SchedulerSkipped(logger, channel.Id, "channel_round_in_progress");
-                continue;
+                return (null, null, "该渠道已有未结束任务");
             }
 
             TaskPlan plan;
@@ -110,62 +143,60 @@ public sealed class SchedulerLoop(
             catch (Exception ex) when (ex is JsonException or FormatException)
             {
                 AdminLog.ScheduleInvalid(logger, channel.Id, "采集规则无效");
-                continue;
+                return (null, null, "validation");
             }
-            var node = nodeSelector.Select(availableNodes, plan.Detail.Execution);
+            var node = nodeSelector.Select(nodes, plan.Detail.Execution);
             if (node is null)
             {
-                // 没有在线 crawler 节点时不插入任务，避免产生无法派发的无主任务。
                 AdminLog.SchedulerSkipped(logger, channel.Id, "no_compatible_crawler_node");
-                continue;
+                return (null, null, "没有匹配的在线节点，请检查适配器和允许域名");
             }
 
-            // 读取 active 列表后可能发生删除或退役；数据库确认渠道仍存在时才会建单。
+            // 建单后必须完成派发或记录失败，不能让客户端关闭页面中断后半段。
+            ct.ThrowIfCancellationRequested();
+            var dispatchCancellation = schedule is null ? CancellationToken.None : ct;
             SysTaskRecord task;
             try
             {
-                task = await adminTasks.CreateForDispatchAsync(plan, node.NodeId, cancellationToken);
+                task = await adminTasks.CreateForDispatchAsync(plan, node.NodeId, dispatchCancellation);
             }
             catch (ChannelUnavailableException)
             {
                 AdminLog.SchedulerSkipped(logger, channel.Id, "channel_unavailable");
-                continue;
+                return (null, null, "渠道已变化，请刷新后重试");
             }
-
+            runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(task.CreateTime));
             if (!roundGuard.TryAcquire(channel.Id, task.Id))
             {
-                AdminLog.SchedulerSkipped(logger, channel.Id, "round_guard_conflict");
-                await adminTasks.TryCancelAsync(task.Id, "round_guard_conflict", cancellationToken);
-                continue;
+                await adminTasks.TryCancelAsync(task.Id, "round_guard_conflict", dispatchCancellation);
+                return (null, null, "渠道任务冲突");
             }
-
-            runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(task.CreateTime));
-            availableNodes = ConsumeNodeCapacity(availableNodes, node.NodeId);
-
             var extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);
             if (extra?.DispatchToken is null)
             {
                 AdminLog.TaskTokenMissing(logger, task.Id);
-                continue;
+                return (task.Id, node.NodeId, null);
             }
-
             var token = DispatchToken.From(extra.DispatchToken);
             var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token, plan.Detail.Execution);
-            var sent = await dispatcher.DispatchAsync(node.NodeId, request, cancellationToken);
-            if (sent)
+            if (await dispatcher.DispatchAsync(node.NodeId, request, dispatchCancellation))
             {
-                // 节点可能在写流返回前就已经进入 running；此时 MarkPushed 返回 Conflict 是正常竞态。
-                var mark = await adminTasks.MarkPushedAsync(task.Id, token, cancellationToken);
-                if (!mark.Applied)
+                // 节点可能已先进入 running，此时不覆盖其状态。
+                if (!(await adminTasks.MarkPushedAsync(task.Id, token, dispatchCancellation)).Applied)
                 {
                     AdminLog.SchedulerSkipped(logger, channel.Id, "mark_pushed_conflict");
                 }
-
-                continue;
             }
-
-            AdminLog.DispatchFailed(logger, task.Id, node.NodeId, "gRPC 下行写入失败");
-            await adminTasks.MarkPushFailedAsync(task.Id, token, "gRPC 下行写入失败", cancellationToken);
+            else
+            {
+                AdminLog.DispatchFailed(logger, task.Id, node.NodeId, "gRPC 下行写入失败");
+                await adminTasks.MarkPushFailedAsync(task.Id, token, "gRPC 下行写入失败", dispatchCancellation);
+            }
+            return (task.Id, node.NodeId, null);
+        }
+        finally
+        {
+            gate.Release();
         }
     }
 

@@ -51,14 +51,23 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
 
     public Task<SysTaskRecord> InsertAsync(SysTaskInsert insert, CancellationToken cancellationToken)
     {
+        // 同一 SQL 内推进进度，渠道版本冲突时两个写入都为空。
         const string sql = """
-            INSERT INTO sys_task (node_id, task_type, task_detail, status, extra)
-            SELECT @nodeId::uuid, @taskType::text, @taskDetail::jsonb, @status::text, @extra::jsonb
-            WHERE @channelId::bigint IS NULL OR EXISTS (
-                SELECT 1 FROM channel WHERE id=@channelId AND status='active'
-                  AND (@expected::timestamptz IS NULL OR update_time=@expected::timestamptz) FOR SHARE
+            WITH created AS (
+                INSERT INTO sys_task (node_id, task_type, task_detail, status, extra)
+                SELECT @nodeId::uuid, @taskType::text, @taskDetail::jsonb, @status::text, @extra::jsonb
+                WHERE @channelId::bigint IS NULL OR EXISTS (
+                    SELECT 1 FROM channel WHERE id=@channelId AND status='active'
+                      AND (@expected::timestamptz IS NULL OR update_time=@expected::timestamptz) FOR SHARE
+                )
+                RETURNING id, node_id, task_type, task_detail::text AS task_detail, status, extra::text AS extra, create_time, update_time
+            ), progress AS (
+                INSERT INTO sys_channel_schedule(channel_id,last_run_at)
+                SELECT @channelId::bigint,create_time FROM created WHERE @channelId::bigint IS NOT NULL
+                ON CONFLICT(channel_id) DO UPDATE
+                SET last_run_at=greatest(sys_channel_schedule.last_run_at,excluded.last_run_at)
             )
-            RETURNING id, node_id, task_type, task_detail::text AS task_detail, status, extra::text AS extra, create_time, update_time
+            SELECT * FROM created
             """;
 
         return ExecuteAsync(async db =>
@@ -163,6 +172,8 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             FROM sys_task
             WHERE jsonb_exists(task_detail, 'channel_id')
             GROUP BY 1
+            UNION ALL
+            SELECT channel_id::text,last_run_at FROM sys_channel_schedule
             """;
 
         return ExecuteAsync(async db =>

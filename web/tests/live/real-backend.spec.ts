@@ -33,6 +33,20 @@ test.describe('真实后端', () => {
     await expect(page.getByRole('heading', { name: '节点' })).toBeVisible()
   })
 
+  test('文章与运行保障页面可读取真实接口', async ({ page }) => {
+    // 共享 Live 库可能没有文章。仅核对查询与页面，重放写入在隔离库回归。
+    for (const path of ['/api/articles', '/api/article-jobs', '/api/operations']) {
+      const response = await page.request.get(path)
+      expect(response.status(), path).toBe(200)
+    }
+    await page.goto('/articles')
+    await expect(page.getByRole('heading', { name: '文章', exact: true })).toBeVisible()
+    await expect(page.getByLabel('关键词')).toBeVisible()
+    await page.getByRole('link', { name: '运行保障', exact: true }).first().click()
+    await expect(page.getByRole('region', { name: '运行指标' })).toBeVisible()
+    await expect(page.getByRole('table', { name: '保留期预览' })).toContainText('测试渠道')
+  })
+
   test('渠道暂停与恢复写入真实后端', async ({ page }) => {
     await page.goto('/channels')
     await expect(page.getByRole('heading', { name: '渠道' })).toBeVisible()

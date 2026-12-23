@@ -117,6 +117,8 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 
 ## 配置
 
+`Crawler:MaxConcurrentJobs` 限制每节点同时认领和执行的轮次，默认 4，范围 1 至 128。排队期间仍响应取消和探测，心跳负载包括等待项。执行前验证归属，释放名额后再唤醒下一项。同主机请求限制继续生效。
+
 - crawler 的配置来源与优先级见 [AGENTS.md](../../AGENTS.md)。有适配器时使用 `Database:ConnectionString` 连接与 admin 相同的 PostgreSQL 库，环境变量为 `K_SPIDER__Database__ConnectionString`；
 - 渠道实例参数（栏目号、窗口、批量上限、凭据引用名等）走 `channel.extra`；凭据只存 `credential_key` 引用，真实值由部署方环境注入；
 - 已确认的通用字段见本文「渠道采集规则」，其余适配器参数须先确认；

@@ -3,10 +3,10 @@ using System.Collections.Concurrent;
 namespace KSpider.Admin.Scheduler;
 
 /// <summary>
-///     进程内最近运行时间缓存；启动时从 sys_task 恢复，建任务后立即更新。
+///     进程内最近运行时间缓存；启动时从调度进度及历史恢复，建任务后立即更新。
 /// </summary>
 /// <remarks>
-///     缓存不是事实源：admin 重启后会用 sys_task 的 create_time 重建；它只避免每个 tick
+///     缓存不是事实源：admin 重启后会取进度和现存任务建单时间中的较新值；它只避免每个 tick
 ///     对每个渠道重复查询 JSONB。数据库时间按 UTC 处理。
 /// </remarks>
 public sealed class ChannelRuntimeCache
@@ -43,7 +43,8 @@ public sealed class ChannelRuntimeCache
     /// <param name="now">启动时间。</param>
     public void MarkStarted(long channelId, DateTimeOffset now)
     {
-        _lastRuns[channelId] = now;
+        // 数据库时钟回拨时与持久化更新的 greatest 保持一致。
+        _lastRuns.AddOrUpdate(channelId, now, (_, previous) => previous > now ? previous : now);
     }
 
     private static DateTimeOffset ToOffset(DateTime value)

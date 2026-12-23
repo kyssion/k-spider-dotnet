@@ -36,6 +36,17 @@ public sealed class ArticleTests
         Assert.IsFalse(BatchOptions.TryParse(["--limit", "1001"], out _));
     }
 
+    /// <summary>周期模式限制频率且绝不反复执行命令行指定的范围。</summary>
+    [TestMethod]
+    public void WatchIsBoundedAndMutuallyExclusiveWithReplay()
+    {
+        Assert.IsTrue(BatchOptions.TryParse(["--watch", "10", "--limit", "2"], out var batch));
+        Assert.AreEqual(new BatchOptions(2, null, null, 10), batch);
+        Assert.IsFalse(BatchOptions.TryParse(["--watch", "0"], out _));
+        Assert.IsFalse(BatchOptions.TryParse(["--watch", "86401"], out _));
+        Assert.IsFalse(BatchOptions.TryParse(["--watch", "2", "--replay", "1", "2"], out _));
+    }
+
     /// <summary>用两条独立连接重现旧事务晚提交。每次新建 schema，断言覆盖、退避与事务回滚。</summary>
     [TestMethod]
     [TestCategory("Live")]
@@ -102,11 +113,28 @@ public sealed class ArticleTests
             // 重放范围超过单批上限时必须继续翻页，区间外的第一条保持不变。
             Assert.AreEqual((2, 0, 3L), await store.RunAsync(new BatchOptions(1, 2, 3), default));
             Assert.AreEqual(1L, await Sql("SELECT count(*) FROM processed_article WHERE title='old'"));
+            // 同一作业跨两个进程实例恢复。增量轮次不能将已成功的文章再次计入待办。
+            await Sql(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "002_sys_tables.sql")));
+            await Sql("INSERT INTO sys_article_job(kind,status,from_id,to_id) VALUES ('replay','queued',2,3)");
+            await store.RunCycleAsync(1, default);
+            Assert.AreEqual(2L, await Sql("SELECT last_id FROM sys_article_job WHERE status='queued'"));
+            await new ArticleRepository(options.ConnectionString).RunCycleAsync(1, default);
+            Assert.AreEqual(2L, await Sql("SELECT succeeded FROM sys_article_job WHERE kind='replay' AND status='completed'"));
+            Assert.AreEqual(0L, await Sql("SELECT max(pending_count) FROM sys_article_job WHERE kind='incremental'"));
+            Assert.AreEqual(1L, await Sql("SELECT count(*) FROM processed_article WHERE title='old'"));
             await Sql("UPDATE processed_article SET title='old' WHERE detail_id=3");
             await Sql("ALTER TABLE processed_article ADD CHECK (detail_id<>3 OR title='old')");
             await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunAsync(new BatchOptions(10, 1, 3), default));
+            await Sql("INSERT INTO sys_article_job(kind,status,from_id,to_id) VALUES ('replay','queued',1,3)");
+            await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(10, default));
+            Assert.AreEqual(0L, await Sql("SELECT last_id FROM sys_article_job WHERE status='queued'"));
             Assert.AreEqual("old", await Sql("SELECT title FROM processed_article WHERE detail_id=1"));
             Assert.AreEqual(3L, await Sql("SELECT count(*) FROM data_detail WHERE exec_status='success'"));
+            // 同一重放仍失败时，新到文章由独立的增量事务提交。
+            await AddAsync(db, raw);
+            await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(10, default));
+            Assert.AreEqual(0L, await Sql("SELECT last_id FROM sys_article_job WHERE status='queued'"));
+            Assert.AreEqual("success", await Sql("SELECT status FROM processed_article WHERE detail_id=4"));
         }
         finally
         {

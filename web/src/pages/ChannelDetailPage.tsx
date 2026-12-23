@@ -8,7 +8,7 @@ import { StatusBadge } from '../components/data/StatusBadge'
 import { TableTime } from '../components/data/DataTable'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
-import { useChannel, useResumeChannel } from '../features/channels/queries'
+import { useChannel, useResumeChannel, useRunChannel } from '../features/channels/queries'
 import { PauseChannelDialog } from '../features/channels/PauseChannelDialog'
 import { splitExtra, statsPreset } from '../features/channels/crawl'
 import { ExecutionHint } from '../features/channels/CrawlFields'
@@ -26,6 +26,7 @@ export function ChannelDetailPage() {
   const id = Number(params.id)
   const channel = useChannel(id)
   const resume = useResumeChannel()
+  const run = useRunChannel()
   // 暂停二次确认对话框开关。
   const [confirmPause, setConfirmPause] = useState(false)
 
@@ -58,6 +59,12 @@ export function ChannelDetailPage() {
               <Icon name="inbox" />
               浏览资源
             </Link>
+            {data.status === 'active' && (
+              <Button loading={run.isPending} onClick={() => run.mutate(data.id)}>
+                <Icon name="play" />
+                立即采集
+              </Button>
+            )}
             {data.status === 'active' ? (
               <Button
                 variant="outline"
@@ -76,6 +83,19 @@ export function ChannelDetailPage() {
         }
       />
 
+      {run.error && run.variables === data.id && (
+        <p role="alert" className="text-sm text-destructive">
+          {run.error.message}
+        </p>
+      )}
+      {run.data && run.variables === data.id && (
+        <p role="status" className="text-sm">
+          已创建采集任务{' '}
+          <Link className="panel-link" to={'/tasks?task=' + run.data.taskId}>
+            查看任务 #{run.data.taskId}
+          </Link>
+        </p>
+      )}
       {resume.error && (
         <p role="alert" className="text-sm text-destructive">
           {resume.error.message}

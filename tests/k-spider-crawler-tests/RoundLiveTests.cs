@@ -404,6 +404,38 @@ public sealed class RoundLiveTests : IAsyncDisposable
         }
     }
 
+    /// <summary>排队任务尚未写 running，取消它不会中断正占用名额的任务。</summary>
+    [TestMethod]
+    public async Task QueuedJobCanBeCancelledBeforeClaim()
+    {
+        var first = await DispatchAsync("skip");
+        var second = await DispatchAsync("skip");
+        using var handler = new PendingRequest();
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        using var jobs = new NodeJobs(_node, _store, new RoundEngine(new ChannelBindings(_registry), gateway, _store),
+            NullLogger<NodeJobs>.Instance, 1);
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<NodeMessage>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var a = first.Id.ToString(CultureInfo.InvariantCulture);
+        var b = second.Id.ToString(CultureInfo.InvariantCulture);
+        jobs.Start(new TaskDispatch { TaskId = a, DispatchToken = first.Token }, queue.Writer, deadline.Token);
+        await handler.Started.Task.WaitAsync(deadline.Token);
+        jobs.Start(new TaskDispatch { TaskId = b, DispatchToken = second.Token }, queue.Writer, deadline.Token);
+        Assert.IsTrue(jobs.Holds(b));
+        await Task.Delay(100, deadline.Token);
+        Assert.AreEqual(1L, await ScalarAsync<long>("SELECT count(*) FROM sys_task WHERE status='running'"));
+        jobs.Cancel(new TaskCancel { TaskId = b, DispatchToken = second.Token });
+        while (jobs.Holds(b))
+        {
+            await Task.Delay(10, deadline.Token);
+        }
+        Assert.IsTrue(jobs.Holds(a));
+        jobs.Cancel(new TaskCancel { TaskId = a, DispatchToken = first.Token });
+        await jobs.DrainAsync().WaitAsync(deadline.Token);
+        Assert.AreEqual(1L, await ScalarAsync<long>("SELECT count(*) FROM sys_task WHERE status='pushed'"));
+    }
+
     [TestMethod]
     public async Task MatchingCancellationInterruptsRequestWithoutOverwritingTerminalState()
     {

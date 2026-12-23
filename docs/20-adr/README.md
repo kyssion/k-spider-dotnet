@@ -85,9 +85,6 @@ ADR 就是为了把「权衡过程」固化下来。
 
 | 事项 | 入口 |
 | --- | --- |
-| 失败恢复与调度进度 | [distributed.md](../10-architecture/distributed.md) |
-| 周期加工、结果查询与重放管理 | [process.md](../10-architecture/process.md) |
-| 保留期执行与运行保障范围 | [admin.md](../10-architecture/admin.md) |
 | 用户系统回归形态与时间（认证/账号/权限，ADR 0014 移除后待定） | [auth.md](../10-architecture/auth.md) |
 | 跨模块架构待确认入口 | [system-overview.md](../10-architecture/system-overview.md) |
 | 新增专用来源的 `record_key` 格式 | [data-model.md](../10-architecture/data-model.md) |
@@ -101,7 +98,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | 账号恢复方式 | [auth.md](../10-architecture/auth.md) |
 | 新增专用来源的 detail 写入快照 | [data-model.md](../10-architecture/data-model.md) |
 | `data_status` 是否跳过详情回填 | [data-model.md](../10-architecture/data-model.md) |
-| 部署形态与运维 | [system-overview.md](../10-architecture/system-overview.md) / [admin.md](../10-architecture/admin.md) |
+| 生产主机与网络拓扑 | [system-overview.md](../10-architecture/system-overview.md) / [admin.md](../10-architecture/admin.md) |
 | 图表交互 | [web.md](../10-architecture/web.md) |
 | DTO 生成 | [web.md](../10-architecture/web.md) |
 | 前端 i18n | [web.md](../10-architecture/web.md) |
@@ -138,6 +135,9 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0021-article-processing.md](0021-article-processing.md) | 独立文章加工与逐条进度 | 已确认 |
 | [0022-node-transport.md](0022-node-transport.md) | 控制台回环与节点传输隔离 | 已确认 |
 | [0023-schedule-v1.md](0023-schedule-v1.md) | 渠道日历调度与调度流 v1 | 已确认 |
+| [0024-scheduling-recovery.md](0024-scheduling-recovery.md) | 渠道恢复与采集并发 | 已确认 |
+| [0025-article-operations.md](0025-article-operations.md) | 周期加工与管理端重放 | 已确认 |
+| [0026-operational-safeguards.md](0026-operational-safeguards.md) | 运行监控与服务托管 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

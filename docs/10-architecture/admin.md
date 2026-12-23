@@ -48,9 +48,9 @@ k-spider-admin/
 
 ### 启动与监听
 
-1. 加载配置并校验 Options；数据库连接串、端口与对账参数均来自配置。
+1. 加载配置并校验 Options。启动前的数据库自检见本文「文章与运行保障」。
 2. 节点监视器启动时核对遗留在线镜像，与节点注册共用同一把锁。只把目录中没有连接的在线行置为 offline，保留原墓碑时间。数据库暂不可用时在下个健康检查周期重试。
-3. 调度循环首次运行前从 `sys_task` 恢复最近运行时间与同渠道互斥映射。恢复缓存时忽略无法识别渠道的历史，仍聚合同一渠道可读记录的最新建单时间。
+3. 调度循环首次运行前按 [distributed.md](distributed.md)「调度进度」恢复最近运行时间，从非终态任务恢复互斥映射。恢复缓存时忽略无法识别渠道的历史，仍聚合同一渠道可读记录的最新建单时间。
 4. REST 与 gRPC 使用分离的 Kestrel 端点：REST 为 HTTP/1.1，gRPC 为 HTTP/2；默认开发地址分别为
    `127.0.0.1:5094` 与 `127.0.0.1:5095`，端口与绑定地址走配置。
 
@@ -74,7 +74,7 @@ k-spider-admin/
 
 ### REST 管理 API
 
-REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查；各组实现状态见本文「REST 端点状态」。
+REST 分组和实现状态见本文「REST 端点状态」。
 用户系统暂缓期间管理页面与 REST 匿名可访问（ADR 0014），无会话与 CSRF；安全响应头与统一异常边界保留。
 
 ### 前端托管
@@ -94,11 +94,12 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 
 | 端点组 | 状态 | 说明 |
 | --- | --- | --- |
-| `/api/channels`、`/api/channel-categories` | 已实现 | 分类与渠道维护、暂停/恢复，见本文「配置维护」 |
+| `/api/channels`、`/api/channel-categories` | 已实现 | 分类与渠道维护、暂停/恢复见本文「配置维护」，手动建单见本文「文章与运行保障」 |
 | `/api/tasks`、`/api/nodes` | 已实现 | 任务查询、取消与手动重试，节点镜像查询 |
 | `/api/health` | 已实现 | 数据库健康检查；匿名可访问 |
 | `/api/overview` | 已实现 | 渠道/任务/节点统计与最近失败；DTO 见 [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) |
 | `/api/raw-data/*` | 已实现 | 只读分页；列表不含 raw，详情返回 base64；DTO 见 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
+| `/api/articles`、`/api/article-jobs`、`/api/operations` | 已实现 | 见本文「文章与运行保障」 |
 
 ### 手动重试接口
 
@@ -122,7 +123,17 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 - 渠道输入 categoryId、channelName、sourceAdapter、detailAdapter、writeMode、retentionDays、status、scheduleJson、extraJson，字段与查询同名，JSON 均为对象文本。调度沿用本文「调度」，扩展参数中的凭据仅允许引用，采集规则不得含密钥。新建为 active / paused，退役经 PUT 设置 retired，不能重新编辑。只删无资源、无现存任务引用的渠道。既有暂停、恢复与编辑退役互斥。
 - 输入不合法返回 400 validation，目标不存在返回 404 not_found，路径或同类渠道重名、成环、关联冲突与退役后修改返回 409 conflict。错误沿用 ApiError；不回显请求体。
 
+### 文章与运行保障
+
+- `POST /api/channels/{id}/run` 遵循 [distributed.md](distributed.md)「手动触发」，成功建单返回 202 和 taskId。渠道不存在返回 404 not_found。非启用、版本变化、已有任务或节点不匹配返回 409 conflict，配置非法返回 400 validation。实际执行状态以任务详情为准。
+- `GET /api/articles` 接受 page、pageSize（默认 1、20，上限 100）、channelId、status（success 或 failed）、q（最多 200 字）。标题和正文按字面子串匹配，按更新时间、编号倒序，返回 items、page、pageSize、total。条目包含 id、detailId、sourceId、channelId、channelName、title、sourceUrl、status、failCount、lastError、nextRetryAt、updatedAt。`GET /api/articles/{id}` 另含 body，缺失返回 404。
+- `POST /api/article-jobs` 接受 fromId、toId 正整数闭区间，返回 202 和作业 id。非法范围或筛选返回 400 validation。`GET /api/article-jobs` 最多返回 100 项，待执行优先，再按最近更新和编号降序，字段为 id、kind、status、fromId、toId、lastId、succeeded、failed、updatedAt。执行边界见 [process.md](process.md)「周期与重放作业」。
+- `GET /api/operations` 返回 onlineNodes、pending、lastCycleAt、failedArticles、queuedJobs、channels 和 alerts。在线数以当前采集连接为准，加工待办和最近周期时间在首次巡检前为空。每个渠道包含 channelId、name、lastSourceAt、retentionDays、expiredSources、affectedDetails、affectedArticles、stale、repeatedFailure。到期影响的只读统计口径见 [data-model.md](data-model.md)「保留与归档」。
+- 保持 `/api/health` 探活含义。admin 在监听前检查必要表和写入用的唯一索引，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
+
 ## 配置
+
+`Admin:Monitoring` 下的 `IntervalSeconds`（默认 60）控制告警巡检间隔。`ProcessTimeoutSeconds`（300）判定周期加工超时，须长于实际加工周期。`SourceStaleHours`（24）以启用定时渠道的最近资源写入或配置时间判断新鲜度。`BacklogThreshold`（100）触发待办告警。`FailureThreshold`（3）判定连续采集失败，按渠道最近的成功或失败轮次计数。无在线采集节点、存在失败文章也会提示。日志只写告警变化和恢复，控制台读取当前快照。
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -153,9 +164,8 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 
 ## 待确认事项
 
-- 保留期处置是否仅预览或允许显式开启分批清理，以及并发、监控与告警的实施边界。删除资源会同时影响详情和文章结果。
 - 同渠道互斥持久化：继续解析 `task_detail` JSONB，还是把 `channel_id` 提升为独立列并加索引；
-- 部署方式、systemd 托管、日志与回滚方案。
+- 生产主机与网络拓扑。进程管理见 [dev-workflow.md](../30-guides/dev-workflow.md)「Linux 托管与版本回滚」。
 
 ## 相关文档
 

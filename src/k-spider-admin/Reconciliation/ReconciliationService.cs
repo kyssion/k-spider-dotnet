@@ -24,7 +24,7 @@ namespace KSpider.Admin.Reconciliation;
 ///         <c>ProbeAttempts</c> 次，全部失败才认为节点不可达，避免网络抖动造成双跑。
 ///     </para>
 ///     <para>
-///         重派策略：不把任务派回刚刚失败的节点；没有其他在线 crawler 节点时保留任务，
+///         重派策略：明确失败且冷却后才允许原节点兜底；其余场景没有其他节点时保留任务，
 ///         等下一轮或人工处理。达到 <c>MaxFailCount</c> 后转 abandoned。
 ///     </para>
 /// </remarks>
@@ -134,13 +134,14 @@ public sealed class ReconciliationService(
             AdminLog.ProbeFailed(logger, task.Id, task.NodeId);
         }
 
-        await RedispatchOrAbandonAsync(task, "任务超时或节点不可达", cancellationToken);
+        await RedispatchOrAbandonAsync(task, "任务超时或节点不可达", cancellationToken, cooled: true);
     }
 
     private async Task RedispatchOrAbandonAsync(
         SysTaskRecord task,
         string reason,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool cooled = false)
     {
         if (!AdminTaskStatusExtensions.TryParse(task.Status, out var status) || status.IsTerminal())
         {
@@ -181,6 +182,12 @@ public sealed class ReconciliationService(
             .Where(node => node.NodeId != task.NodeId)
             .ToList();
         var selected = nodeSelector.Select(candidates, detail.Execution);
+        // 只有明确失败才说明上一轮已经结束。探测超时和判死均不能作为原节点重跑的依据。
+        if (selected is null && cooled && status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed
+            && nodeDirectory.TryGet(task.NodeId, out var previous) && previous.NodeType == NodeTypes.Crawler)
+        {
+            selected = nodeSelector.Select([previous], detail.Execution);
+        }
         if (selected is null)
         {
             AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, reason);
