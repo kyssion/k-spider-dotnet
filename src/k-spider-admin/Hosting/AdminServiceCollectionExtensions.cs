@@ -71,6 +71,7 @@ public static class AdminServiceCollectionExtensions
         services.AddSingleton<IReconciliationService, ReconciliationService>();
 
         // 节点连接注册表：维护 gRPC 双向流的在线节点、心跳和连接代次。
+        services.AddSingleton<NodeLifecycle>();
         services.AddSingleton<NodeConnectionRegistry>();
         // 把注册表暴露为只读节点目录，供调度/查询按在线状态选节点。
         services.AddSingleton<INodeDirectory>(provider =>
@@ -90,7 +91,11 @@ public static class AdminServiceCollectionExtensions
         // 调度 gRPC 服务：暴露 Connect 双向流，接收节点注册/心跳/任务结果。
         services.AddSingleton<SchedulerGrpcService>();
         // gRPC 运行时基础设施（消息序列化、服务注册、HTTP/2 端点支持）。
-        services.AddGrpc();
+        services.AddGrpc(options =>
+        {
+            options.MaxReceiveMessageSize = KSpider.Grpc.NodeTransport.MaxMessageBytes;
+            options.MaxSendMessageSize = KSpider.Grpc.NodeTransport.MaxMessageBytes;
+        });
 
         // REST 查询服务：控制器只做 HTTP 映射，查询与分页规则留在服务层。
         services.AddSingleton<ChannelQueryService>();

@@ -9,7 +9,7 @@ namespace KSpider.Admin.Scheduler;
 ///     把渠道配置转换为任务计划。
 /// </summary>
 /// <remarks>
-///     当前只生成列表轮；详情回填轮与平台任务随 crawler/process 实现补入。
+///     当前只生成列表轮，详情由 crawler 在轮内回填，文章加工独立运行。
 ///     仅冻结执行所需参数，避免把渠道的其他扩展分发给节点。
 /// </remarks>
 /// <param name="options">调度配置。</param>

@@ -1,7 +1,7 @@
 # 首次跑通
 
 > 状态：持续更新
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 本文范围：环境准备、数据库初始化、启动与首次验证；日常命令见 [dev-workflow.md](dev-workflow.md)。
 
 让新加入的人在最短时间内把仓库跑起来，并能判断「跑起来了」与「业务已实现」不是一回事。
@@ -45,7 +45,7 @@ psql -d k_spider -f db/003_auth_tables.sql
 
 ## 启动服务
 
-在独立终端分别运行 admin、crawler 和 web。两个服务的默认开发库与凭据配置见 [dev-workflow.md](dev-workflow.md)「配置与凭据」。若用环境变量覆盖默认值，请在两个后端终端分别设置相同的完整连接串。
+在独立终端分别运行 admin、crawler 和 web。两个服务的默认开发库与凭据配置见 [dev-workflow.md](dev-workflow.md)「数据访问与代理」。若用环境变量覆盖默认值，请在两个后端终端分别设置相同的完整连接串。
 
 ```bash
 export K_SPIDER__DATABASE__CONNECTIONSTRING='Host=192.168.64.2;Port=5432;Database=k_spider;Username=<user>;Password=<password>'
@@ -72,17 +72,27 @@ crawler 不监听 HTTP，启动时自动同步已编入的适配器。空清单�
 
 ## 使用通用采集规则
 
-按 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」配置 crawler 的允许域名并重启节点。示例中保留统计局，并允许新浪滚动列表和财经详情。只添加实际需要的域名。
+按 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」配置 crawler 的允许域名并重启节点。示例中保留统计局，并允许两条财经渠道的列表和详情。只添加实际需要的域名。
 
 ```bash
 export K_SPIDER__Crawler__AllowedHosts__0=www.stats.gov.cn
 export K_SPIDER__Crawler__AllowedHosts__1=feed.mix.sina.com.cn
 export K_SPIDER__Crawler__AllowedHosts__2=finance.sina.com.cn
+export K_SPIDER__Crawler__AllowedHosts__3=www.nbd.com.cn
 ```
 
-选择“通用 JSON 列表”和“通用 HTML 详情”。可按 [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 的 Mixed 示例配置，列表数组填 `$.result.data`，详情链接字段填 `url`，详情域名填 `finance.sina.com.cn`，正文选择器填 `#artibody`。该示例基于仓库内的历史响应，开启调度前需核对当前站点结构。
+在「新建渠道」填写名称和分类，点击“新浪财经滚动”或“每日经济新闻头条”，核对列表入口、详情域名、批量与节点提示。可在保存前调整规则。预设依据历史响应，开启调度前需复核现站结构。日历模式按选定时区运行，示例 `0 9 * * 1-5` 表示周一至周五 9 点。
 
 若任务提示「来源解析为代理映射地址」，先确认本机确实使用可信透明代理，限制见 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」。仅当前终端可设置 `K_SPIDER__Crawler__AllowFakeIp=true`。若希望本机 Development 后续启动也生效，可执行 `dotnet user-secrets set "Crawler:AllowFakeIp" "true" --project src/k-spider-crawler`，随后重启 crawler。退出该代理环境后用 `dotnet user-secrets remove "Crawler:AllowFakeIp" --project src/k-spider-crawler` 移除本机设置并重启。无需修改渠道 URL。
+
+## 加工已入库的文章
+
+为 process 单独注入 `K_SPIDER__Database__ConnectionString`，指向已执行最新业务基线的同一数据库。执行 [dev-workflow.md](dev-workflow.md)「常用命令」中的增量命令，核对输出计数。若要周期加工，由部署方定时调用。重放会替换指定区间的已有结果，范围和退出码见 [process.md](../10-architecture/process.md)。
+
+```sql
+SELECT detail_id, status, title, source_url, fail_count, next_retry_at
+FROM processed_article ORDER BY detail_id DESC LIMIT 10;
+```
 
 ## 首次验证
 
@@ -90,11 +100,7 @@ export K_SPIDER__Crawler__AllowedHosts__2=finance.sina.com.cn
 ./scripts/verify.sh
 ```
 
-当前 verify 同时运行 v2 架构/契约守卫、admin 核心测试与 v1 过渡测试；守卫只验证解决方案布局、DDL 与门禁配置，
-admin 核心测试验证状态机/调度/对账，v1 测试验证归档代码与夹具回归，都不证明 crawler/process 已完成。
-crawler/process 服务测试随 M3/M4 落地后替换（[issue-tracker.md](../00-overview/issue-tracker.md) #1）。
-验证环节、Live 用例与门禁边界见
-[testing.md](testing.md)；脚本逐项行为见 [dev-workflow.md](dev-workflow.md)。
+验证范围见 [testing.md](testing.md)「当前门禁与目标门禁」。真实采集需要单独验证，归档测试的保留原因见 [issue-tracker.md](../00-overview/issue-tracker.md) #1。
 
 ## 配置与凭据
 
@@ -109,9 +115,7 @@ crawler/process 服务测试随 M3/M4 落地后替换（[issue-tracker.md](../00
 
 ## 待确认事项
 
-- 生产部署的端口、TLS 与反向代理细节见 [distributed.md](../10-architecture/distributed.md) 与
-  [admin.md](../10-architecture/admin.md) 的待确认事项；
-- 数据库连接串的键名以各服务 `appsettings` 与 [AGENTS.md](../../AGENTS.md) 为准。
+- 生产托管与反向代理拓扑仍待确定，节点接入步骤见 [dev-workflow.md](dev-workflow.md)「远程节点接入」。
 
 ## 相关文档
 

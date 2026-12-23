@@ -1,7 +1,7 @@
 # 数据模型（业务表）
 
 > 状态：已确认
-> 最后更新：2026-12-16
+> 最后更新：2026-12-23
 
 本文定义业务表语义与规则；物理结构以 [001_business_tables.sql](../../db/001_business_tables.sql)
 为唯一权威（列、约束、索引、COMMENT）。系统设施表、认证表与术语见本文「相关文档」。
@@ -14,7 +14,7 @@
 
 ### 模型
 
-适配器注册 + 分类 → 渠道 → 资源 → 内容：四张业务表 + 适配器注册表。
+适配器注册 + 分类 → 渠道 → 资源 → 内容：采集表与加工输出通过详情主键关联。
 
 | 表 | 职责 |
 |---|---|
@@ -23,12 +23,13 @@
 | `channel` | 数据渠道：一个可拉取的数据供给单元 |
 | `data_source` | 资源登记：每个要抓的资源连接一行 |
 | `data_detail` | 资源内容：资源产出的原始数据，source : detail = 1 : N；行存在 = 详情已抓取 |
+| `processed_article` | 每条详情至多一个当前结果。保留输入更新时间、解析器编码与版本。成功行保存标题、纯文本正文和来源 URL，失败行保存失败次数、重试时间和脱敏原因。删除详情时级联移除结果 |
 
 ### 数据与执行状态分离
 
-- 业务行只存数据语义；执行进度以 `exec_status` 显式表达，重试细节在 `extra` 约定键；执行引擎状态可重建、可重放；
+- 采集行只存数据语义；采集执行进度以 `exec_status` 显式表达，重试细节在 `extra` 约定键；执行引擎状态可重建、可重放；
 - `data_status` 记数据事实，`exec_status` 记执行进度，两列独立；执行细节在 `extra` 约定键（`fail_count` / `next_retry_at` / `last_error`；新增约定键须先与项目所有者确认）；
-- 采集库只存原始数据：解析仅限抓取必需（record_key 预映射、详情抓取目标现场解析），标题/业务时间等一切解析产物归分析侧；
+- 采集表只存原始数据：解析仅限抓取必需（record_key 预映射、详情抓取目标现场解析），正文提取与解析产物归加工侧；
 - 治理按 `create_time` 范围分批归档 + 保留期声明（`channel.retention_days`）；首期不分区。
 
 ### record_key
@@ -58,17 +59,17 @@
 | skip | 不处理（DO NOTHING） | 已存在行保持不变 |
 | append | 增加（直接插入） | 要求 record_key 含时间窗 |
 
-统计局详情沿用 source 的详情适配器和写入模式快照。其他来源的快照规则【待确认】。
+当前详情回填沿用资源快照，配置驱动的规则见本文「record_key」。
 
 ### 水位与时间
 
-- 分发采用双键水位：消费方按 `(update_time, id)` 升序扫描；新行和更新行都通过 `update_time` 进入水位，id 用于同一时间戳内的稳定排序；
+- 按 `(update_time, id)` 稳定排序。加工消费的缺口检查与重放见 [process.md](process.md)「核心流程」。
 - `update_time` 由写入方显式刷新；基线 DDL 不建触发器，overwrite / append / 状态更新都不得依赖 `DEFAULT now()` 代替更新。
 
 ### 适配器与枚举
 
 - adapter 列语义：`adapter` = 产出本行的适配器编码快照；`detail_adapter` = 详情抓取适配器编码；两者都存编码，不建外键；
-- parser 隐式绑定 adapter（驱动抓取的最小解析），不单独配置；
+- 采集 parser 隐式绑定 adapter（驱动抓取的最小解析），不单独配置；
 - 适配器目录由 `crawler_adapter` 表登记，业务表存编码，不建外键。code 全局唯一且区分大小写，同码禁止切换 source / detail 类型。名称、描述（含可选参数说明）和解析器编码由代码同步，内容改变才刷新 update_time。保留未出现在当前构建中的历史记录，在线支持按 [distributed.md](distributed.md)「节点适配器能力」单独判断；
 - 枚举列为 text：稳定集合加 CHECK 约束，开放集合（适配器编码）由代码注册表校验。
 
@@ -91,7 +92,7 @@ crawler 拉取列表 → parser 生成 record_key 预映射与详情目标 → r
 
 ### 水位消费
 
-process（以及任何按增量消费的读取方）按 `(update_time, id)` 升序拉取；写入方每次更新都必须刷新 `update_time`，否则消费方会漏行。双键水位的消费侧归属见 [crawler.md](crawler.md) 与 [process.md](process.md)。
+写入顺序与事务提交顺序可能不同，排序键不能单独证明旧行均已消费。见本文「水位与时间」。
 
 ### 保留与归档
 
@@ -108,7 +109,7 @@ process（以及任何按增量消费的读取方）按 `(update_time, id)` 升�
 ## 配置
 
 - `channel.retention_days`：原始载荷保留期；
-- `channel.schedule`：调度参数，JSON 键、类型与时区尚未定稿，见 [distributed.md](distributed.md)「配置」；
+- `channel.schedule`：调度参数，见 [distributed.md](distributed.md)「渠道调度」；
 - `channel.extra`：渠道实例参数与适配器参数，键表见 [crawler.md](crawler.md)；
 - 写入模式是渠道配置，source/detail 行级快照；快照来源见本文「写入规则」。
 
@@ -123,11 +124,10 @@ process（以及任何按增量消费的读取方）按 `(update_time, id)` 升�
 
 | 事项 | 说明 |
 |---|---|
-| `record_key` 精确格式 | 前缀与 id 来源、hash 输入、时间窗格式与时区 |
-| detail 写入快照来源 | 使用 source 行快照还是当前 channel 配置 |
+| 新增专用来源的 `record_key` 格式 | 前缀与 id 来源、hash 输入、时间窗格式与时区 |
+| 新增专用来源的 detail 写入快照 | 使用 source 行快照还是当前 channel 配置 |
 | `data_status` 是否跳过详情回填 | filtered / dead / paywalled 的处理 |
 | `data_detail` 失败行语义 | 当前约定失败不生成 detail 行；未来是否允许失败行需改契约与 DDL |
-| 双键水位消费侧 | process 消费方式与水位表设计 |
 
 ## 相关文档
 

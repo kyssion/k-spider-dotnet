@@ -1,7 +1,7 @@
 # 指南索引
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-23
 
 本目录回答「怎么跑、怎么测、怎么改」。命令、端口与脚本行为以 [dev-workflow.md](dev-workflow.md)
 为唯一来源；技术文档骨架见 [10-architecture/README.md](../10-architecture/README.md)「技术文档骨架」，
@@ -24,14 +24,12 @@
 
 | 事项 | 入口 |
 | --- | --- |
-| crawler/process 服务测试项目命名、目录与夹具库 | [testing.md](testing.md)「待确认事项」 |
+| 是否建设跨服务夹具库 | [testing.md](testing.md)「待确认事项」 |
 | 组件测试覆盖率目标与页面 E2E 边界 | [testing.md](testing.md)「待确认事项」 |
 | Live 用例触发方式与凭据 | [testing.md](testing.md)「待确认事项」 |
 | v1 测试替换时间与迁移范围 | [testing.md](testing.md)「待确认事项」/ [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
 | CI 缓存与耗时调优 | [0007-ci-parallel-jobs.md](../20-adr/0007-ci-parallel-jobs.md) / [testing.md](testing.md)「待确认事项」 |
 | 生产部署托管、日志与回滚 | [dev-workflow.md](dev-workflow.md)「待确认事项」/ [roadmap.md](../00-overview/roadmap.md)「M6」 |
-| 生产端口、TLS 与反向代理 | [getting-started.md](getting-started.md)「待确认事项」/ [distributed.md](../10-architecture/distributed.md)「待确认事项」 |
-| 数据库连接串与账号键名 | [getting-started.md](getting-started.md)「待确认事项」/ [AGENTS.md](../../AGENTS.md) |
+| 生产托管与反向代理拓扑 | [getting-started.md](getting-started.md)「待确认事项」 |
 | 规格模板与验收结论细化程度 | [add-a-feature.md](add-a-feature.md)「待确认事项」/ [40-specs/README.md](../40-specs/README.md) |
 | 新服务测试项目接入步骤 | [add-a-feature.md](add-a-feature.md)「待确认事项」 |
-| 首期页面交互细节 | [web.md](../10-architecture/web.md)「待确认事项」 |

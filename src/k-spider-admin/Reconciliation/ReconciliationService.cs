@@ -82,6 +82,11 @@ public sealed class ReconciliationService(
         var nodeTasks = await tasks.FindNonTerminalByNodeAsync(nodeId, cancellationToken);
         foreach (var task in nodeTasks)
         {
+            // 判死到查询之间可能已有新连接接单。此时由常规探测核对旧任务。
+            if (nodeDirectory.TryGet(nodeId, out _))
+            {
+                return;
+            }
             await RedispatchOrAbandonAsync(task, "节点判死", cancellationToken);
         }
     }

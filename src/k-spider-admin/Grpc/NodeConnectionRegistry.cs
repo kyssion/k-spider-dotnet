@@ -45,6 +45,14 @@ public sealed class NodeConnectionRegistry(TimeProvider timeProvider) : INodeDir
         uint executionVersion = 0,
         IReadOnlyCollection<string>? allowedHosts = null)
     {
+        return Publish(Prepare(nodeId, nodeType, deviceJson, writer, adapterCodes, executionVersion, allowedHosts));
+    }
+
+    // 在确认帧发出前不加入选点集合，避免派发抢先成为首帧。
+    internal NodeConnection Prepare(Guid nodeId, string nodeType, string? deviceJson,
+        IServerStreamWriter<GrpcScheduler.AdminMessage> writer, IReadOnlyCollection<string>? adapterCodes,
+        uint executionVersion, IReadOnlyCollection<string>? allowedHosts)
+    {
         FrozenSet<string>? capabilities = null;
         if (adapterCodes is not null)
         {
@@ -61,9 +69,13 @@ public sealed class NodeConnectionRegistry(TimeProvider timeProvider) : INodeDir
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, "执行能力缺少适配器或包含无效域名"));
         }
-        var connection = new NodeConnection(nodeId, nodeType, deviceJson, writer, timeProvider, capabilities,
+        return new NodeConnection(nodeId, nodeType, deviceJson, writer, timeProvider, capabilities,
             executionVersion, hosts);
+    }
 
+    internal NodeConnection Publish(NodeConnection connection)
+    {
+        var nodeId = connection.NodeId;
         while (true)
         {
             if (_connections.TryGetValue(nodeId, out var existing))

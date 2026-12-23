@@ -1,4 +1,7 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Options;
 using Grpc.Core;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
@@ -27,13 +30,17 @@ namespace KSpider.Admin.Grpc;
 ///     </para>
 /// </remarks>
 /// <param name="registry">内存节点连接注册表。</param>
+/// <param name="transitions">与心跳判死共享的节点生命周期锁。</param>
 /// <param name="nodes">sys_node 镜像仓储。</param>
 /// <param name="handler">节点上行消息处理器。</param>
+/// <param name="options">调度流凭据。</param>
 /// <param name="logger">结构化日志。</param>
 public sealed class SchedulerGrpcService(
     NodeConnectionRegistry registry,
+    NodeLifecycle transitions,
     ISysNodeRepository nodes,
     NodeMessageHandler handler,
+    IOptions<GrpcOptions> options,
     ILogger<SchedulerGrpcService> logger) : GrpcScheduler.Scheduler.SchedulerBase
 {
     /// <summary>
@@ -47,11 +54,31 @@ public sealed class SchedulerGrpcService(
         IServerStreamWriter<GrpcScheduler.AdminMessage> responseStream,
         ServerCallContext context)
     {
+        // 先校验传输与唯一凭据，再读取注册帧。未认证连接不能替换在线节点。
+        var token = options.Value.NodeToken;
+        var http = context.GetHttpContext();
+        if (string.IsNullOrEmpty(token))
+        {
+            if (http.Connection.RemoteIpAddress is not { } peer || !System.Net.IPAddress.IsLoopback(peer))
+            {
+                throw new RpcException(new Status(StatusCode.Unauthenticated, "匿名节点仅允许回环连接"));
+            }
+        }
+        else
+        {
+            var headers = context.RequestHeaders.Where(h => h.Key == "authorization").ToArray();
+            if (!http.Request.IsHttps || headers.Length != 1 ||
+                !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes("Bearer " + token),
+                    Encoding.UTF8.GetBytes(headers[0].Value)))
+            {
+                throw new RpcException(new Status(StatusCode.Unauthenticated, "节点认证失败"));
+            }
+        }
         var cancellationToken = context.CancellationToken;
 
         if (!await requestStream.MoveNext(cancellationToken))
         {
-            return;
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "缺少注册帧"));
         }
 
         var first = requestStream.Current;
@@ -76,35 +103,45 @@ public sealed class SchedulerGrpcService(
         }
 
         var deviceJson = NormalizeDevice(register.DeviceJson);
-        var connection = registry.Register(nodeId, register.NodeType, deviceJson, responseStream,
+        var connection = registry.Prepare(nodeId, register.NodeType, deviceJson, responseStream,
             register.AdapterCapabilities?.Codes, register.AdapterCapabilities?.ExecutionVersion ?? 0,
             register.AdapterCapabilities?.AllowedHosts);
 
+        var lifecycle = transitions.For(nodeId);
         try
         {
-            await nodes.UpsertOnlineAsync(
-                new SysNodeUpsert(nodeId, register.NodeType, null, null, deviceJson, "{}"),
-                cancellationToken);
-
-            AdminLog.NodeConnected(logger, nodeId, register.NodeType);
-
-            var ack = new GrpcScheduler.AdminMessage
+            await lifecycle.WaitAsync(cancellationToken);
+            try
             {
-                RegisterAck = new GrpcScheduler.RegisterAck { NodeId = register.NodeId },
-            };
-
-            if (!await connection.TrySendAsync(ack, cancellationToken))
+                await nodes.UpsertOnlineAsync(
+                    new SysNodeUpsert(nodeId, register.NodeType, null, null, deviceJson, "{}"), cancellationToken);
+                var ack = new GrpcScheduler.AdminMessage
+                {
+                    RegisterAck = new GrpcScheduler.RegisterAck { NodeId = register.NodeId },
+                };
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeout.CancelAfter(TimeSpan.FromSeconds(options.Value.SendTimeoutSeconds));
+                if (!await connection.TrySendAsync(ack, timeout.Token))
+                {
+                    return;
+                }
+                connection.Touch(0);
+                registry.Publish(connection);
+                AdminLog.NodeConnected(logger, nodeId, register.NodeType);
+            }
+            finally
             {
-                return;
+                lifecycle.Release();
             }
 
-            while (await requestStream.MoveNext(cancellationToken))
+            using var active = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, connection.Closed);
+            while (await requestStream.MoveNext(active.Token) && !connection.IsClosed)
             {
                 try
                 {
-                    await handler.HandleAsync(connection, requestStream.Current, cancellationToken);
+                    await handler.HandleAsync(connection, requestStream.Current, active.Token);
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || connection.IsClosed)
                 {
                     throw;
                 }
@@ -115,44 +152,42 @@ public sealed class SchedulerGrpcService(
                 }
             }
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested || connection.IsClosed)
         {
             // 节点正常断开。
         }
-        catch (RpcException) when (cancellationToken.IsCancellationRequested)
+        catch (IOException) when (cancellationToken.IsCancellationRequested || connection.IsClosed)
+        {
+            // HTTP/2 对端重置流时，Kestrel 可能先报告 IO 中断。
+        }
+        catch (RpcException) when (cancellationToken.IsCancellationRequested || connection.IsClosed)
         {
             // 节点正常断开。
         }
         finally
         {
-            registry.Unregister(connection);
-            AdminLog.NodeDisconnected(logger, nodeId);
-
-            // 新连接可能已经顶替旧流；此时不能把新节点写成 offline。
-            var hasNewerConnection =
-                registry.TryGetConnection(nodeId, out var current) &&
-                !ReferenceEquals(current, connection);
-            if (!hasNewerConnection)
+            await lifecycle.WaitAsync(CancellationToken.None);
+            try
             {
-                try
+                registry.Unregister(connection);
+                connection.Close();
+                AdminLog.NodeDisconnected(logger, nodeId);
+                if (!registry.TryGetConnection(nodeId, out _))
                 {
-                    // 清理路径使用独立取消令牌，避免节点断开后连 offline 墓碑都写不进去。
                     await nodes.MarkOfflineAsync(nodeId, CancellationToken.None);
                 }
-                catch (Exception exception)
-                {
-                    AdminLog.NodeOfflineWriteFailed(logger, exception, nodeId);
-                }
+            }
+            catch (Exception exception)
+            {
+                AdminLog.NodeOfflineWriteFailed(logger, exception, nodeId);
+            }
+            finally
+            {
+                lifecycle.Release();
             }
         }
     }
 
-    /// <summary>
-    ///     校验并归一化节点自报的 device JSON。
-    /// </summary>
-    /// <param name="deviceJson">节点上报的 JSON 字符串，可为空。</param>
-    /// <returns>合法 JSON 原样返回；空值返回 null。</returns>
-    /// <exception cref="RpcException">device_json 不是合法 JSON。</exception>
     private static string? NormalizeDevice(string? deviceJson)
     {
         if (string.IsNullOrWhiteSpace(deviceJson))

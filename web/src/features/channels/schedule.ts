@@ -1,9 +1,10 @@
-/**
- * 渠道 schedule 展示摘要。
- *
- * 当前调度实现只支持 enabled + interval_seconds（见 admin.md）；
- * cron / 时区语义定稿后在此扩展，页面不直接解析 JSON。
- */
+/** 展示原始日历和时区，不按浏览器本地时间推算触发点。 */
+type Schedule = {
+  enabled?: unknown
+  interval_seconds?: unknown
+  cron?: unknown
+  timezone?: unknown
+}
 
 /** 把间隔秒数格式化为人类可读节奏；非法或非正数返回 null。 */
 function formatInterval(seconds: number): string | null {
@@ -22,12 +23,12 @@ function formatInterval(seconds: number): string | null {
 /**
  * 生成渠道列表的 schedule 摘要文案。
  * @param scheduleJson 渠道 schedule 原始 JSON 文本。
- * @returns 摘要：停用 / 每 N 时间 / 未知调度 / 无效 JSON。
+ * @returns 摘要：停用 / 日历 / 每 N 时间 / 未知调度 / 无效 JSON。
  */
 export function scheduleSummary(scheduleJson: string): string {
-  let parsed: { enabled?: unknown; interval_seconds?: unknown } | null
+  let parsed: Schedule | null
   try {
-    parsed = JSON.parse(scheduleJson) as { enabled?: unknown; interval_seconds?: unknown }
+    parsed = JSON.parse(scheduleJson) as Schedule
   } catch {
     return '无效 JSON'
   }
@@ -37,6 +38,13 @@ export function scheduleSummary(scheduleJson: string): string {
   }
   if (parsed.enabled === false) {
     return '已停用'
+  }
+  if (
+    typeof parsed.cron === 'string' &&
+    typeof parsed.timezone === 'string' &&
+    parsed.interval_seconds === undefined
+  ) {
+    return parsed.cron + ' · ' + parsed.timezone
   }
   if (typeof parsed.interval_seconds === 'number') {
     const interval = formatInterval(parsed.interval_seconds)

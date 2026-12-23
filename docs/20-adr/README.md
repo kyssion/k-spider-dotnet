@@ -1,7 +1,7 @@
 # 架构决策记录（ADR）
 
 > 状态：已确认
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 
 本目录登记契约与架构决策；已确认决策的正文仍以对应权威文档为准，决策记录只写「决定了什么、为什么、
 影响哪里」。本文同时是 `20-adr/` 的文件索引。
@@ -87,33 +87,23 @@ ADR 就是为了把「权衡过程」固化下来。
 | --- | --- |
 | 用户系统回归形态与时间（认证/账号/权限，ADR 0014 移除后待定） | [auth.md](../10-architecture/auth.md) |
 | 跨模块架构待确认入口 | [system-overview.md](../10-architecture/system-overview.md) |
-| `record_key` 精确格式 | [data-model.md](../10-architecture/data-model.md) |
-| `channel.schedule` JSON | [distributed.md](../10-architecture/distributed.md) |
+| 新增专用来源的 `record_key` 格式 | [data-model.md](../10-architecture/data-model.md) |
 | `channel.extra` 键表 | [crawler.md](../10-architecture/crawler.md) |
 | crawler 抓取配置键 | [crawler.md](../10-architecture/crawler.md) |
 | 反爬策略细节 | [crawler.md](../10-architecture/crawler.md) |
-| `sys_task.task_detail` / `extra` | [distributed.md](../10-architecture/distributed.md) |
-| proto 契约与字段 | [0008-grpc-contract-project.md](0008-grpc-contract-project.md) / [distributed.md](../10-architecture/distributed.md) |
-| 端口号与 TLS 配置 | [distributed.md](../10-architecture/distributed.md) |
 | 同渠道互斥持久化 | [distributed.md](../10-architecture/distributed.md) |
-| 对账参数默认值 | [distributed.md](../10-architecture/distributed.md) |
-| 节点认证 | [distributed.md](../10-architecture/distributed.md) |
+| 生产环境对账参数 | [distributed.md](../10-architecture/distributed.md) |
 | 认证账号 PATCH 端点拆分 | [auth.md](../10-architecture/auth.md) |
 | 权限模型 | [auth.md](../10-architecture/auth.md) |
 | 账号恢复方式 | [auth.md](../10-architecture/auth.md) |
-| detail 写入快照来源 | [data-model.md](../10-architecture/data-model.md) |
+| 新增专用来源的 detail 写入快照 | [data-model.md](../10-architecture/data-model.md) |
 | `data_status` 是否跳过详情回填 | [data-model.md](../10-architecture/data-model.md) |
-| 双键水位消费侧 | [crawler.md](../10-architecture/crawler.md) / [process.md](../10-architecture/process.md) |
-| admin 后台页面范围 | [admin.md](../10-architecture/admin.md) |
 | 部署形态与运维 | [system-overview.md](../10-architecture/system-overview.md) / [admin.md](../10-architecture/admin.md) |
-| 首期页面交互细节 | [web.md](../10-architecture/web.md) |
 | 图表交互 | [web.md](../10-architecture/web.md) |
+| DTO 生成 | [web.md](../10-architecture/web.md) |
 | 前端 i18n | [web.md](../10-architecture/web.md) |
 | 富文本 / HTML 注入策略 | [web.md](../10-architecture/web.md) |
-| process 结构化数据契约 | [process.md](../10-architecture/process.md) |
-| process 节点接入 | [process.md](../10-architecture/process.md) / [distributed.md](../10-architecture/distributed.md) |
-| 解析器注册与版本 | [process.md](../10-architecture/process.md) |
-| 原始载荷消费方式 | [process.md](../10-architecture/process.md) |
+| 加工结果查询及 process 节点接入 | [process.md](../10-architecture/process.md) / [distributed.md](../10-architecture/distributed.md) |
 | `data_detail` 失败行语义 | [data-model.md](../10-architecture/data-model.md) |
 | 列表即全文的 detail 行 | [crawler.md](../10-architecture/crawler.md) |
 
@@ -124,7 +114,6 @@ ADR 就是为了把「权衡过程」固化下来。
 | 编号 | 标题 | 状态 |
 | --- | --- | --- |
 | [0001-admin-central-scheduling.md](0001-admin-central-scheduling.md) | admin 中央调度 | 已确认 |
-| [0002-grpc-transport.md](0002-grpc-transport.md) | gRPC 传输与端口拆分 | 已确认 |
 | [0003-docs-and-skill-governance.md](0003-docs-and-skill-governance.md) | 文档与技能治理 | 已确认 |
 | [0004-docs-and-skill-governance-v2.md](0004-docs-and-skill-governance-v2.md) | 文档治理 v2：词表、索引与守卫拆分（顺序条款由 0007 细化） | 已确认 |
 | [0005-engineering-gates-first.md](0005-engineering-gates-first.md) | 工程基座加固先于分布式实现 | 已确认 |
@@ -143,6 +132,9 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0018-channel-execution.md](0018-channel-execution.md) | 渠道采集规则、快照与按能力派发 | 已确认 |
 | [0019-manual-task-retry.md](0019-manual-task-retry.md) | 失败任务手动重试 | 已确认 |
 | [0020-database-clock.md](0020-database-clock.md) | 持久化任务的时间基准 | 已确认 |
+| [0021-article-processing.md](0021-article-processing.md) | 独立文章加工与逐条进度 | 已确认 |
+| [0022-node-transport.md](0022-node-transport.md) | 控制台回环与节点传输隔离 | 已确认 |
+| [0023-schedule-v1.md](0023-schedule-v1.md) | 渠道日历调度与调度流 v1 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >
@@ -156,4 +148,6 @@ ADR 就是为了把「权衡过程」固化下来。
 
 ### 历史（已取代 / 已废弃）
 
-当前没有被取代或废弃的决策。新增历史条目时保留原记录，并在新旧两篇中互相引用。
+| ADR | 决策 | 状态 |
+| --- | --- | --- |
+| [0002-grpc-transport.md](0002-grpc-transport.md) | 初期端口拆分与内网明文假设 | 已取代（见 0022） |

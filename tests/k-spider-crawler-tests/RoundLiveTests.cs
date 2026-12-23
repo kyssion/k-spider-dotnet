@@ -136,6 +136,41 @@ public sealed class RoundLiveTests : IAsyncDisposable
         CollectionAssert.AreEqual(detail, await ScalarAsync<byte[]>("SELECT raw FROM data_detail"));
     }
 
+    /// <summary>每经使用同域 HTML 列表，验证真实渠道轮写入原文并保留发现时的规则。</summary>
+    [TestMethod]
+    public async Task NbdPresetPersistsMatchingSourceAndDetail()
+    {
+        var task = await DispatchAsync("skip");
+        var snapshot = RuleTests.Preset("nbd");
+        var rule = snapshot.Crawl!;
+        await using var command = new NpgsqlCommand("""
+            UPDATE sys_task SET task_detail=task_detail || jsonb_build_object('execution',@snapshot::jsonb)
+            """, _db);
+        command.Parameters.AddWithValue("snapshot", JsonSerializer.Serialize(snapshot, ChannelExecution.Json));
+        await command.ExecuteNonQueryAsync(_ct);
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var root = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var page = await File.ReadAllBytesAsync(Path.Combine(root, "nbd_article_list_toutiao.html"), _ct);
+        var article = await File.ReadAllBytesAsync(Path.Combine(root, "nbd_article_detail.html"), _ct);
+        var bindings = new ChannelBindings(_registry);
+        var first = bindings.Rules(snapshot.SourceAdapter).Read(page, rule, rule.Page(1)).First();
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            var bytes = request.RequestUri == rule.Page(1) ? page :
+                request.RequestUri == first.Address ? article : throw new InvalidOperationException("意外的文章地址");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System, new CrawlDomains([rule.Page(1).Host]));
+        await new RoundEngine(bindings, gateway, _store).RunAsync(task, _ct);
+        Assert.AreEqual(2, handler.Calls);
+        Assert.AreEqual(1L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+        Assert.AreEqual(rule.ListUrl, await ScalarAsync<string>("SELECT extra->'crawl'->>'list_url' FROM data_source"));
+        Assert.AreEqual(first.Address.AbsoluteUri, await ScalarAsync<string>("SELECT fetch_url FROM data_detail"));
+        CollectionAssert.AreEqual(first.Raw, await ScalarAsync<byte[]>("SELECT raw FROM data_source"));
+        CollectionAssert.AreEqual(article, await ScalarAsync<byte[]>("SELECT raw FROM data_detail"));
+    }
+
     [TestMethod]
     public async Task RetryReadsOriginalResourceRuleAfterChannelChanges()
     {

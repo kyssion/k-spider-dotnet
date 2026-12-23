@@ -1,5 +1,5 @@
 -- ============================================================
--- k-spider 业务表物理结构基线 : crawler_adapter + 四业务表
+-- k-spider 业务表物理结构基线 : 适配器、采集、文章加工
 -- 语义与规则唯一权威见 docs/10-architecture/data-model.md
 -- 本文件只定义物理结构 / 约束 / 索引 / 注释，不重复规则
 -- 幂等脚本 : 全部 IF NOT EXISTS，可重复执行
@@ -202,3 +202,40 @@ CREATE INDEX IF NOT EXISTS data_detail_sync_idx ON data_detail (update_time, id)
 
 -- 旧基线曾在 source_id 列级重复定义外键；新基线只保留 data_detail_fk，这里清理已存在的旧约束
 ALTER TABLE data_detail DROP CONSTRAINT IF EXISTS data_detail_source_id_fkey;
+
+-- 独立加工只写派生结果，原文及其水位由采集端维护。
+CREATE TABLE IF NOT EXISTS processed_article (
+    id                 bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    detail_id          bigint NOT NULL UNIQUE REFERENCES data_detail(id) ON DELETE CASCADE,
+    input_update_time  timestamptz NOT NULL,
+    parser_code        text NOT NULL,
+    parser_version     int NOT NULL CHECK (parser_version > 0),
+    source_url         text NOT NULL,
+    title              text,
+    body               text,
+    status             text NOT NULL CHECK (status IN ('success', 'failed')),
+    fail_count         int NOT NULL DEFAULT 0 CHECK (fail_count >= 0),
+    next_retry_at      timestamptz,
+    last_error         text,
+    create_time        timestamptz NOT NULL DEFAULT now(),
+    update_time        timestamptz NOT NULL DEFAULT now(),
+    CHECK ((status='success' AND title IS NOT NULL AND body IS NOT NULL AND fail_count=0
+            AND next_retry_at IS NULL AND last_error IS NULL) OR
+           (status='failed' AND title IS NULL AND body IS NULL AND fail_count>0
+            AND next_retry_at IS NOT NULL AND last_error IS NOT NULL))
+);
+COMMENT ON TABLE processed_article IS '按详情保存的文章及当前加工进度';
+COMMENT ON COLUMN processed_article.id IS '加工记录主键';
+COMMENT ON COLUMN processed_article.detail_id IS '原始详情主键';
+COMMENT ON COLUMN processed_article.input_update_time IS '本次读取的详情更新时间';
+COMMENT ON COLUMN processed_article.parser_code IS '解析器编码';
+COMMENT ON COLUMN processed_article.parser_version IS '解析语义版本';
+COMMENT ON COLUMN processed_article.source_url IS '来源详情地址';
+COMMENT ON COLUMN processed_article.title IS '文章标题';
+COMMENT ON COLUMN processed_article.body IS '正文纯文本';
+COMMENT ON COLUMN processed_article.status IS '加工状态：success 成功，failed 失败';
+COMMENT ON COLUMN processed_article.fail_count IS '本输入版本连续失败次数';
+COMMENT ON COLUMN processed_article.next_retry_at IS '允许再次加工的时间';
+COMMENT ON COLUMN processed_article.last_error IS '脱敏失败原因';
+COMMENT ON COLUMN processed_article.create_time IS '首次加工时间';
+COMMENT ON COLUMN processed_article.update_time IS '最近加工时间';

@@ -1,6 +1,6 @@
 # 0002 gRPC 传输与端口拆分
 
-> 状态：已确认
+> 状态：已取代（见 [0022-node-transport.md](0022-node-transport.md)）
 > 最后更新：2026-11-04
 > 关联：[distributed.md](../10-architecture/distributed.md)
 > 影响：admin 监听配置、节点连接、部署端口

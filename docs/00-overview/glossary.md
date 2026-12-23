@@ -1,7 +1,7 @@
 # 术语表
 
 > 状态：持续更新
-> 最后更新：2026-11-09
+> 最后更新：2026-12-23
 > 数据实体语义以 [data-model.md](../10-architecture/data-model.md) 为唯一权威；本文只统一业务语言。
 
 统一用语可以减少人与 AI 之间的歧义。**代码、文档、提交信息、对话中统一使用下表术语。**
@@ -19,13 +19,13 @@
 | 平台 | parser | 驱动抓取的最小解析，隐式绑定 adapter | [crawler.md](../10-architecture/crawler.md) |
 | 平台 | 数据集 / 管线（v1） | v1 概念；v2 不建独立实体，由 `channel` + adapter 表达 | 无独立实体 |
 | 平台 | 任务包 | admin 派发给节点的一轮执行单元 | `sys_task` + `task_detail` |
-| 平台 | 节点 | 执行任务包的 crawler / process 进程 | `sys_node` |
+| 平台 | 节点 | 接收调度任务的 crawler，process 节点类型预留 | `sys_node` |
 | 数据 | 资源 / 列表条目 | 一条待抓取的资源连接 | `data_source` |
 | 数据 | 详情内容 | 一个资源产出的原始内容 | `data_detail` |
 | 数据 | 原始载荷（raw） | 未解析的原始字节，source / detail 双侧留存 | [data-model.md](../10-architecture/data-model.md) |
 | 数据 | 执行状态（exec_status） | 抓取与详情回填的执行进度；可重建、可重放 | [data-model.md](../10-architecture/data-model.md) |
 | 数据 | 数据状态（data_status） | 数据事实（如 filtered / dead / paywalled），与执行进度独立 | [data-model.md](../10-architecture/data-model.md) |
-| 数据 | 记录键（record_key） | 资源 / 内容的唯一键，格式为「渠道前缀id:sha256」；精确规则见待确认项 | [data-model.md](../10-architecture/data-model.md) |
+| 数据 | 记录键（record_key） | 资源 / 内容的唯一键，按适配器和写入模式确定 | [data-model.md](../10-architecture/data-model.md) |
 | 数据 | 写入模式（write_mode） | overwrite / skip / append 三种入库语义 | [data-model.md](../10-architecture/data-model.md) |
 | 数据 | 双键水位 | 按 `(update_time, id)` 升序增量消费，避免同一时间戳漏行 | [data-model.md](../10-architecture/data-model.md) |
 | 数据 | 保留期（retention_days） | 原始载荷必须可达的期限，按渠道声明 | [data-model.md](../10-architecture/data-model.md) |

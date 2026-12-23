@@ -22,8 +22,8 @@ const channel = {
 }
 
 /** 空目录用于区分新建和保留已有适配器两个场景。 */
-function openEditor(editor: Editor) {
-  vi.spyOn(api, 'listAdapters').mockResolvedValue([])
+function openEditor(editor: Editor, adapters: api.AdapterOption[] = []) {
+  vi.spyOn(api, 'listAdapters').mockResolvedValue(adapters)
   const write = vi.spyOn(api, 'writeConfiguration').mockResolvedValue(undefined)
   const saved = vi.fn()
   render(
@@ -135,4 +135,53 @@ it('编辑混合规则时回显原值并无损保留扩展字段', async () => {
     crawl: { ...crawl, batch_limit: 5 },
     other: [{ crawl: 'x,}' }],
   })
+})
+
+it('切换财经预设只替换采集规则，日历与扩展参数可读回并修改', async () => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const { user, write, saved } = openEditor(
+    {
+      kind: 'channel',
+      item: {
+        ...channel,
+        scheduleJson: '{"enabled":true,"cron":"0 9 * * 1-5","timezone":"Asia/Shanghai"}',
+      },
+    },
+    [
+      { code: 'web.json.list', name: 'JSON 列表', type: 'source' },
+      { code: 'web.html.list', name: 'HTML 列表', type: 'source' },
+      { code: 'web.html.detail', name: 'HTML 详情', type: 'detail' },
+    ],
+  )
+  await user.click(await screen.findByText('新浪财经滚动'))
+  expect(screen.getByLabelText('列表数组路径')).toHaveValue('$.result.data')
+  expect(screen.getByLabelText('最多页数')).toHaveValue(2)
+  expect(screen.getByText(/暂无匹配节点/)).toBeVisible()
+  await user.click(screen.getByText('每日经济新闻头条'))
+  expect(screen.getByLabelText('列表入口 URL')).toHaveValue('https://www.nbd.com.cn/columns/1161/')
+  expect(screen.getByLabelText('五段 cron')).toHaveValue('0 9 * * 1-5')
+  const zone = screen.getByLabelText('IANA 时区')
+  expect(zone).toHaveValue('Asia/Shanghai')
+  await user.clear(zone)
+  await user.type(zone, 'UTC')
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[0][0]
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  expect(change.input).toMatchObject({
+    sourceAdapter: 'web.html.list',
+    detailAdapter: 'web.html.detail',
+  })
+  expect(JSON.parse(change.input.scheduleJson)).toEqual({
+    enabled: true,
+    cron: '0 9 * * 1-5',
+    timezone: 'UTC',
+  })
+  expect(change.input.extraJson).toContain('9223372036854775807')
+  expect(JSON.parse(change.input.extraJson).crawl.detail_path).toBe('div.g-articl-text')
+  expect(JSON.parse(change.input.extraJson).crawl.page_url).toBeUndefined()
 })

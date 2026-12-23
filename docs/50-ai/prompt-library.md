@@ -1,7 +1,7 @@
 # 任务提示模板
 
 > 状态：已确认
-> 最后更新：2026-11-09
+> 最后更新：2026-12-23
 本文范围：可直接复制的任务提示模板。流程与门禁见 [change-protocol.md](change-protocol.md) 与
 [definition-of-done.md](definition-of-done.md)。
 
@@ -58,7 +58,7 @@
 要求：
 - 先确认状态机、派发 token、条件更新与重试上限，再写实现；
 - task_detail / extra 的 JSON 键名、类型与 casing 必须登记，不把临时字段写进生产；
-- proto 与生成代码在 src/k-spider-grpc/；字段仍待确认，改动前先看该项目的 Protos/scheduler.proto；
+- proto 与生成代码在 src/k-spider-grpc/；按 distributed.md 的 v1 兼容规则核对 Protos/scheduler.proto 和契约测试；
 - 补状态机、token 防覆盖、对账重派、取消检查点测试；
 - 运行 ./scripts/verify.sh 并列出未覆盖项。
 ```

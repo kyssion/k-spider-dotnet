@@ -1,7 +1,7 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-23
 
 已发现但尚未处理的问题，以及**可复现步骤、当前影响、处理方向**。
 
@@ -15,8 +15,8 @@
 
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
-| 1 | v1 过渡测试仍需保留 | v2 已有架构/契约守卫、gRPC 契约测试与 admin 核心测试，crawler 已覆盖首条渠道，process 仍未覆盖；v1 与 v2 代码脱节 | `src/k-spider-test/` 引用归档项目；`tests/k-spider-guards/` 覆盖布局与契约，`tests/k-spider-grpc-tests/` 覆盖消息 round-trip，`tests/k-spider-admin-tests/` 覆盖 admin 状态机/调度/对账/认证图；见 [testing.md](../30-guides/testing.md)「测试分层」 | crawler/process 服务测试随 M3/M4 落地后替换，v1 测试不长期双轨 |
-| 6 | 待确认事项分散在架构文档与指南 | 实现前需要逐项确认，指南类没有统一入口 | 契约 / 架构类见 [20-adr/README.md](../20-adr/README.md)「待确认」；指南类见 [30-guides/README.md](../30-guides/README.md)「指南待确认索引」 | 实现前先关闭对应模块的契约 / 架构项；指南项按索引逐项跟进 |
+| 1 | v1 过渡测试仍需保留 | 新服务已有测试，旧来源全部替代前仍有覆盖差异 | `src/k-spider-test/` 引用归档项目，当前覆盖见 [testing.md](../30-guides/testing.md)「测试分层」 | 逐项核对已迁移来源和断言，确认替代范围后再退出过渡门禁 |
+| 6 | 待确认事项分散在架构文档与指南 | 实现前需要逐项确认，指南项与架构项需要分别核对 | 契约 / 架构类见 [20-adr/README.md](../20-adr/README.md)「待确认」；指南类见 [30-guides/README.md](../30-guides/README.md)「指南待确认索引」 | 实现前先关闭对应模块的契约 / 架构项；指南项按索引逐项跟进 |
 | 7 | `src/k-spider-dotnet-old/` 归档仍在仓库 | 全仓检索、依赖扫描与新手阅读会命中历史代码 | 根 [README.md](../../README.md) 项目结构 | 新测试替换 v1 后评估移出仓库或保持只读归档 |
 
 ## 能力缺口（按 roadmap 推进）
@@ -25,13 +25,13 @@
 
 | # | 缺口 | 影响 | 方向 |
 | --- | --- | --- | --- |
-| 3 | 首条渠道可阅读原文，process 尚未落地 | 无法端到端跑通「抓取 → 处理 → 展示」 | 按 [roadmap.md](roadmap.md) 的 M2–M5 推进 |
-| 5 | 采集节点已接入，故障演练尚未覆盖全部场景 | 正常派发和写入联调见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)，多节点断线和重派仍需演练 | 按 [roadmap.md](roadmap.md) 的 M3–M5 推进，补真实 DB / 节点联调测试 |
+| 3 | 加工结果尚无展示入口 | [0010-article-batch.md](../40-specs/0010-article-batch.md) 已覆盖独立加工，控制台仍浏览原文 | 结果查询和页面另行立项，见 [process.md](../10-architecture/process.md)「待确认事项」 |
 
 ## 已处理
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 5 | 缺少多节点断线与重派演练 | 2026-12-23 在独立 PostgreSQL 与两个 TLS 调度流上验证，范围与限制见 [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」 |
 | A | 文档引用漂移只能靠人工审计 | 已加 [check-doc-references.mjs](../../scripts/check-doc-references.mjs)：链接、行内路径、链接文字、章节引用、目录链接与措辞统一由 verify 拦截 |
 | B | 同一事实在多处写成正文，副本会漂移 | 已在 [docs/README.md](../README.md)「写作原则」立「一处编写，其余引用」，并加 [check-doc-duplication.mjs](../../scripts/check-doc-duplication.mjs) 拦截精确重复行 |
 | C | 目录索引、状态块、ADR 章节、代码块语言只有约定没有守卫 | 已加 [check-doc-structure.mjs](../../scripts/check-doc-structure.mjs)，覆盖状态块/日期、目录索引、ADR 必备章节、架构骨架、标题编号与代码块语言 |
@@ -47,7 +47,7 @@
 | M | v2 前端 / CI 门禁弱于文档治理 | 已补 ESLint / Prettier / Vitest / 体积预算、CI `pnpm audit`、测试报告上传与按域并行；决策见 [0006-frontend-static-gates.md](../20-adr/0006-frontend-static-gates.md) 与 [0007-ci-parallel-jobs.md](../20-adr/0007-ci-parallel-jobs.md) |
 | N | 前端依赖审计发现已知漏洞（Vite 7.3.6 / source-map-js 1.2.1 / minimatch <11.0.1） | 已升级 Vite 7.3.7，并在 `web/pnpm-workspace.yaml` 钉 `source-map-js` / `minimatch`；`pnpm audit` 0 漏洞 |
 | O | HTTPS 推送在修改 `.github/workflows/` 时被拒绝 | 已将 `origin` 改为 SSH 并成功推送；PAT 不再保存在 `.git/config`，建议仍轮换该 PAT |
-| P | `src/k-spider-grpc/` 尚未创建 | 已创建 `src/k-spider-grpc/`（proto 草案 + 生成代码）与 `tests/k-spider-grpc-tests/`；admin / crawler 已引用；字段确认仍待 M2 |
+| P | `src/k-spider-grpc/` 尚未创建 | 项目与测试已接入解决方案，版本边界见 [0023-schedule-v1.md](../20-adr/0023-schedule-v1.md) |
 | Q | CPM 中声明了未引用的 `Npgsql` 版本 | 已确认 admin 数据访问选型：linq2db 6.5.1 + Npgsql 9.0.3（[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；admin 已补引用，`Npgsql` 不再悬空 |
 | R | 前端构建产物尚未接入 admin 托管 | admin 已实现 `wwwroot` 静态托管、静态资源缓存与 SPA fallback；`build-web.sh` 继续复制产物。同源页面 E2E 仍随 M5 页面落地补齐 |
 | S | 重派/放弃 SQL 状态集合缺 `running`，死节点上的 running 任务永远无法重派或放弃，渠道互斥被永久占住 | 状态机与 [distributed.md](../10-architecture/distributed.md)「重派与取消」允许探测判死后 running → pushing / abandoned，但 `PostgresTaskRepository` 两处条件更新的 WHERE 只覆盖 pushing / push_failed / run_failed / pushed；Fake 仓储不检查状态导致单元测试掩盖漂移。已把 SQL 状态集合改为从 `AdminTaskStatus` 枚举派生（与状态机同源），Fake 镜像条件更新与 extra 合并语义；补 4 条离线回归用例（先红后绿）与 2 条 running 重派/放弃 Live 用例；Live 已于 2026-12-15 在开发库（真实 PostgreSQL）执行通过 2/2 |

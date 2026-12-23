@@ -50,7 +50,7 @@ public sealed class ConfigurationService(IChannelRepository channels)
         }
         catch (JsonException)
         {
-            return Invalid("请检查调度间隔、扩展参数 JSON 及采集规则的字段名称和类型");
+            return Invalid("请检查调度规则、扩展参数 JSON 及采集规则的字段名称和类型");
         }
 
         var previous = id is null ? null : await channels.GetAsync(id.Value, cancellationToken);

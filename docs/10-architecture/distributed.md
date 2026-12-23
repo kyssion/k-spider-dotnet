@@ -1,16 +1,16 @@
 # k-spider 分布式架构方案
 
 > 状态：持续更新
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 
 本文定义 `sys_node` / `sys_task` 语义、状态机、调度、对账、取消与故障边界；物理结构以
 [002_sys_tables.sql](../../db/002_sys_tables.sql) 为唯一权威。业务表、平台架构与认证见本文「相关文档」。
 
 ## 定位与职责
 
-admin 是中央调度器与集群维护工具，crawler 是执行节点。admin 读 `channel.schedule` 规划渠道轮任务包并按执行能力和负载派发；crawler 只执行收到的任务包，不自行发现渠道、不自行定时。调度现场全在库（`sys_node` / `sys_task`），admin 重启后靠节点重连与对账恢复。
+admin 是中央调度器与集群维护工具，crawler 是执行节点。admin 读 `channel.schedule` 规划渠道轮任务包并按执行能力和负载派发；crawler 只执行收到的任务包，不自行发现渠道、不自行定时。任务状态持久化在 `sys_task`。admin 重启后靠节点重连与对账恢复。
 
-设计取舍：admin 单机 + 自动重启优先于主从；节点即牲口，无本地持久状态，随时可杀可换；不做优雅下线（draining），异常退出靠任务重派收敛。process 将来以 `node_type='process'` 接入同一套节点与任务机制。
+设计取舍：admin 单机 + 自动重启优先于主从；节点不保留本地持久状态，可以替换；不做优雅下线（draining），异常退出靠任务重派收敛。process 节点类型仅预留，当前执行形态见 [process.md](process.md)。
 
 ## 结构与约定
 
@@ -21,7 +21,7 @@ admin 是中央调度器与集群维护工具，crawler 是执行节点。admin 
 | 身份 | `node_id` = 节点启动时生成的 uuid，**不持久化**；节点重启即新身份。代价（重启引发在跑任务重派 churn、无法关联“同一台机器”）已确认接受 |
 | 注册 | 节点启动后主动向 admin 发起 gRPC `Connect` 双向流；admin 以流绑定 `node_id`，`INSERT ... ON CONFLICT (node_id) DO UPDATE` 完成注册与复活 |
 | 心跳 | 走 gRPC 流上 heartbeat（10s），携带负载快照（在跑任务数）；admin 内存维护 `last_seen`，超时判死；**心跳不写库** |
-| 事实源 | **admin 内存为准，sys_node 是镜像**（后台展示用）；admin 重启后花名册短暂空窗，节点重连与心跳数秒内自动回满 |
+| 事实源 | **admin 内存为准，sys_node 是镜像**（后台展示用）；admin 重启后花名册短暂空窗，节点重新注册后恢复在线 |
 | 状态 | 只有 `online`（运行中）/ `offline`（已下线）；offline 是删除前的短暂墓碑态（防瞬时抖动误删），admin 随后清删行 |
 | device | jsonb 硬件信息（ipv4/ipv6/host/mac/cpu 核数/内存/磁盘/带宽等），节点自报、尽力提供、可空——仅展示与容量评估，**不作调度依据**（mac/带宽在云与容器环境常不可得，调度依赖的数据必须可靠） |
 | ip / port | 仅展示/诊断（可由连接远端地址或节点自报填充）；**不作调度依据**——gRPC 由节点主动连 admin，节点不监听入站端口 |
@@ -44,12 +44,12 @@ admin 写推送系 / 取消 / 重派，节点写运行系与终态：
 |---|---|---|
 | `pushing` 推送中 | admin | 任务已落库，正在推送 |
 | `push_failed` 推送失败 | admin | 推送未送达（重试或改派） |
-| `pushed` 推送成功 | admin | 节点已收到，待节点接手 |
+| `pushed` 推送成功 | admin | 已写入下行流，等待节点接手 |
 | `running` 运行中 | 节点 | 执行中；每批回报进度，touch `update_time` |
 | `run_failed` 运行失败 | 节点 | 本轮执行失败，待 admin 重派 |
 | `success` 运行成功 | 节点 | **终态** |
 | `abandoned` 失败放弃 | admin | **终态**：重派达上限（`fail_count`） |
-| `cancelled` 已取消 | admin | **终态**：渠道暂停 / 人工取消 |
+| `cancelled` 已取消 | admin | **终态**：取消任务。暂停渠道不隐式取消任务 |
 
 ### 防竞态写入
 
@@ -58,6 +58,7 @@ admin 写推送系 / 取消 / 重派，节点写运行系与终态：
 ```sql
 UPDATE sys_task SET status='success', ...
 WHERE id=@task
+  AND node_id=@node
   AND status='running'
   AND extra->>'dispatch_token' = @token;
 -- 影响行数 0 → 状态或派发代次已变（取消/重派），放弃写入
@@ -69,7 +70,15 @@ WHERE id=@task
 
 ### 注册与心跳
 
-节点启动 → `Connect` 双向流 → admin 绑定 `node_id` 并注册/复活 → 节点每 10s 发 heartbeat（携带在跑任务数）→ admin 内存更新 `last_seen`。心跳超时判死，`sys_node` 置 offline 墓碑后清删。
+注册、心跳与节点标识见本文「节点模型」。断流立即从在线目录移除，名下任务等待对账。保持连接却超过心跳期限时，先复核最后活跃时间，确认失联后关闭旧流并检查其非终态任务。
+
+### 渠道调度
+
+`channel.schedule` 使用 JSON 对象。省略布尔键 `enabled` 视为关闭。启用时必须选择一种模式，拒绝未知键、重复键、混用及不合法的停用配置。
+
+- `interval_seconds` 为正整数秒。无历史时立即执行，此后从上次建单时间计算。
+- `cron` 与 `timezone` 必须成对提供，分别最多 256 和 255 个字符。时区使用系统可解析的 IANA 标识或 UTC。五段依次为分、时、日、月、星期，取值分别为 0–59、0–23、1–31、1–12、0–7（0 和 7 均为周日）。支持数字、星号、逗号列表、升序闭区间及星号或区间上的正步长，步长上限为该字段的取值总数。日与星期均受限时任一匹配即可。
+- 用数据库时间判断到期，从渠道最近更新所在分钟开始，排除已经建单的分钟。错过多个触发点合并为一轮。夏令时跳过不存在的本地分钟，回拨重复分钟只认第一次。恢复依赖保留期内的任务历史。前端展示时区不参与计算。
 
 ### 派发
 
@@ -85,7 +94,7 @@ admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任�
 
 admin 周期扫描非终态任务，统一判据：`status` 非终态 AND `update_time < now() - 无活动超时`。节点跑批时每批回报进度 touch `update_time`，因此一个索引扫描同时覆盖“节点死了”与“任务卡死了”，健康长任务不会误杀。
 
-探测失败 ≠ 执行失败：对超时任务先在流上发 `probe_request`（单次探测 5s 超时、按请求关联应答，不是给整条长连接设 deadline），重试 3 次 / 持续 30s 仍不可达才判死重派，防网络抖动把正在跑的任务重发导致双跑。
+探测失败 ≠ 执行失败：对超时任务先在流上发 `probe_request`（单次探测 5s 超时、按节点和请求关联应答，不是给整条长连接设 deadline），按配置尝试探测，全部失败才进入重派判定，防网络抖动把正在跑的任务重发导致双跑。
 
 ### 重派与取消
 
@@ -103,10 +112,10 @@ admin 周期扫描非终态任务，统一判据：`status` 非终态 AND `updat
 
 | 场景 | 行为 |
 |---|---|
-| admin 宕机 | 节点继续跑已领任务（状态直写 PG），新任务停发；admin 重启后节点重连、从 `sys_node` / `sys_task` 恢复现场 |
+| admin 宕机 | 节点继续执行已领任务并写库，新任务停发。重启后从任务表恢复互斥与建单时间，在线列表等待重新注册 |
 | 节点宕机 | gRPC 流断开 / 心跳超时判死 → `sys_node` 置 offline 墓碑后清删；名下非终态任务由对账重派 |
-| 网络抖动 | 流自动重连；探测 K/T 内不判死，不产生双跑 |
-| 推送丢失 | 流断开导致 `task_dispatch` 未送达，任务停在 `pushing` / `push_failed`；对账超时后重派，或节点重连后由对账补推 |
+| 网络抖动 | 流自动重连。旧执行可能仍在进行，数据库按任务归属和派发代次拒绝过期写入 |
+| 推送丢失 | 流断开导致 `task_dispatch` 未送达，任务停在 `pushing` / `push_failed`；超时后对账，自动重派选择其他兼容节点 |
 
 ### 任务表治理
 
@@ -120,11 +129,10 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 ### gRPC 双向流
 
-- HTTP/2 长连接：节点启动后主动 `Connect` 到 admin，连接存活即节点存活；**节点零入站端口**，admin 不需要直连节点；
-- 契约项目：proto 与生成代码在 `src/k-spider-grpc/`，admin / crawler 共同引用；proto 草案见该项目的
-  `Protos/scheduler.proto`，字段仍待确认；项目入口见 [k-spider-grpc/README.md](../../src/k-spider-grpc/README.md)；
-  决策见 [0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)；
-  `task_detail` 以 JSON 字符串原样传递，各服务不共享实体项目；
+- HTTP/2 长连接：节点启动后主动 `Connect` 到 admin，按注册连接和心跳判定在线；**节点零入站端口**，admin 不需要直连节点；
+- [0023-schedule-v1.md](../20-adr/0023-schedule-v1.md) 固定 v1。消息、字段号和 oneof 以 [scheduler.proto](../../src/k-spider-grpc/Protos/scheduler.proto) 为准。仅允许向后兼容的新增字段，不复用编号。任务 ID 是十进制字符串，节点 ID 为非空 UUID。首帧必须是注册，确认前不接单。无效注册返回 InvalidArgument，认证失败返回 Unauthenticated，断线按重连流程处理。
+- 每端单写，单消息上限 4 MiB。节点上行队列最多 128 条，拥塞时等待可写，终态通知可丢失，由数据库复核补偿。探测回复只接受目标节点的当前连接。
+- 任务包以 snake_case JSON 传输。渠道列表轮要求正整数 `channel_id`、`batch_limit`，`round_type=list`，执行快照见本文「渠道任务执行配置」。`extra` 使用非空字符串 `dispatch_token`、非负整数 `fail_count`，可选 `last_error` 和各迁移的 `*_at` 时间，保留未知扩展。
 - 上行：`register` / `heartbeat`（10s，负载快照）/ `task_result`（终态唤醒）/ `probe_reply`；
 - 下行：`register_ack` / `task_dispatch` / `task_cancel` / `probe_request`；
 - 每连接写操作加锁序列化下行；节点断线后指数退避重连（1/2/5/10/30s），重连成功即重新绑定 `node_id`。
@@ -135,7 +143,7 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 ### 节点适配器能力
 
-按 [0016-adapter-registry.md](../20-adr/0016-adapter-registry.md) 扩展 Register，其他草案范围维持原状。第 4 字段 `adapter_capabilities` 为可选消息，包含第 1 字段 `repeated string codes`。省略表示未报告，显式空消息表示没有适配器。只接受 crawler 声明，重复、空白或带首尾空白的编码返回 InvalidArgument。编码按大小写精确匹配。
+按 [0016-adapter-registry.md](../20-adr/0016-adapter-registry.md) 扩展 Register。第 4 字段 `adapter_capabilities` 为可选消息，包含第 1 字段 `repeated string codes`。省略表示未报告，显式空消息表示没有适配器。只接受 crawler 声明，重复、空白或带首尾空白的编码返回 InvalidArgument。编码按大小写精确匹配。
 
 能力仅存于当前连接，重连整份替换，下线即失效。只统计 admin 内存中在线的 crawler。存在匹配即显示支持节点；没有匹配时分别区分零在线、仍有节点未报告、所有节点均已报告且不支持。能力不写入节点表。依据 [0018-channel-execution.md](../20-adr/0018-channel-execution.md)，AdapterCapabilities 增加第 2 字段 `uint32 execution_version` 与第 3 字段 `repeated string allowed_hosts`。版本 0 表示不能读取新任务快照。
 
@@ -147,43 +155,35 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 ### 监听端点
 
-REST 管理 API 与 gRPC 使用**分离的监听端点**：REST 走 HTTP/1.1，gRPC 端点只承载 HTTP/2。明文单端口 `Http1AndHttp2` 无法同时协商 h2c gRPC，不能作为实现方案；内网 gRPC 默认 h2c 明文，TLS 按端点预留。
+[0022-node-transport.md](../20-adr/0022-node-transport.md) 要求管理端仅在回环 HTTP/1.1 监听。节点 HTTP/2 端口只允许调度流，隔离 REST 和静态文件。仅回环允许无凭据 h2c。非回环必须配置 TLS 证书和共享部署令牌，客户端校验证书链和主机名。令牌为 32–128 位 ASCII 字母、数字、下划线或短横线，随每次连接的 Authorization Bearer 元数据发送，校验先于注册。TLS 配置缺失或不配套时拒绝启动。配置键分见 [admin.md](admin.md)「配置」和 [crawler.md](crawler.md)「配置」。
 
 ### 数据表
 
-`sys_node` / `sys_task` 的物理结构见 [002_sys_tables.sql](../../db/002_sys_tables.sql)；语义与状态机以本文为准。节点直写数据库，数据库凭证与节点认证属于同一信任边界。
+`sys_node` / `sys_task` 的物理结构见 [002_sys_tables.sql](../../db/002_sys_tables.sql)；语义与状态机以本文为准。节点直接访问数据库，调度令牌不得复用数据库凭证。
 
 ## 配置
 
 - 对账参数：探测重试 K/T、无活动超时、对账周期、重派上限是 admin 循环级参数，走 admin 配置；运行上限可按渠道 / 任务类型覆盖，派发时算好快照进 `task_detail`。**不放 `sys_task.extra`**——每行复制循环参数既冗余又改不动；
-- `channel.schedule`：admin 读取的渠道调度配置；JSON 键、类型、时区与错过轮次语义尚未定稿，实现前确认；
 - 任务表保留天数（默认 7 天）走 admin 配置；
 - 全局限速数值归 crawler 抓取配置（源/渠道级令牌桶），不在 admin 调度层，避免两处限流口径。
 
 ## 测试与守门
 
 - 状态机、派发 token、条件更新、对账重派、取消检查点必须有测试；admin 侧已在 `tests/k-spider-admin-tests/` 覆盖状态机、同渠道互斥、任务生命周期与对账重派/放弃；
-- gRPC 契约消息 round-trip 已在 `tests/k-spider-grpc-tests/`；字段定稿后补字段 / 错误码 / 流控契约测试；
-- admin 的 gRPC 服务端消息处理与节点联调仍待补测试；真实 DB 条件更新已由 `tests/k-spider-admin-tests/Live/` 覆盖 pushing / 取消、running 重派 / 放弃与手动重试的并发竞争（手动执行，不进入默认门禁）；
-- `task_detail` / `extra` JSON 契约测试在键名与 casing 定稿后补齐；admin 当前使用的键见 [admin.md](admin.md)「数据与接口」；
-- 节点认证与端口拆分属于部署验收项；
+- 协议、故障演练与数据库回归的边界见 [testing.md](../30-guides/testing.md)。节点接入与日历调度分别按 [0011-node-access.md](../40-specs/0011-node-access.md) 和 [0012-calendar-schedule.md](../40-specs/0012-calendar-schedule.md) 验收。
 - 文档与 DDL 的引用检查见 [testing.md](../30-guides/testing.md)「测试分层」。
 
 ## 待确认事项
 
 | 事项 | 说明 |
 |---|---|
-| proto 契约 | 草案见 `src/k-spider-grpc/Protos/scheduler.proto`；消息字段、错误码与流控仍待确认 |
-| `task_detail` / `extra` JSON 契约 | 键名、类型、枚举与 casing；`dispatch_token` 键名先随 proto 定稿 |
-| 端口号与 TLS 配置 | 具体监听端口号、证书/密钥来源；协议分离已由 ADR 0002 确认 |
-| 节点认证 | mTLS / 共享 token / 网络隔离的选型（实现前确认） |
 | 同渠道互斥持久化 | `channel_id` 在 `task_detail` JSONB 中；恢复映射需解析 JSONB，是否提升为独立列并加索引（实现时定） |
-| 对账参数默认值 | K/T、无活动超时、对账周期、重派上限（admin 配置落地时定） |
+| 生产环境对账参数 | 根据实测负载调优，默认值见 [admin.md](admin.md)「配置」 |
 
 ## 相关文档
 
 - [system-overview.md](system-overview.md)、[data-model.md](data-model.md)、[auth.md](auth.md)：相邻契约；
 - [admin.md](admin.md)：调度与对账的实现落点；
 - [002_sys_tables.sql](../../db/002_sys_tables.sql)：系统设施表物理结构；
-- [0002-grpc-transport.md](../20-adr/0002-grpc-transport.md)：传输与端口拆分决策；
+- [0022-node-transport.md](../20-adr/0022-node-transport.md)：传输与端口拆分决策；
 - [0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)：共享契约项目与生成代码。

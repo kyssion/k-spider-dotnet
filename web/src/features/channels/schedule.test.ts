@@ -26,3 +26,9 @@ describe('scheduleSummary', () => {
     expect(scheduleSummary('not-json')).toBe('无效 JSON')
   })
 })
+
+it('日历摘要原样保留表达式和时区', () => {
+  expect(scheduleSummary('{"enabled":true,"cron":"0 9 * * 1-5","timezone":"Asia/Shanghai"}')).toBe(
+    '0 9 * * 1-5 · Asia/Shanghai',
+  )
+})

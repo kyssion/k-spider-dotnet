@@ -1,7 +1,7 @@
 # k-spider-admin 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 
 本文定义 admin 服务的实现结构、调度/对账落点、REST/gRPC 与前端托管；调度语义与业务数据语义分别以
 [distributed.md](distributed.md)、[data-model.md](data-model.md) 为准。模块状态以根
@@ -35,9 +35,9 @@ k-spider-admin/
 依赖方向：
 
 - `Hosting` 依赖所有模块；`Common` 不依赖业务模块。
-- `Scheduler`、`Reconciliation`、`Grpc` 只依赖 `Tasks/Abstractions` 的节点/探测接口，不互相直接引用。
+- `Scheduler`、`Reconciliation`、`Grpc` 通过 `Tasks/Abstractions` 访问节点与探测能力，对账还复用调度模块的选点与渠道互斥。
 - API 只调用 `Tasks`、`Scheduler` 与查询服务；所有数据库访问收敛在 `Repository`。
-- 后台循环与仓储均按无状态单例注册；每次数据库操作创建独立连接，不持有跨轮次状态。
+- 后台循环和仓储按单例注册，数据库连接按操作创建。调度缓存、互斥映射和在线连接保留在进程内。
 - 任务状态迁移只允许经过 `Tasks/AdminTaskService`；端点、对账与 gRPC 不直接拼状态更新。
 
 节点连接注册表是**在线判定事实源**，`sys_node` 是镜像；`sys_task` 是任务状态事实源。节点直写 `running` /
@@ -55,9 +55,7 @@ k-spider-admin/
 
 ### 调度
 
-`SchedulerLoop` 周期读取 active 渠道，解析 `channel.schedule`（当前实现只支持 `enabled` + `interval_seconds`，
-未知键失败），按最近运行时间判断到期；按 [distributed.md](distributed.md)「渠道任务执行配置」选择在线 crawler 节点后创建 `sys_task`（`pushing` + 新 token）并下发
-`task_dispatch`。下发成功置 `pushed`，失败置 `push_failed`；同渠道互斥由内存 guard 承担，启动时从非终态任务恢复。到期时若互斥仍被占用，复核原任务是否已终结或已被终态清理，补偿断线丢失的完成通知。
+调度循环按 [distributed.md](distributed.md)「渠道调度」「渠道任务执行配置」规划 active 渠道。到期时复核已有任务是否终结或已被清理，补偿完成通知丢失。
 
 ### 对账与节点判死
 
@@ -69,14 +67,12 @@ k-spider-admin/
 
 ### gRPC 节点通道
 
-`Connect` 首条消息必须是 `register`；校验 `node_type`（crawler/process）后注册连接并 `UpsertOnline` `sys_node`，
-返回 `register_ack`。心跳只更新内存快照；`task_result` 只用于校验与唤醒，admin 不替节点写终态；`probe_reply`
-按 `request_id` 唤醒探测等待。下行写入按连接串行化并设发送超时。
+`SchedulerGrpcService` 依据 [distributed.md](distributed.md)「gRPC 双向流」校验凭据与首帧。写入在线镜像、发出确认帧后才将连接发布给调度器。`NodeLifecycle` 协调同一节点的重连、超时判死与离线写入，旧流退出时不能注销替代连接。探测按节点与请求编号共同匹配。
 
 ### REST 管理 API
 
 REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查；各组实现状态见本文「REST 端点状态」。
-用户系统暂缓期间全部端点匿名可访问（ADR 0014），无会话与 CSRF；安全响应头与统一异常边界保留。
+用户系统暂缓期间管理页面与 REST 匿名可访问（ADR 0014），无会话与 CSRF；安全响应头与统一异常边界保留。
 
 ### 前端托管
 
@@ -85,11 +81,10 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 
 ## 数据与接口
 
-- 读取 `channel` / `channel_category` 生成调度任务；读写 `sys_node` / `sys_task` 维护节点与任务状态；
+- 从 `channel` 生成调度任务，分类仅用于组织和筛选；读写 `sys_node` / `sys_task` 维护节点与任务状态；
 - 用户系统暂缓期间不读写 `sys_user`（ADR 0014）；未来认证设计见 [auth.md](auth.md)；
 - 业务数据查询按 web 首期需求与 [data-model.md](data-model.md) 的语义设计，不在 admin 另建一套数据定义；
-- `task_detail` / `extra` 当前使用 snake_case 约定键：`channel_id`、`round_type`、`batch_limit`、`dispatch_token`、
-  `fail_count`、`last_error`；完整 JSON 契约仍以 [distributed.md](distributed.md)「待确认事项」为准；
+- 任务包与扩展键见 [distributed.md](distributed.md)「gRPC 双向流」。
 - 数据访问选型与边界见 [0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)。
 
 ### REST 端点状态
@@ -118,7 +113,7 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 
 [0015-channel-configuration-and-reading.md](../20-adr/0015-channel-configuration-and-reading.md) 扩展既有查询与启停。以下路径以 `/api` 为前缀，沿用匿名边界，仅在隔离环境开放。
 
-- `GET /crawler-adapters` 返回目录数组（code、name、type）；列表选 source，详情选 detail 或与列表同码。原有未登记编码允许原位保留。
+- `GET /crawler-adapters` 返回目录数组（code、name、type、description）；列表选 source，详情选 detail 或与列表同码。原有未登记编码允许原位保留。
 - `/channel-categories` 与 `/channels` 集合 POST 新增，成员 `/{id}` PUT 完整更新、DELETE 删除。新增返回 201 和 `{id}`，其他写入成功返回 204。两个集合都支持 GET，分类返回树节点数组，渠道返回分页。GET `/{id}` 按主键读取单项。
 - 分类输入 parentId（根为 null）、name（非空单段）、sortNo（整数）、status（active / disabled）。服务端接管 path，新建或改名取名称为路径段，移动沿用原段，事务内更新后代路径。分类状态仅作组织标记。只删无子分类且无渠道的分类。
 - 渠道输入 categoryId、channelName、sourceAdapter、detailAdapter、writeMode、retentionDays、status、scheduleJson、extraJson，字段与查询同名，JSON 均为对象文本。调度沿用本文「调度」，扩展参数中的凭据仅允许引用，采集规则不得含密钥。新建为 active / paused，退役经 PUT 设置 retired，不能重新编辑。只删无资源、无现存任务引用的渠道。既有暂停、恢复与编辑退役互斥。
@@ -129,7 +124,10 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
 | `Database:ConnectionString` | 空 | PostgreSQL 连接串，部署方注入 |
-| `Admin:Endpoints:BindAddress` | `127.0.0.1` | REST/gRPC 绑定地址；生产按部署调整 |
+| `Admin:Endpoints:BindAddress` | `127.0.0.1` | 管理端绑定地址，必须为回环 IP |
+| `Admin:Endpoints:GrpcBindAddress` | 沿用回环地址 | 节点专用绑定 IP |
+| `Admin:Grpc:CertificatePath`、`Admin:Grpc:CertificatePassword` | 空 | 服务端 PFX 文件与可选密码 |
+| `Admin:Grpc:NodeToken` | 空 | 由部署方注入，传输规则见 [distributed.md](distributed.md)「监听端点」 |
 | `Admin:Endpoints:RestPort` | `5094` | REST HTTP/1.1 端口 |
 | `Admin:Endpoints:GrpcPort` | `5095` | gRPC HTTP/2 端口 |
 | `Admin:Scheduler:TickSeconds` | `5` | 调度循环周期 |
@@ -138,13 +136,13 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 | `Admin:Grpc:SendTimeoutSeconds` | `5` | 下行写入超时 |
 | `Admin:Grpc:ProbeTimeoutSeconds` | `5` | 单次探测超时 |
 
-全部支持 `K_SPIDER__` 前缀环境变量覆盖；优先级见 [AGENTS.md](../../AGENTS.md)。用户系统移除后无认证配置键（ADR 0014）。
+全部支持 `K_SPIDER__` 前缀环境变量覆盖；优先级见 [AGENTS.md](../../AGENTS.md)。用户系统移除后无用户认证配置键（ADR 0014）。
 
 ## 测试与守门
 
 - admin 核心测试在 `tests/k-spider-admin-tests/`：状态机、schedule 解析、同渠道互斥、任务生命周期、对账重派/
   放弃、节点选择、总览/原始数据查询映射与 DI 图解析；渠道启停命令、安全头与异常边界另有进程内真实
-  HTTP 管道的行为测试（Kestrel 临时端口 + 内存仓储，离线）；认证行为测试随用户系统移除（ADR 0014）；
+  HTTP 管道的行为测试（Kestrel 临时端口 + 内存仓储，离线）；用户认证测试随用户系统移除（ADR 0014）；
 - v2 架构/契约守卫在 `tests/k-spider-guards/`；gRPC 消息 round-trip 在 `tests/k-spider-grpc-tests/`；
 - 真实 PostgreSQL 的 repository 读写用例在 `tests/k-spider-admin-tests/Live/`，带 `TestCategory=Live`，
   需注入 `K_SPIDER_LIVE_DB` 手动执行，不进入默认门禁；
@@ -152,11 +150,7 @@ REST 端点覆盖渠道、任务、节点、总览、原始数据与健康检查
 
 ## 待确认事项
 
-- proto 字段、错误码与流控仍按 [distributed.md](distributed.md)「待确认事项」执行；
-- `task_detail` / `extra` 的完整 JSON 契约与 casing 仍需随 proto 定稿；
-- `channel.schedule` 的 cron、时区与错过轮次语义；当前只实现 interval；
 - 同渠道互斥持久化：继续解析 `task_detail` JSONB，还是把 `channel_id` 提升为独立列并加索引；
-- 节点认证、端口与 TLS 配置；
 - 部署方式、systemd 托管、日志与回滚方案。
 
 ## 相关文档

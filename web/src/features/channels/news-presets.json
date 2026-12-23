@@ -1,0 +1,30 @@
+{
+    "sina": {
+        "name": "新浪财经滚动",
+        "source": "web.json.list",
+        "detail": "web.html.detail",
+        "rule": {
+            "list_url": "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=50&page=1",
+            "page_url": "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=50&page={page}",
+            "max_pages": 2,
+            "item_path": "$.result.data",
+            "link_path": "url",
+            "detail_host": "finance.sina.com.cn",
+            "detail_path": "#artibody",
+            "batch_limit": 1
+        }
+    },
+    "nbd": {
+        "name": "每日经济新闻头条",
+        "source": "web.html.list",
+        "detail": "web.html.detail",
+        "rule": {
+            "list_url": "https://www.nbd.com.cn/columns/1161/",
+            "item_path": "ul.u-news-list li.u-news-title",
+            "link_path": "a.news-title-a",
+            "link_attribute": "href",
+            "detail_path": "div.g-articl-text",
+            "batch_limit": 1
+        }
+    }
+}

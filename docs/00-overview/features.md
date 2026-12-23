@@ -1,7 +1,7 @@
 # 功能与数据源清单
 
 > 状态：持续更新
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 
 k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 / 现状 / 缺口"，不定义规则与机制；规则分别以 [data-model.md](../10-architecture/data-model.md)、[crawler.md](../10-architecture/crawler.md)、[distributed.md](../10-architecture/distributed.md)、[auth.md](../10-architecture/auth.md) 为准。
 
@@ -11,7 +11,7 @@ k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 
 
 ### 数据源清单
 
-v2 的首条渠道为 [0007-stats-channel.md](../40-specs/0007-stats-channel.md) 中的国家统计局最新发布。下表是 v1 已实现过的源，v2 按适配器逐步迁移。
+v2 的首条渠道为国家统计局最新发布，见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。新浪财经滚动和每日经济新闻头条预设见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。下表只列 v1 曾实现的源。
 
 | 源 | 内容域 | 数据形态 | 管线表达 |
 |---|---|---|---|
@@ -47,8 +47,12 @@ v1 源知识与夹具登记见 [TestData/README.md](../../src/k-spider-test/Test
 
 ## 存储能力
 
-- 业务表与写入规则：crawler_adapter + channel_category / channel / data_source / data_detail；完整定义见 [data-model.md](../10-architecture/data-model.md)；
+- 采集原文、加工结果与写入规则见 [data-model.md](../10-architecture/data-model.md)。
 - 存储能力：原始载荷双侧留存、write_mode 三模式、retention_days 保留期、双键水位；规则见 [data-model.md](../10-architecture/data-model.md)，实现见 [crawler.md](../10-architecture/crawler.md)「数据访问」。
+
+## 数据加工
+
+当前可在独立命令中加工文章、重试失败项和按范围重放，验收见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
 
 ## 分析功能
 
@@ -75,7 +79,7 @@ v1 曾有总览 / 新闻 / 快讯 / 分析 / 任务 / 重放页面；前端代�
 - 任务控制：手动触发、取消、失败重试（[0009-task-retry.md](../40-specs/0009-task-retry.md)）；渠道暂停/恢复经 admin 调度接口受理（任务状态在 `sys_task`，见 [distributed.md](../10-architecture/distributed.md)）；
 - 派生表管理：定义/血缘/刷新触发（依赖分析层）；
 - 分析看板：视图驱动的图表（依赖分析层）；
-- 数据重放：按原始响应重跑解析（依赖 process，引擎能力而非一次性工具）。
+- 数据重放页面属于后续目标，当前入口见本文「数据加工」。
 
 首期页面规格见 [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md)、
 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md)、

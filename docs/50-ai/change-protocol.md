@@ -1,7 +1,7 @@
 # 变更协议
 
 > 状态：已确认
-> 最后更新：2026-11-09
+> 最后更新：2026-12-23
 本文范围：变更分类、所需产物、强制顺序、文档同步矩阵、验证与回滚。红线与代码约定见 [AGENTS.md](../../AGENTS.md)。
 
 ## 为什么需要它
@@ -80,7 +80,8 @@ ADR 正文修改目前靠评审与 [definition-of-done.md](definition-of-done.md
 | 新增/修改系统设施表 | [distributed.md](../10-architecture/distributed.md) 与 `db/002_sys_tables.sql` |
 | 新增/修改认证行为或表 | [auth.md](../10-architecture/auth.md) 与 `db/003_auth_tables.sql` |
 | 新增/修改调度、任务、节点 | [distributed.md](../10-architecture/distributed.md) |
-| 新增/修改 gRPC 契约或 proto | [distributed.md](../10-architecture/distributed.md)、[0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md) 与 `tests/k-spider-grpc-tests/` |
+| 新增/修改 gRPC 契约或 proto | [distributed.md](../10-architecture/distributed.md)、必要时追加 ADR（v1 依据 [0023-schedule-v1.md](../20-adr/0023-schedule-v1.md)）与 `tests/k-spider-grpc-tests/` |
+| 修改文章解析、增量或重放 | [process.md](../10-architecture/process.md)，输出变更同时遵循业务表约定 |
 | 新增/修改 crawler 分层、适配器、反爬 | [crawler.md](../10-architecture/crawler.md) |
 | 新增/修改 admin 实现或 REST API | [admin.md](../10-architecture/admin.md)；契约细节按主题指向 distributed/auth |
 | 新增/修改 web 页面或前端约定 | [web.md](../10-architecture/web.md) |

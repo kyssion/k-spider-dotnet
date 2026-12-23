@@ -1,0 +1,65 @@
+using System.Text;
+using HtmlAgilityPack;
+
+namespace KSpider.Process;
+
+/// <summary>按详情实际来源选择正文容器，避免依赖当前渠道配置或 crawler 实体。</summary>
+internal sealed record ArticleParser(string Host, string Code, int Version, string BodyPath)
+{
+    internal static readonly ArticleParser[] All =
+    [
+        new("www.stats.gov.cn", "stats.zxfb", 1, "//*[contains(concat(' ', normalize-space(@class), ' '), ' trs_editor_view ')]"),
+        new("finance.sina.com.cn", "sina.finance", 1, "//*[@id='artibody']"),
+        new("www.nbd.com.cn", "nbd.news", 1, "//*[contains(concat(' ', normalize-space(@class), ' '), ' g-articl-text ')]"),
+    ];
+
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+
+    /// <summary>只读取可见文本，缺少标题或正文时不得把整个导航页当作文章。</summary>
+    internal (string Title, string Body)? Parse(byte[] raw)
+    {
+        var document = new HtmlDocument();
+        try
+        {
+            document.LoadHtml(Utf8.GetString(raw));
+        }
+        catch (DecoderFallbackException)
+        {
+            return null;
+        }
+        var root = document.DocumentNode;
+        var title = Text(root.SelectSingleNode("//h1"));
+        // 统计局标题由脚本渲染。只读页面自带的元数据，不执行脚本。
+        if (title.Length == 0)
+        {
+            var meta = root.SelectSingleNode("//meta[@name='ArticleTitle']");
+            title = HtmlEntity.DeEntitize(meta?.GetAttributeValue("content", "") ?? "").Trim();
+        }
+        var body = Text(root.SelectSingleNode(BodyPath));
+        return title.Length > 0 && body.Length > 0 && !title.Contains('\0') && !body.Contains('\0')
+            ? (title, body) : null;
+    }
+
+    private static string Text(HtmlNode? element)
+    {
+        if (element is null)
+        {
+            return string.Empty;
+        }
+        // 块级换行保留段落，行内标签不割裂文字。
+        var output = new StringBuilder();
+        foreach (var node in element.Descendants())
+        {
+            if (node.NodeType == HtmlNodeType.Text &&
+                !node.Ancestors().Any(a => a.Name is "script" or "style" or "noscript" or "template"))
+            {
+                output.Append(HtmlEntity.DeEntitize(node.InnerText));
+            }
+            else if (node.Name is "p" or "br" or "div" or "li" or "tr" or "td" or "th")
+            {
+                output.AppendLine();
+            }
+        }
+        return string.Join('\n', output.ToString().Split(['\n', '\r'], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+    }
+}

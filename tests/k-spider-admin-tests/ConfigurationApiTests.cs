@@ -53,6 +53,8 @@ public sealed class ConfigurationApiTests
         {
             input with { SourceAdapter = "unknown" }, input with { DetailAdapter = "bad" },
             input with { RetentionDays = 0 }, input with { ExtraJson = "[]" },
+            input with { ScheduleJson = """{"enabled":true,"cron":"0 9 * * 1-5","timezone":"Mars/Test"}""" },
+            input with { ScheduleJson = """{"enabled":true,"cron":"0 9 * * 1-5","timezone":"UTC","interval_seconds":30}""" },
             input with { ScheduleJson = """{"enabled":true}""" }, input with { Status = "retired" },
         })
         {
@@ -67,6 +69,11 @@ public sealed class ConfigurationApiTests
             input with { ChannelName = "实时", RetentionDays = 30 })).StatusCode);
         Assert.AreEqual(30, app.Channels.Channels.Single().RetentionDays);
         Assert.AreEqual("实时", app.Channels.Channels.Single().ChannelName);
+        var calendar = input with { ScheduleJson = """{"enabled":true,"cron":"0 9 * * 1-5","timezone":"Asia/Shanghai"}""" };
+        using var changed = await app.Client.PutAsJsonAsync($"{Channels}/1", calendar);
+        Assert.AreEqual(HttpStatusCode.NoContent, changed.StatusCode);
+        var saved = await app.Client.GetFromJsonAsync<System.Text.Json.JsonElement>($"{Channels}/1");
+        Assert.AreEqual(calendar.ScheduleJson, saved.GetProperty("scheduleJson").GetString());
         app.Channels.ReferencedChannels.Add(1);
         Assert.AreEqual(HttpStatusCode.Conflict, (await app.Client.DeleteAsync($"{Channels}/1")).StatusCode);
         Assert.AreEqual(HttpStatusCode.NoContent, (await app.Client.PutAsJsonAsync($"{Channels}/1",

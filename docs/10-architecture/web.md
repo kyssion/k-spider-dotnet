@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -135,6 +135,8 @@ app → pages → features → components
 - 图标按钮必须有 `aria-label`；表格有 caption/aria 描述；表单错误与字段关联。
 - 动效 150–200ms，尊重 `prefers-reduced-motion`；不使用无意义动画。
 - 颜色对比度满足 WCAG AA；暗色主题单独检查。
+
+渠道表单允许选择间隔或日历模式。调度摘要保留输入的时区，规则见 [distributed.md](distributed.md)「渠道调度」。财经预设填入两个适配器和可编辑的规则，不改变调度开关、渠道状态或无关扩展。见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。
 
 ## 核心流程
 

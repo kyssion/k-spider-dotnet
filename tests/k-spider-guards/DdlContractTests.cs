@@ -10,7 +10,7 @@ public class DdlContractTests
 
     private static readonly (string File, string[] Tables)[] ExpectedTables =
     [
-        ("001_business_tables.sql", ["crawler_adapter", "channel_category", "channel", "data_source", "data_detail"]),
+        ("001_business_tables.sql", ["crawler_adapter", "channel_category", "channel", "data_source", "data_detail", "processed_article"]),
         ("002_sys_tables.sql", ["sys_node", "sys_task"]),
         ("003_auth_tables.sql", ["sys_user"]),
     ];
@@ -52,6 +52,21 @@ public class DdlContractTests
                     $"{file} 缺少表 {table} 的 COMMENT ON TABLE");
             }
         }
+    }
+
+    /// <summary>直接比对业务基线和模型表格，新增或移除实体时两侧必须同时更新。</summary>
+    [TestMethod]
+    public void BusinessTablesMatchDocumentedModel()
+    {
+        var ddl = ReadDdl("001_business_tables.sql");
+        var tables = Regex.Matches(ddl, @"(?im)^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+(\w+)")
+            .Select(match => match.Groups[1].Value).ToArray();
+        var document = File.ReadAllText(Path.Combine(Root, "docs/10-architecture/data-model.md"));
+        var section = Regex.Match(document, @"(?ms)^### 模型\s+(.*?)(?=^##)").Groups[1].Value;
+        var documented = Regex.Matches(section, @"(?m)^\|\s*`(\w+)`\s*\|")
+            .Select(match => match.Groups[1].Value).ToArray();
+        Assert.IsNotEmpty(tables);
+        CollectionAssert.AreEquivalent(tables, documented, "业务基线与数据模型表清单不一致");
     }
 
     private static string ReadDdl(string file)

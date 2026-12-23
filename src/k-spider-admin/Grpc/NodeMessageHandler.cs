@@ -32,6 +32,11 @@ public sealed class NodeMessageHandler(
         GrpcScheduler.NodeMessage message,
         CancellationToken cancellationToken)
     {
+        // 重连会关闭旧流，迟到的探测或回报不得唤醒当前等待者。
+        if (connection.IsClosed)
+        {
+            return;
+        }
         switch (message.PayloadCase)
         {
             case GrpcScheduler.NodeMessage.PayloadOneofCase.Heartbeat:
@@ -41,7 +46,7 @@ public sealed class NodeMessageHandler(
                 await HandleTaskResultAsync(message.TaskResult, cancellationToken);
                 break;
             case GrpcScheduler.NodeMessage.PayloadOneofCase.ProbeReply:
-                probeReplies.Complete(message.ProbeReply.RequestId, message.ProbeReply.Alive);
+                probeReplies.Complete(connection.NodeId, message.ProbeReply.RequestId, message.ProbeReply.Alive);
                 break;
             case GrpcScheduler.NodeMessage.PayloadOneofCase.Register:
                 // 注册只接受首条消息；后续重复注册忽略。

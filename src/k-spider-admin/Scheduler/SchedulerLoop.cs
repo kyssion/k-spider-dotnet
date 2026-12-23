@@ -91,7 +91,7 @@ public sealed class SchedulerLoop(
                 continue;
             }
 
-            if (!evaluator.IsDue(schedule, now, runtimeCache.GetLastRun(channel.Id)))
+            if (!evaluator.IsDue(schedule, now, runtimeCache.GetLastRun(channel.Id), new DateTimeOffset(channel.UpdateTime)))
             {
                 continue;
             }

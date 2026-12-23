@@ -18,11 +18,33 @@ public sealed class RuleTests
     internal static byte[] Sina(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"sina_article_{name}"));
 
-    internal static readonly CrawlRule Mixed = new(
-        "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=50&page=1",
-        "$.result.data", "url", "#artibody", DetailHost: "finance.sina.com.cn",
-        PageUrl: "https://feed.mix.sina.com.cn/api/roll/get?pageid=153&lid=2516&k=&num=50&page={page}",
-        MaxPages: 2, BatchLimit: 1);
+    // 直接读取表单预设，避免在测试中维护一份可能过期的规则副本。
+    internal static ChannelExecution Preset(string name)
+    {
+        using var data = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "news-presets.json")));
+        var item = data.RootElement.GetProperty(name);
+        return ChannelExecution.FromChannel(item.GetProperty("source").GetString()!, item.GetProperty("detail").GetString()!,
+            "skip", JsonSerializer.Serialize(new { crawl = item.GetProperty("rule") }));
+    }
+
+    internal static readonly CrawlRule Mixed = Preset("sina").Crawl!;
+
+    [TestMethod]
+    [DataRow("sina", "sina_article_roll_page1.json", "https://finance.sina.com.cn/stock/usstock/c/2026-09-29/doc-initmeav9622448.shtml")]
+    [DataRow("nbd", "nbd_article_list_toutiao.html", "https://www.nbd.com.cn/articles/2026-09-29/4595080.html")]
+    public void FinancePresetsResolveMatchingArticle(string name, string list, string url)
+    {
+        var execution = Preset(name);
+        var rule = execution.Crawl!;
+        var bindings = new ChannelBindings(AdapterRegistry.Discover(typeof(AdapterRegistry).Assembly));
+        var parser = bindings.Rules(execution.SourceAdapter);
+        var root = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var first = parser.Read(File.ReadAllBytes(Path.Combine(root, list)), rule, rule.Page(1)).First();
+        Assert.AreEqual(url, first.Address.AbsoluteUri);
+        Assert.AreEqual(first.Address, parser.Resolve(first.Raw, rule));
+        bindings.Rules(execution.DetailAdapter).Validate(File.ReadAllBytes(Path.Combine(root, name + "_article_detail.html")), rule.DetailPath);
+        Assert.IsFalse(new CrawlDomains().Hosts.Contains(first.Address.Host));
+    }
 
     [TestMethod]
     public void StatsPresetPreservesExistingKeysAndRecoversTargets()
@@ -82,6 +104,18 @@ public sealed class RuleTests
         Assert.ThrowsExactly<InvalidDataException>(() => parser.Validate(article, "$.data.content.text"));
         parser.Validate(article, "data.audio_uri");
         Assert.ThrowsExactly<InvalidDataException>(() => parser.Validate(article, "data.source_uri"));
+    }
+
+    [TestMethod]
+    public void RemoteChannelRequiresTlsAndCredentialTogether()
+    {
+        var token = Guid.NewGuid().ToString("N");
+        using var local = AdminChannel.Create("http://127.0.0.1:5001", null);
+        using var remote = AdminChannel.Create("https://scheduler.example.org:5001", token);
+        Assert.ThrowsExactly<InvalidOperationException>(() => AdminChannel.Create("http://scheduler.example.org", null));
+        Assert.ThrowsExactly<InvalidOperationException>(() => AdminChannel.Create("http://localhost", token));
+        Assert.ThrowsExactly<InvalidOperationException>(() => AdminChannel.Create("https://scheduler.example.org", "short"));
+        Assert.ThrowsExactly<InvalidOperationException>(() => AdminChannel.Create("https://scheduler.example.org", null));
     }
 
     [TestMethod]

@@ -18,6 +18,7 @@ public class SolutionLayoutTests
         "tests/k-spider-grpc-tests/k-spider-grpc-tests.csproj",
         "tests/k-spider-admin-tests/k-spider-admin-tests.csproj",
         "tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj",
+        "tests/k-spider-process-tests/k-spider-process-tests.csproj",
     ];
 
     private static readonly string[] V2Projects =
@@ -42,6 +43,23 @@ public class SolutionLayoutTests
             Assert.IsTrue(
                 solution.Contains(project, StringComparison.OrdinalIgnoreCase),
                 $"解决方案缺少项目：{project}");
+        }
+    }
+
+    /// <summary>新增测试项目时同步检查仓库入口与门禁说明，避免读者漏掉整层测试。</summary>
+    [TestMethod]
+    public void ProjectDirectoriesAreDocumented()
+    {
+        var layout = File.ReadAllText(Path.Combine(Root, "README.md"));
+        var testing = File.ReadAllText(Path.Combine(Root, "docs/30-guides/testing.md"));
+        foreach (var project in ExpectedProjects)
+        {
+            var directory = Path.GetFileNameWithoutExtension(project) + "/";
+            Assert.Contains(directory, layout, $"根目录索引遗漏 {project}");
+            if (project.StartsWith("tests/", StringComparison.Ordinal))
+            {
+                Assert.Contains("tests/" + directory, testing, $"测试分层遗漏 {project}");
+            }
         }
     }
 

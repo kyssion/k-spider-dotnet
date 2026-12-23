@@ -120,12 +120,12 @@
 | 模块边界、依赖方向、机制索引 | [system-overview.md](10-architecture/system-overview.md) |
 | 业务表语义与写入规则 | [data-model.md](10-architecture/data-model.md) |
 | 业务表物理结构 | [001_business_tables.sql](../db/001_business_tables.sql) |
-| 分布式机制、节点/任务模型、调度与对账、gRPC 契约项目与 proto 草案 | [distributed.md](10-architecture/distributed.md) |
+| 分布式机制、节点/任务模型、调度与对账、gRPC 调度流 v1 与节点传输边界 | [distributed.md](10-architecture/distributed.md) |
 | 系统设施表物理结构 | [002_sys_tables.sql](../db/002_sys_tables.sql) |
 | 认证行为、接口与配置 | [auth.md](10-architecture/auth.md) |
 | 认证表物理结构 | [003_auth_tables.sql](../db/003_auth_tables.sql) |
 | crawler 模块机制、适配器、反爬、仓储 | [crawler.md](10-architecture/crawler.md) |
-| process 设计与边界 | [process.md](10-architecture/process.md) |
+| 文章解析、增量批处理与重放 | [process.md](10-architecture/process.md) |
 | admin 服务实现 | [admin.md](10-architecture/admin.md) |
 | web 前端 | [web.md](10-architecture/web.md) |
 | 架构文档骨架（本目录所有架构文档的必备章节） | [10-architecture/README.md](10-architecture/README.md)「技术文档骨架」 |

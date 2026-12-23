@@ -4,7 +4,7 @@ package kspider.scheduler.v1;
 
 option csharp_namespace = "KSpider.Grpc.Scheduler";
 
-// 草案：消息字段、错误码与流控仍待确认，确认前不视为稳定契约。
+// v1 兼容基线（ADR 0023）。只追加兼容字段，不复用编号。
 // 状态机与消息职责见 docs/10-architecture/distributed.md。
 service Scheduler {
   rpc Connect(stream NodeMessage) returns (stream AdminMessage);

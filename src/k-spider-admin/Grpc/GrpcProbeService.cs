@@ -23,7 +23,7 @@ public sealed class GrpcProbeService(
     INodeDispatcher dispatcher,
     IOptions<GrpcOptions> options) : IProbeService, IProbeReplySink
 {
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<ProbeResult>> _pending = new();
+    private readonly ConcurrentDictionary<(Guid Node, string Request), TaskCompletionSource<ProbeResult>> _pending = new();
     private readonly GrpcOptions _options = options.Value;
 
     /// <summary>
@@ -42,7 +42,7 @@ public sealed class GrpcProbeService(
         var completion = new TaskCompletionSource<ProbeResult>(
             TaskCreationOptions.RunContinuationsAsynchronously);
 
-        if (!_pending.TryAdd(requestId, completion))
+        if (!_pending.TryAdd((nodeId, requestId), completion))
         {
             return new ProbeResult(false);
         }
@@ -65,18 +65,19 @@ public sealed class GrpcProbeService(
         }
         finally
         {
-            _pending.TryRemove(requestId, out _);
+            _pending.TryRemove((nodeId, requestId), out _);
         }
     }
 
     /// <summary>
     ///     节点 probe_reply 到达时唤醒对应等待者。
     /// </summary>
+    /// <param name="nodeId">只接受探测目标节点回复。</param>
     /// <param name="requestId">探测关联 ID。</param>
     /// <param name="alive">节点自报是否存活。</param>
-    public void Complete(string requestId, bool alive)
+    public void Complete(Guid nodeId, string requestId, bool alive)
     {
-        if (_pending.TryRemove(requestId, out var completion))
+        if (_pending.TryRemove((nodeId, requestId), out var completion))
         {
             completion.TrySetResult(new ProbeResult(alive));
         }

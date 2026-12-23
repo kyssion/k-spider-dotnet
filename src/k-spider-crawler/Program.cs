@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Grpc.Net.Client;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Engine;
@@ -38,9 +37,10 @@ builder.Services.AddHostedService<AdapterStartup>();
 // 部署命令只登记目录。正常启动时，AdapterStartup 成功后才允许节点接单。
 if (!synchronizeOnly)
 {
-    builder.Services.AddSingleton(_ => GrpcChannel.ForAddress(
-        builder.Configuration["Crawler:AdminAddress"] ?? "http://127.0.0.1:5095"));
-    builder.Services.AddSingleton(sp => new Scheduler.SchedulerClient(sp.GetRequiredService<GrpcChannel>()));
+    builder.Services.AddSingleton(_ => AdminChannel.Create(
+        builder.Configuration["Crawler:AdminAddress"] ?? "http://127.0.0.1:5095",
+        builder.Configuration["Crawler:NodeToken"]));
+    builder.Services.AddSingleton(sp => new Scheduler.SchedulerClient(sp.GetRequiredService<Grpc.Net.Client.GrpcChannel>()));
     builder.Services.AddSingleton(_ => new RoundRepository(builder.Configuration["Database:ConnectionString"]
         ?? throw new InvalidOperationException("请配置 Database:ConnectionString")));
     builder.Services.AddSingleton(sp => HttpGateway.CreateClient(sp.GetRequiredService<CrawlDomains>()));

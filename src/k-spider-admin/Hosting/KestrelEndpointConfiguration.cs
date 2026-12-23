@@ -1,4 +1,6 @@
 using System.Net;
+using KSpider.Admin.Grpc;
+using KSpider.Grpc;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 
@@ -27,10 +29,30 @@ public static class KestrelEndpointConfiguration
             throw new InvalidOperationException("REST 与 gRPC 不能使用同一端口");
         }
 
+        var grpc = context.Configuration.GetSection(GrpcOptions.SectionName).Get<GrpcOptions>() ?? new GrpcOptions();
         var address = IPAddress.Parse(endpoints.BindAddress);
-        // REST：浏览器 API 与 SPA 静态资源走 HTTP/1.1。
+        var nodeAddress = IPAddress.Parse(endpoints.GrpcBindAddress ?? endpoints.BindAddress);
+        // 禁止额外监听器绕过端口隔离。配置不完整时在启动前失败，绝不降级为明文。
+        if (!IPAddress.IsLoopback(address) || context.Configuration.GetSection("Kestrel:Endpoints").Exists())
+        {
+            throw new InvalidOperationException("管理端只允许回环地址，请通过 Admin:Endpoints 单独配置节点端口");
+        }
+        var tls = !string.IsNullOrWhiteSpace(grpc.CertificatePath);
+        if (tls ? !NodeTransport.ValidToken(grpc.NodeToken) :
+            !IPAddress.IsLoopback(nodeAddress) || !string.IsNullOrEmpty(grpc.NodeToken) ||
+            !string.IsNullOrEmpty(grpc.CertificatePassword) || !string.IsNullOrEmpty(grpc.CertificatePath))
+        {
+            throw new InvalidOperationException("请同时配置节点 TLS 证书和有效令牌，只有回环允许无凭据明文");
+        }
+
         options.Listen(address, endpoints.RestPort, listen => listen.Protocols = HttpProtocols.Http1);
-        // gRPC：节点 Connect 双向流走 HTTP/2（当前 h2c，TLS 由部署层决定）。
-        options.Listen(address, endpoints.GrpcPort, listen => listen.Protocols = HttpProtocols.Http2);
+        options.Listen(nodeAddress, endpoints.GrpcPort, listen =>
+        {
+            listen.Protocols = HttpProtocols.Http2;
+            if (tls)
+            {
+                listen.UseHttps(grpc.CertificatePath!, grpc.CertificatePassword);
+            }
+        });
     }
 }

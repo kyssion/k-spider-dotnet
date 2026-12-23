@@ -1,7 +1,7 @@
 # 日常开发流程
 
 > 状态：持续更新
-> 最后更新：2026-12-16
+> 最后更新：2026-12-23
 本文范围：常用命令、端口、脚本行为、脚本选型、进程收尾、提交与推送、环境排错。首次环境准备见
 [getting-started.md](getting-started.md)。
 
@@ -38,6 +38,10 @@
 | 启动 crawler | `dotnet run --project src/k-spider-crawler` |
 | 离线校验并列出编译进 crawler 的适配器 | `dotnet run --project src/k-spider-crawler -- --list-adapters` |
 | 部署时同步目录后退出（连接设置见 [crawler.md](../10-architecture/crawler.md)） | `dotnet run --project src/k-spider-crawler --no-launch-profile -- --sync-adapters` |
+| process 增量执行一批 | `dotnet run --project src/k-spider-process -- --limit 100` |
+| process 重放详情 ID 10 到 20 | `dotnet run --project src/k-spider-process -- --replay 10 20` |
+| process 数据库回归 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-process-tests --filter "TestCategory=Live"` |
+| v2 全部数据库联调 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test k-spider-dotnet.sln -c Release --filter "TestCategory=Live"` |
 | crawler 离线测试 | `dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory!=Live"` |
 | crawler 目录与抓取 PostgreSQL 联调 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory=Live"` |
 | 初始化业务表 | `psql -d k_spider -f db/001_business_tables.sql` |
@@ -64,7 +68,7 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 ## 脚本行为
 
 - `scripts/verify.sh`：依次跑文档引用 / 重复 / 结构 / 状态四检查、技能清单、前端校验
-  （lint / format / 单元 / build / 体积 / 注释一致性）、E2E、后端构建（XML 注释一致性）、格式校验、v2 守卫、gRPC、admin、crawler 测试与 v1 过渡测试
+  （lint / format / 单元 / build / 体积 / 注释一致性）、E2E、后端构建（XML 注释一致性）、格式校验、v2 解决方案测试与 v1 过渡测试
   （排除 `TestCategory=Live`）。默认要求 dotnet / Node / pnpm / Playwright 浏览器齐全；
   仅本地冒烟可用 `--skip-tests` 跳过前端单元 / E2E 与后端测试，输出会显式标注。
 - `scripts/build-web.sh`：`pnpm install --frozen-lockfile`（失败时回退普通 install）→ `pnpm build` →
@@ -86,7 +90,7 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 | --- | --- | --- |
 | 流程编排：调用命令、串步骤、前置检查 | bash | [verify.sh](../../scripts/verify.sh)、[build-web.sh](../../scripts/build-web.sh)、[dev.sh](../../scripts/dev.sh)、[stop.sh](../../scripts/stop.sh) |
 | 数据处理：文本 / JSON / 文件树 | Node `.mjs`，仅标准库、零依赖 | [check-doc-references.mjs](../../scripts/check-doc-references.mjs)、[sync-dotnet-skills.mjs](../../scripts/sync-dotnet-skills.mjs) |
-| 机器守卫：代码 / 契约 / 分层的断言 | C# 测试，与 `dotnet test` 同跑 | `tests/k-spider-guards/`（v2 守卫）、`tests/k-spider-admin-tests/`（admin 核心）、`tests/k-spider-crawler-tests/`（注册与抓取）、`src/k-spider-test/`（v1 过渡） |
+| 机器守卫、契约与服务断言 | C# 测试，与 `dotnet test` 同跑 | 项目见 [testing.md](testing.md)「测试分层」 |
 
 说明：Node 不是「前端专属」，它是构建期的既有依赖；`.mjs` 是 Node 的 ES Module 标准扩展名。
 bash 只做编排，递归目录、正则提取、路径解析这类逻辑交给 `.mjs`，避免 BSD / GNU 差异与中文引号问题。
@@ -104,7 +108,7 @@ bash 只做编排，递归目录、正则提取、路径解析这类逻辑交给
 ## 后台进程收尾
 
 `./scripts/dev.sh` 是前台运行，Ctrl+C 自带清理；以 `nohup ... &`、编辑器任务或 AI 一次性命令
-后台启动的进程，交付前必须用 `./scripts/stop.sh` 收尾。脚本按端口定位 5094 / 5173 / 5899，
+后台启动的进程，交付前必须用 `./scripts/stop.sh` 收尾。脚本按端口定位 5094 / 5095 / 5173 / 5899，
 停后复查；未释放时非零退出。排查单个端口也可手工执行：
 
 ```bash
@@ -119,10 +123,20 @@ lsof -nP -iTCP:5094 -sTCP:LISTEN
 - 仓库只保留配置键与默认值，不提交真实凭据；
 - 新增配置键时，同步所属技术文档的「配置」章节和 [getting-started.md](getting-started.md) 的必要说明。
 
+### 远程节点接入
+
+按 [distributed.md](../10-architecture/distributed.md)「监听端点」配置。部署前确认节点能直接访问同一 PostgreSQL，系统信任 admin 的证书链，证书名称匹配连接地址。以下是环境变量映射示例，变量值从部署环境读取。不要把令牌、PFX 或密码加入仓库。
+
+1. 在 admin 设置 `K_SPIDER__Admin__Endpoints__GrpcBindAddress` 为节点可达的接口 IP，`K_SPIDER__Admin__Grpc__CertificatePath` 为 PFX 绝对路径。需要时注入 `K_SPIDER__Admin__Grpc__CertificatePassword`。管理端保留回环，禁止用 `Kestrel:Endpoints` 增设监听。
+2. 从密钥管理系统向 admin 的 `K_SPIDER__Admin__Grpc__NodeToken` 和 crawler 的 `K_SPIDER__Crawler__NodeToken` 注入同一个部署令牌。在 crawler 将 `K_SPIDER__Crawler__AdminAddress` 指向证书匹配的 HTTPS 节点地址和 gRPC 端口。
+3. 重启服务，在本机控制台核对节点能力。轮换时同步更新两端并重新建立连接。回滚前先关闭对外监听，恢复两端本机配置。
+
 ## 数据访问与代理
 
+- process 不使用 admin 的开发库默认值。按 [getting-started.md](getting-started.md)「加工已入库的文章」设置目标库并确认结果。
+
 - 数据库连接串与调度参数由各服务配置提供；admin 的 `appsettings.json` 已包含数据库、
-  端点与调度/对账配置键，业务配置随实现补齐；用户系统暂缓期间无认证配置键（ADR 0014）；
+  端点与调度/对账配置键，业务配置随实现补齐；用户系统暂缓期间无用户认证配置键（ADR 0014）；
 - admin 与 crawler 的开发库默认值分别在 admin 的 [appsettings.Development.json](../../src/k-spider-admin/appsettings.Development.json) 和 crawler 的 [appsettings.Development.json](../../src/k-spider-crawler/appsettings.Development.json) 中。两个文件只指定 PostgreSQL 主机、端口和库名，不随服务发布。
 - 两个服务在 Development 环境共用本机 User Secrets。需要指定账号密码或更换开发库时，执行一次
   `dotnet user-secrets set "Database:ConnectionString" "<连接串>" --project src/k-spider-admin`

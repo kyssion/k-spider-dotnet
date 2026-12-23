@@ -51,14 +51,14 @@ internal sealed partial class CrawlerWorker(Scheduler.SchedulerClient client, Cr
         CancellationTokenSource session, CancellationToken stopping)
     {
         // 单写端串行化上行。断线时关闭旧队列，避免把旧连接的探测回包发给新连接。
-        var outgoing = System.Threading.Channels.Channel.CreateUnbounded<NodeMessage>(
-            new UnboundedChannelOptions { SingleReader = true });
+        var outgoing = System.Threading.Channels.Channel.CreateBounded<NodeMessage>(
+            new BoundedChannelOptions(128) { SingleReader = true });
         var receive = ReceiveAsync(call.ResponseStream, outgoing.Writer, session.Token, stopping);
         var send = SendAsync(call.RequestStream, outgoing.Reader, session.Token);
         var heartbeats = HeartbeatAsync(outgoing.Writer, session.Token);
         await Task.WhenAny(receive, send, heartbeats);
-        outgoing.Writer.TryComplete();
         await session.CancelAsync();
+        outgoing.Writer.TryComplete();
         await Task.WhenAll(receive, send, heartbeats);
     }
 
@@ -77,10 +77,10 @@ internal sealed partial class CrawlerWorker(Scheduler.SchedulerClient client, Cr
             }
             else if (message.ProbeRequest is { } probe)
             {
-                outgoing.TryWrite(new NodeMessage
+                await outgoing.WriteAsync(new NodeMessage
                 {
                     ProbeReply = new ProbeReply { RequestId = probe.RequestId, Alive = jobs.Holds(probe.TaskId) },
-                });
+                }, ct);
             }
         }
     }
@@ -90,7 +90,7 @@ internal sealed partial class CrawlerWorker(Scheduler.SchedulerClient client, Cr
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
         do
         {
-            outgoing.TryWrite(new NodeMessage { Heartbeat = new Heartbeat { RunningTasks = jobs.Count } });
+            await outgoing.WriteAsync(new NodeMessage { Heartbeat = new Heartbeat { RunningTasks = jobs.Count } }, ct);
         }
         while (await timer.WaitForNextTickAsync(ct));
     }

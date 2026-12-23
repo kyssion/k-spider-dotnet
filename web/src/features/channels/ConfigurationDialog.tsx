@@ -5,7 +5,8 @@ import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
-import { defaultDetail, splitExtra, mergeExtra } from './crawl'
+import presets from './news-presets.json'
+import { type CrawlRule, defaultDetail, splitExtra, mergeExtra } from './crawl'
 import { CrawlFields } from './CrawlFields'
 import { useAdapters, useWriteConfiguration } from './queries'
 
@@ -184,6 +185,19 @@ function scheduleDefaults(json: string) {
     const value = JSON.parse(json)
     if (
       value &&
+      typeof value.cron === 'string' &&
+      typeof value.timezone === 'string' &&
+      (value.enabled === undefined || typeof value.enabled === 'boolean') &&
+      Object.keys(value).every((k) => ['enabled', 'cron', 'timezone'].includes(k))
+    )
+      return {
+        enabled: value.enabled === true,
+        cron: String(value.cron),
+        timezone: String(value.timezone),
+        unknown: false,
+      }
+    if (
+      value &&
       typeof value === 'object' &&
       !Array.isArray(value) &&
       Object.keys(value).every((k) => ['enabled', 'interval_seconds'].includes(k)) &&
@@ -211,6 +225,12 @@ function ChannelFields({
   details,
 }: Fields & { item?: ChannelView; sources: AdapterOption[]; details: AdapterOption[] }) {
   const schedule = scheduleDefaults(item?.scheduleJson ?? '{}')
+  const [calendar, setCalendar] = useState(schedule.cron !== undefined)
+  // 允许连续套用相同适配器的预设，每次只替换采集规则，保留独立的扩展字段。
+  const [preset, setPreset] = useState<{ rule: CrawlRule; revision: number }>()
+  const available = Object.values(presets).filter(
+    (p) => sources.some((a) => a.code === p.source) && details.some((a) => a.code === p.detail),
+  )
   const [enabled, setEnabled] = useState(schedule.enabled)
   const [status, setStatus] = useState(item?.status ?? 'paused')
   const [source, setSource] = useState(item?.sourceAdapter ?? sources[0]?.code ?? '')
@@ -248,12 +268,33 @@ function ChannelFields({
           </option>
         ))}
       </Select>
+      {available.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span>套用采集规则</span>
+          {available.map((p) => (
+            <Button
+              key={p.name}
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSource(p.source)
+                setDetail(p.detail)
+                setPreset((current) => ({ rule: p.rule, revision: (current?.revision ?? 0) + 1 }))
+              }}
+            >
+              {p.name}
+            </Button>
+          ))}
+        </div>
+      )}
       <Select
         label="列表适配器"
         name="source"
         required
         value={source}
         onChange={(e) => {
+          setPreset(undefined)
           setSource(e.target.value)
           setDetail(defaultDetail(e.target.value))
         }}
@@ -284,11 +325,11 @@ function ChannelFields({
       )}
       {configured && (
         <CrawlFields
-          key={source}
+          key={source + ':' + (preset?.revision ?? 0)}
           source={source}
           detail={detail}
           legacy={source === item?.sourceAdapter}
-          initial={source === item?.sourceAdapter ? rule : undefined}
+          initial={preset?.rule ?? (source === item?.sourceAdapter ? rule : undefined)}
         />
       )}
       <div className="grid grid-cols-2 gap-3">
@@ -341,16 +382,44 @@ function ChannelFields({
         />{' '}
         启用定时调度
       </label>
-      <Input
-        type="number"
-        label="调度间隔（秒）"
-        name="interval"
-        min={1}
-        max={2147483647}
-        required={enabled}
-        defaultValue={schedule.interval}
-        hint="渠道启用且开启调度后才会定时建单"
-      />
+      <Select
+        label="调度方式"
+        value={calendar ? 'cron' : 'interval'}
+        onChange={(e) => setCalendar(e.target.value === 'cron')}
+      >
+        <option value="interval">固定间隔</option>
+        <option value="cron">日历调度</option>
+      </Select>
+      {calendar ? (
+        <>
+          <Input
+            label="五段 cron"
+            name="cron"
+            required
+            maxLength={256}
+            defaultValue={schedule.cron}
+            placeholder="0 9 * * 1-5"
+            hint="分 时 日 月 星期，例如工作日 9 点为 0 9 * * 1-5。漏跑合并为一次。"
+          />
+          <Input
+            label="IANA 时区"
+            name="timezone"
+            required
+            defaultValue={schedule.timezone ?? 'Asia/Shanghai'}
+          />
+        </>
+      ) : (
+        <Input
+          type="number"
+          label="调度间隔（秒）"
+          name="interval"
+          min={1}
+          max={2147483647}
+          required={enabled}
+          defaultValue={schedule.interval}
+          hint="渠道启用且开启调度后才会定时建单"
+        />
+      )}
       <label className="block space-y-1.5">
         其他扩展参数（JSON 对象）
         <textarea
@@ -394,7 +463,9 @@ function readChange(editor: Editor, data: FormData): ConfigurationWrite {
   const extraJson = mergeExtra(field('extra'), data)
   const scheduleJson = JSON.stringify({
     enabled: data.has('enabled'),
-    interval_seconds: Number(field('interval')) || undefined,
+    ...(data.has('cron')
+      ? { cron: field('cron'), timezone: field('timezone') }
+      : { interval_seconds: Number(field('interval')) || undefined }),
   })
   return {
     resource: 'channels',

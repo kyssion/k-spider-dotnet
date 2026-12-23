@@ -28,7 +28,7 @@ public static class AdminEndpointExtensions
 
         // 健康检查不需要登录，供部署探针使用；内部仍执行数据库检查。
         app.MapHealthChecks("/api/health").AllowAnonymous();
-        // 节点 gRPC Connect 流；节点认证/TLS 仍待部署层补齐，因此先匿名暴露。
+        // 节点 gRPC Connect 流；节点认证由调度服务独立校验，不使用用户会话。
         app.MapGrpcService<SchedulerGrpcService>().AllowAnonymous();
 
         return app;

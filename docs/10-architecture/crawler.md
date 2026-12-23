@@ -1,7 +1,7 @@
 # k-spider-crawler 技术文档
 
 > 状态：已确认
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 
 本文定义抓取服务的分层、适配器边界、抓取流程、反爬与数据访问；模块状态见根
 [README.md](../../README.md) 状态表。数据模型、调度与平台架构见本文「相关文档」。
@@ -32,7 +32,7 @@
 - source adapter（渠道列表抓取）、detail adapter（资源详情抓取）、parser（最小解析）；
 - 线程安全与无状态：游标与页状态走参数/返回值，不用可变实例字段；
 - 代码注册表按编码取用，未知编码加载即抛（fail-fast）；渠道行存 `source_adapter` / `detail_adapter` 编码；目录登记规则见 [data-model.md](data-model.md)；
-- 列表即全文：详情与列表同源的场景，`detail_adapter` 与 `source_adapter` 同值。
+- 列表即全文仍待确认，现行组合见本文「渠道采集规则」。
 
 ### 代码注册与同步
 
@@ -68,15 +68,17 @@ HTML 使用空格分隔的后代选择器，支持标签、单个类或 ID 及�
 
 部署方在 crawler 设置 `Crawler:AllowedHosts` 域名数组，默认允许 www.stats.gov.cn。仅允许精确匹配的 HTTPS 默认端口公开域名，不允许凭据、IP、localhost、跳转或任意脚本。列表和详情域名都须在节点允许范围内。不得在 URL 或规则里放密钥。节点仍执行主机冷却。直连前检查 DNS 结果并绑定到已校验地址。仅在确认本机使用透明 DNS 映射时可在部署侧启用 `Crawler:AllowFakeIp`（默认关闭），额外接受 198.18.0.0/15 映射。域名白名单与证书校验仍生效，渠道不能修改该开关。
 
+财经来源复用通用规则。新浪滚动用 JSON 列表与 HTML 详情，每经头条用 HTML 列表和详情。具体规则以 [news-presets.json](../../web/src/features/channels/news-presets.json) 为准，仅供显式填入，域名仍须由部署方允许。
+
 ### 列表轮
 
 admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「渠道任务执行配置」读取本轮参数；source adapter 拉列表；parser 做最小解析（`record_key` 预映射、详情抓取目标）；repository 按渠道 `write_mode` 写入 `data_source`。
 
-### 详情回填轮
+### 列表轮内的详情回填
 
-按 `data_source.exec_status` 取待回填行；detail adapter 抓详情；repository 写入 `data_detail`；行存在即详情已抓取，`exec_status` 落成功。
+由同一个任务按 `data_source.exec_status` 取待回填行；detail adapter 抓详情；repository 写入 `data_detail`；行存在即详情已抓取，`exec_status` 落成功。
 
-### 翻页与多栏目
+### 其他来源的目标设计
 
 - 翻页控制：自适应停止（翻到存量区间即停）、停机回补上限、每轮批量上限，参数来自渠道 `extra`；
 - 多栏目：栏目号/频道参数/伪栏目由 adapter + `channel.extra` 表达，不新增表结构；
@@ -93,12 +95,15 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 ### 数据访问
 
 - 连接管理、DDL / migration 幂等执行、按 `write_mode` 三模式入库、批量写入集中在 repository；规则唯一权威见 [data-model.md](data-model.md)，实现约定见 [AGENTS.md](../../AGENTS.md)；
-- 双键水位的消费侧归 process（设计待确认）；crawler repository 只负责写入并正确刷新 `update_time`，不得依赖数据库默认值替代更新；
+- 增量消费见 [process.md](process.md)；crawler repository 只负责写入并正确刷新 `update_time`，不得依赖数据库默认值替代更新；
 - 数据访问异常包 `KDbException`，不与数据失败混用重试计数。
 
 ### 抓取内核
 
-- HttpGateway：唯一 HTTP 出口；每主机独立客户端、同主机串行 + 最小间隔、失败冷却（限流按源站 `Retry-After` 退避）、响应编码处理；
+- HttpGateway：唯一 HTTP 出口；节点内共享客户端、同主机串行 + 最小间隔、失败冷却（限流按源站 `Retry-After` 退避）、响应编码处理；
+
+以下为目标设计，尚未纳入 v2 采集路径。
+
 - 反爬验证：Detector（纯判定注册表，越具体越靠前）→ Solver（代价升序）→ Policy（按源放行集）；
 - 识别：HTTP 门禁（403/401/412/429/503+Retry-After/3xx）、Cloudflare 类 JS 挑战、JS cookie 门禁（加速乐/阿里云盾/瑞数类）、浏览器检查页、验证码（滑块/图形/短信）、载荷级风控（200 但 envelope 报风控）；
 - 通过：浏览器过挑战导出 cookie 回放 HTTP 链路（默认放行）；滑块按源显式放开；图形/短信只识别并升级告警；
@@ -115,8 +120,9 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 - crawler 的配置来源与优先级见 [AGENTS.md](../../AGENTS.md)。有适配器时使用 `Database:ConnectionString` 连接与 admin 相同的 PostgreSQL 库，环境变量为 `K_SPIDER__Database__ConnectionString`；
 - 渠道实例参数（栏目号、窗口、批量上限、凭据引用名等）走 `channel.extra`；凭据只存 `credential_key` 引用，真实值由部署方环境注入；
 - 已确认的通用字段见本文「渠道采集规则」，其余适配器参数须先确认；
+- `Crawler:NodeToken` 与服务端共享，通过部署环境注入。远程地址必须使用 HTTPS，详见 [distributed.md](distributed.md)「监听端点」。
 - `Crawler:AdminAddress` 为调度服务的 gRPC 地址，默认 `http://127.0.0.1:5095`；
-- crawler 自身的限流、冷却、批量等配置键待实现时定。
+- 渠道限速和批量见本文「渠道采集规则」。节点级统一覆盖这些限制的配置尚未确定。
 
 ## 测试与守门
 
@@ -131,9 +137,8 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 |---|---|
 | `channel.extra` 其他键 | 栏目号、窗口、凭据引用等键名与类型（实现前确认） |
 | 列表即全文 | `detail_adapter` 与 `source_adapter` 同值时，是否仍写 `data_detail` 行、raw 是否复用列表载荷（实现前确认） |
-| 抓取配置键 | 限流、冷却、批量等 crawler 配置键（实现时定） |
+| 抓取配置键 | 节点级统一限流、冷却、批量覆盖策略 |
 | 反爬策略细节 | 识别器特征、放行集合与告警阈值（随实现补齐） |
-| 双键水位消费侧 | process 的消费方式与水位设计 |
 
 ## 相关文档
 

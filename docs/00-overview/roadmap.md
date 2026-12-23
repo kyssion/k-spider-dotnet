@@ -1,12 +1,12 @@
 # 路线图
 
 > 状态：持续更新
-> 最后更新：2026-12-17
+> 最后更新：2026-12-23
 
 路线图只保留**近期**与**已识别**的事项；远期规划除非已经写进规格文件，否则不列入。
 模块落地状态以根 [README.md](../../README.md) 状态表为准；**里程碑勾选状态是进度的唯一来源**。
 
-当前阶段：M1.5 基础设施已完成，M2 契约收尾与 M3 首条渠道并行推进。
+当前阶段：已完成 M4 首期批处理。M2 保留过渡测试迁移工作，M3 继续按来源补充异常页面识别。
 
 ## M0 · 契约与骨架（已完成）
 
@@ -26,12 +26,6 @@
 
 ## M1.5 · 工程基座加固（基础设施已完成）
 
-v2 的契约与文档已经先行，代码侧仍以骨架为主（状态见根 [README.md](../../README.md) 状态表）：
-基础设施已完成；admin 核心测试已落地，crawler/process 服务测试与 v1 过渡测试替换归 M3/M4，见 [issue-tracker.md](issue-tracker.md) #1。
-v2 架构/契约守卫、编译与依赖门禁、`dev.sh` / `stop.sh`、前端静态门禁、CI 依赖审计/测试报告与按域并行均已落地。决策见
-[0005-engineering-gates-first.md](../20-adr/0005-engineering-gates-first.md) 与
-[0006-frontend-static-gates.md](../20-adr/0006-frontend-static-gates.md)。
-
 - [x] 建立 v2 架构/契约守卫项目 `tests/k-spider-guards/`，加入 `.sln` 与门禁；
 - [x] 编译门禁：`TreatWarningsAsErrors`、分析器、`EnforceCodeStyleInBuild`；
 - [x] 依赖可复现：`nuget.config` 固定源、CPM 传递依赖钉版；
@@ -42,24 +36,24 @@ v2 架构/契约守卫、编译与依赖门禁、`dev.sh` / `stop.sh`、前端�
 - [x] 统一 `verify.sh` 的 SDK 提示与 `global.json` 口径（[issue-tracker.md](issue-tracker.md) K）。
 
 判据与目标门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」；本里程碑只定顺序，不改变任何业务契约。
-admin 核心测试已随 M2 落地；crawler/process 服务测试与 v1 替换见 M2 最后一项与 [issue-tracker.md](issue-tracker.md) #1。
 M1.5 引入的新依赖已按红线 10 登记（前端工具见 [0006-frontend-static-gates.md](../20-adr/0006-frontend-static-gates.md)）；
 后续新增依赖仍先登记 ADR / 待确认。
 
 ## M2 · 分布式与调度（进行中）
 
-- [x] 创建 `src/k-spider-grpc/`：proto 草案与生成代码，admin / crawler 共同引用（[0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)）；
-- [x] admin 模块化单体、任务状态机、PostgreSQL 仓储、认证与 REST 基座（[0010-admin-modular-monolith.md](../20-adr/0010-admin-modular-monolith.md)、[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；
-- [ ] 确认 proto 字段、错误码与流控（草案见 `src/k-spider-grpc/Protos/scheduler.proto`）；
+- [x] 创建 `src/k-spider-grpc/`：proto 与生成代码，admin / crawler 共同引用（[0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)）；
+- [x] admin 模块化单体、任务状态机、PostgreSQL 仓储与 REST 基座（[0010-admin-modular-monolith.md](../20-adr/0010-admin-modular-monolith.md)、[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；
+- [x] 冻结 v1 消息、错误码与流控，验证两节点故障切换；
+- [x] 日历调度与节点传输隔离，见 [0012-calendar-schedule.md](../40-specs/0012-calendar-schedule.md) 和 [0011-node-access.md](../40-specs/0011-node-access.md)。
 - [x] admin 调度循环：读 `channel.schedule` 生成任务包，按执行能力及节点负载派发（实站记录见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)）；
-- [x] 扩展注册消息，按在线连接展示抓取节点能力（[0016-adapter-registry.md](../20-adr/0016-adapter-registry.md)），其余消息字段仍待确认；
-- [x] 节点注册、心跳、任务下发、取消、探测与终态回报（采集节点已接入，探测超时场景仍需故障演练）；
-- [x] 对账与重派：无活动超时、探测 K/T、重派上限与 `abandoned` 收敛（admin 侧已实现，待联调）；
+- [x] 扩展注册消息，按在线连接展示抓取节点能力（[0016-adapter-registry.md](../20-adr/0016-adapter-registry.md)），消息版本见 [distributed.md](../10-architecture/distributed.md)；
+- [x] 节点注册、心跳、任务下发、取消、探测与终态回报；
+- [x] 对账与重派：无活动超时、探测 K/T、重派上限与 `abandoned` 收敛（故障演练范围见 [issue-tracker.md](issue-tracker.md) #5）；
 - [x] 任务列表和详情支持失败任务手动重试（[0009-task-retry.md](../40-specs/0009-task-retry.md)）。
 - [x] 状态机、派发 token、条件更新、取消检查点测试（admin 与首个 crawler）；
-- [ ] v1 过渡测试替换（crawler/process 服务测试稳定后；[issue-tracker.md](issue-tracker.md) #1）。
+- [ ] v1 过渡测试替换（[issue-tracker.md](issue-tracker.md) #1）。
 
-## M3 · crawler 首个适配器（进行中）
+## M3 · crawler 渠道接入（进行中）
 
 分层、适配器、反爬与数据访问见 [crawler.md](../10-architecture/crawler.md)，源清单与迁移背景见
 [features.md](features.md)。首个来源见 [0017-stats-channel.md](../20-adr/0017-stats-channel.md)。
@@ -68,18 +62,19 @@ M1.5 引入的新依赖已按红线 10 登记（前端工具见 [0006-frontend-s
 - [x] hosting / channel / engine / adapter / parser / kernel / common / repository 分层落地；
 - [x] 公开页面 HttpGateway、按主机串行、最小间隔与失败冷却；
 - [x] 渠道声明式采集、快照及节点能力匹配（[0008-channel-execution.md](../40-specs/0008-channel-execution.md)）；
+- [x] 财经渠道预设及真实夹具回归，见 [0013-news-presets.md](../40-specs/0013-news-presets.md)；
 - [ ] 其他来源的通用策略与异常页面识别；
 - [x] `write_mode` 三模式、双键水位写入侧、`update_time` 刷新、`KDbException` 边界；
 - [x] 首个数据源的真实响应夹具、数据库回归与平台阅读联调。
 
-## M4 · process 结构化契约
+## M4 · process 文章批处理（首期已完成）
 
-设计与边界见 [process.md](../10-architecture/process.md)；输出契约仍在待确认事项中。
+设计与边界见 [process.md](../10-architecture/process.md)；首期范围见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
 
-- [ ] 确定输出表、字段、索引与增量消费规则；
-- [ ] 解析器/加工器注册与版本语义；
-- [ ] 以 `node_type='process'` 接入节点与任务机制；
-- [ ] 失败重试、幂等写入与重放测试。
+- [x] 确定输出表、字段、索引与增量消费规则；
+- [x] 解析器/加工器注册与版本语义；
+- [x] 独立批处理命令和增量消费；
+- [x] 失败重试、幂等写入与重放测试。
 
 ## M5 · admin REST 与 web 首期页面
 
@@ -104,7 +99,7 @@ REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定�
 可观测性与告警设计待补。
 
 - [ ] 语义层、查询引擎与物化/派生表（按真实需求立项）；
-- [ ] 健康探测、告警通道与规则注册；
+- [ ] 集群级健康探测、告警通道与规则注册；
 - [ ] 自包含发布、systemd 托管、日志与回滚方案。
 
 ## 暂不考虑

@@ -1,7 +1,7 @@
 # 新增一个特性
 
 > 状态：持续更新
-> 最后更新：2026-11-09
+> 最后更新：2026-12-23
 本文范围：从一个需求到可交付改动的分步做法。变更分类与文档同步矩阵以
 [change-protocol.md](../50-ai/change-protocol.md) 为准。
 
@@ -40,7 +40,7 @@
 **gRPC 契约 / proto**
 
 - 先读 [distributed.md](../10-architecture/distributed.md)「gRPC 双向流」与 [0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)；
-- proto 字段仍是草案，确认前不要当作稳定契约；
+- 遵循 [0023-schedule-v1.md](../20-adr/0023-schedule-v1.md) 的兼容约定，变更前先确认影响；
 - 改 `src/k-spider-grpc/Protos/scheduler.proto` 后重新构建，生成代码不手改；
 - 补 `tests/k-spider-grpc-tests` 的 round-trip；字段/错误码/流控确认后同步 distributed.md 与 roadmap。
 

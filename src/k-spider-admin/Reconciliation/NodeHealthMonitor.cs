@@ -16,6 +16,7 @@ namespace KSpider.Admin.Reconciliation;
 ///     再写数据库 offline 墓碑；随后立即触发任务重派，不必等待对账的常规超时窗口。
 /// </remarks>
 /// <param name="nodeDirectory">在线节点目录。</param>
+/// <param name="transitions"></param>
 /// <param name="nodes">sys_node 镜像仓储。</param>
 /// <param name="reconciliation">对账服务；用于立即重派节点名下任务。</param>
 /// <param name="options">心跳与对账周期配置。</param>
@@ -23,6 +24,7 @@ namespace KSpider.Admin.Reconciliation;
 /// <param name="logger">结构化日志。</param>
 public sealed class NodeHealthMonitor(
     INodeDirectory nodeDirectory,
+    NodeLifecycle transitions,
     ISysNodeRepository nodes,
     IReconciliationService reconciliation,
     IOptions<ReconciliationOptions> options,
@@ -51,9 +53,22 @@ public sealed class NodeHealthMonitor(
                 continue;
             }
 
-            // 先移除内存连接，避免对账继续把任务派回死节点。
-            nodeDirectory.MarkOffline(node.NodeId);
-            await nodes.MarkOfflineAsync(node.NodeId, cancellationToken);
+            // 快照可能已过期。与重连串行复核，不能把刚恢复心跳的节点移出目录。
+            var lifecycle = transitions.For(node.NodeId);
+            await lifecycle.WaitAsync(cancellationToken);
+            try
+            {
+                if (!nodeDirectory.TryGet(node.NodeId, out var current) || current.LastSeen != node.LastSeen)
+                {
+                    continue;
+                }
+                nodeDirectory.MarkOffline(node.NodeId);
+                await nodes.MarkOfflineAsync(node.NodeId, cancellationToken);
+            }
+            finally
+            {
+                lifecycle.Release();
+            }
             AdminLog.NodeOffline(logger, node.NodeId, node.LastSeen);
             await reconciliation.RequeueNodeTasksAsync(node.NodeId, cancellationToken);
         }

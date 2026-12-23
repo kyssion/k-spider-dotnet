@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <RootNamespace>KSpider.Process.Tests</RootNamespace>
+        <IsTestProject>true</IsTestProject>
+        <IsPackable>false</IsPackable>
+        <NoWarn>$(NoWarn);CA1822</NoWarn>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.NET.Test.Sdk" />
+        <PackageReference Include="MSTest.TestAdapter" />
+        <PackageReference Include="MSTest.TestFramework" />
+        <ProjectReference Include="../../src/k-spider-process/k-spider-process.csproj" />
+        <None Include="../../src/k-spider-test/TestData/stats_policy_detail.html;../../src/k-spider-test/TestData/sina_article_detail.html;../../src/k-spider-test/TestData/nbd_article_detail.html;../../db/001_business_tables.sql"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+</Project>

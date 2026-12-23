@@ -1,67 +1,48 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace KSpider.Admin.Scheduler;
 
-/// <summary>
-///     channel.schedule 的 admin 侧最小实现：只支持 enabled + interval_seconds。
-/// </summary>
-/// <remarks>
-///     cron / 时区 / 错过轮次语义仍是待确认项；当前对未知键直接失败，避免静默忽略配置。
-///     解析失败只影响单个渠道，由调度循环记录后跳过。
-/// </remarks>
-/// <param name="Enabled">是否启用调度。</param>
-/// <param name="IntervalSeconds">两轮之间的最小间隔（秒）。</param>
+/// <summary>间隔和日历互斥。关闭的规则仍须合法，防止重新启用时才暴露错误。</summary>
+/// <param name="Enabled">调度独立于渠道的启停状态。</param>
+/// <param name="IntervalSeconds">固定间隔秒数。日历模式或未配置时为零。</param>
 public sealed record ChannelSchedule(bool Enabled, int IntervalSeconds)
 {
-    /// <summary>
-    ///     解析 channel.schedule JSON。
-    /// </summary>
-    /// <param name="json">数据库中的 schedule JSON 文本。</param>
-    /// <returns>解析后的调度配置。</returns>
-    /// <exception cref="FormatException">JSON 不是对象、键未知或取值不合法。</exception>
-    /// <exception cref="JsonException">JSON 语法错误。</exception>
+    internal CalendarSchedule? Calendar { get; init; }
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    private sealed record Config(bool Enabled = false, int? IntervalSeconds = null, string? Cron = null, string? Timezone = null);
+
+    /// <summary>保存配置与后台调度共用严格解析入口，兼容历史空对象。</summary>
+    /// <param name="json">渠道调度对象，未知或重复配置必须拒绝。</param>
+    /// <returns>已校验且可直接用于到期判定的规则。</returns>
+    /// <exception cref="FormatException">配置语法、范围或模式组合无效。</exception>
     public static ChannelSchedule Parse(string json)
     {
-        using var document = JsonDocument.Parse(json);
-        if (document.RootElement.ValueKind != JsonValueKind.Object)
+        try
         {
-            throw new FormatException("channel.schedule 必须是 JSON 对象");
-        }
-
-        var enabled = false;
-        var intervalSeconds = 0;
-
-        foreach (var property in document.RootElement.EnumerateObject())
-        {
-            switch (property.Name)
+            using var document = JsonDocument.Parse(json, new JsonDocumentOptions { AllowDuplicateProperties = false });
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                root.EnumerateObject().Any(p => p.Value.ValueKind == JsonValueKind.Null))
             {
-                case "enabled":
-                    if (property.Value.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                    {
-                        throw new FormatException("channel.schedule.enabled 必须是布尔值");
-                    }
-
-                    enabled = property.Value.GetBoolean();
-                    break;
-                case "interval_seconds":
-                    if (property.Value.ValueKind != JsonValueKind.Number ||
-                        !property.Value.TryGetInt32(out intervalSeconds) ||
-                        intervalSeconds <= 0)
-                    {
-                        throw new FormatException("channel.schedule.interval_seconds 必须是正整数");
-                    }
-
-                    break;
-                default:
-                    throw new FormatException($"channel.schedule 存在未知键：{property.Name}");
+                throw new FormatException("调度必须是无空值的 JSON 对象");
             }
+            var value = root.Deserialize<Config>(KSpider.Grpc.Execution.ChannelExecution.Json)!;
+            if (value.Cron is not null && value.Timezone is not null && value.IntervalSeconds is null)
+            {
+                return new ChannelSchedule(value.Enabled, 0) { Calendar = new CalendarSchedule(value.Cron, value.Timezone) };
+            }
+            if (value.Cron is not null || value.Timezone is not null || value.IntervalSeconds is <= 0 ||
+                value.Enabled && !value.IntervalSeconds.HasValue)
+            {
+                throw new FormatException("请提供正整数间隔，或同时指定 cron 和时区，两种模式不可混用");
+            }
+            return new ChannelSchedule(value.Enabled, value.IntervalSeconds ?? 0);
         }
-
-        if (enabled && intervalSeconds <= 0)
+        catch (JsonException ex)
         {
-            throw new FormatException("启用调度时必须提供 interval_seconds");
+            throw new FormatException("调度参数重复、无法识别或类型错误", ex);
         }
-
-        return new ChannelSchedule(enabled, intervalSeconds);
     }
 }

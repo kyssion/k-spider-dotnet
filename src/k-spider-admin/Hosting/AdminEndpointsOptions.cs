@@ -13,9 +13,12 @@ public sealed class AdminEndpointsOptions
     /// <summary>配置节名。</summary>
     public const string SectionName = "Admin:Endpoints";
 
-    /// <summary>绑定地址；开发默认仅本机，生产按部署改为 0.0.0.0 或内网地址。</summary>
+    /// <summary>匿名管理端始终限制在本机。</summary>
     [Required(AllowEmptyStrings = false)]
     public string BindAddress { get; set; } = "127.0.0.1";
+
+    /// <summary>节点独立监听地址，缺省时沿用管理端回环地址。</summary>
+    public string? GrpcBindAddress { get; set; }
 
     /// <summary>REST HTTP/1.1 端口。</summary>
     [Range(1, 65535)]

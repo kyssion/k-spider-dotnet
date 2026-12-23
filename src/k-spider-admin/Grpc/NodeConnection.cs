@@ -75,6 +75,9 @@ public sealed class NodeConnection : IDisposable
     /// <summary>连接是否已关闭。</summary>
     public bool IsClosed => _closed.IsCancellationRequested;
 
+    // 重连或心跳判死时立即结束旧流的阻塞读，避免等待下一条上行消息。
+    internal CancellationToken Closed => _closed.Token;
+
     /// <summary>
     ///     更新心跳时间与在跑任务数；负数被钳制为 0。
     /// </summary>

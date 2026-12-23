@@ -6,11 +6,9 @@
 ## 这是什么
 
 k-spider 是「抓取 → 处理 → 展示」的数据平台。项目定位、目标与非目标见 [vision.md](docs/00-overview/vision.md)；
-模块清单、落地状态与仓库结构以根 [README.md](README.md) 为唯一来源；当前处于 v2 重建期，服务代码从骨架逐步落地。
-
-`./scripts/verify.sh` 同时运行 v2 架构/契约守卫、admin 核心测试与 v1 过渡测试；crawler/process 服务测试仍待 M3/M4，绿色不代表完整数据链路已实现。
-模块状态见根 [README.md](README.md) 状态表，下一步顺序与门禁边界见 [roadmap.md](docs/00-overview/roadmap.md)「M1.5」与
-[testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」；该节同时给出 M1.5 的目标门禁。
+模块清单、落地状态与仓库结构以根 [README.md](README.md) 为唯一来源。
+近期顺序见 [roadmap.md](docs/00-overview/roadmap.md)，默认验证范围与 Live 边界见
+[testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」。
 
 ## 项目结构与命令
 
@@ -105,7 +103,7 @@ admin 无用户控制，未来认证设计见 [auth.md](docs/10-architecture/aut
   对账扫描与条件更新走裸 SQL；异常包 `KDbException`；
 - 数据访问异常（`KDbException`）与数据本身失败分开：前者不消耗重试次数；
 - 源适配器线程安全：游标与页状态走参数/返回值，不用可变实例字段；
-- 分布式契约（proto + 生成代码）在 `src/k-spider-grpc/`，admin / crawler 共同引用；proto 字段仍待确认，草案见该项目的 `Protos/scheduler.proto`；各服务不共享实体项目；
+- 分布式契约（proto + 生成代码）在 `src/k-spider-grpc/`，admin / crawler 共同引用；v1 兼容边界见 [distributed.md](docs/10-architecture/distributed.md)「gRPC 双向流」；各服务不共享实体项目；
 - 新增 NuGet 包：`Directory.Packages.props` 加 `PackageVersion` + csproj 加无版本 `PackageReference`；
 - 测试夹具用接口真实响应，新增夹具登记来源与抓取时间；Live 用例门禁排除；
 - 凭据红线：仓库不提交真实凭据；环境值由部署方注入。
