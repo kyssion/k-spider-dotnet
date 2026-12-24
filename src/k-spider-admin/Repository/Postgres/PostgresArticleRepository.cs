@@ -50,13 +50,14 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
 
     private const string Jobs = """
         SELECT id,kind,status,from_id,to_id,last_id,succeeded,failed,update_time,create_time,
-            skipped,storage_failures,last_error,next_attempt_at,storage_detail_id FROM sys_article_job
+            skipped,storage_failures,last_error,next_attempt_at,storage_detail_id,last_progress_at FROM sys_article_job
         """;
 
     private static ArticleJobView ReadJob(DbDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2),
         r.IsDBNull(3) ? null : r.GetInt64(3), r.IsDBNull(4) ? null : r.GetInt64(4), r.GetInt64(5),
         r.GetInt64(6), r.GetInt64(7), GetDateTime(r, 8), GetDateTime(r, 9), r.IsDBNull(10) ? null : r.GetInt64(10),
-        r.GetInt32(11), GetNullableString(r, 12), r.IsDBNull(13) ? null : GetDateTime(r, 13), r.IsDBNull(14) ? null : r.GetInt64(14));
+        r.GetInt32(11), GetNullableString(r, 12), r.IsDBNull(13) ? null : GetDateTime(r, 13), r.IsDBNull(14) ? null : r.GetInt64(14),
+        r.IsDBNull(15) ? null : GetDateTime(r, 15));
 
     /// <summary>兼容原有数组调用，控制台按编号跟踪使用独立的分页查询。</summary>
     internal Task<List<ArticleJobView>> JobsAsync(CancellationToken ct) => ExecuteAsync(db =>

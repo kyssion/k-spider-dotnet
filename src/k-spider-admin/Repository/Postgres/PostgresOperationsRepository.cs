@@ -9,7 +9,8 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
 {
     internal sealed record Metrics(DateTime Now, DateTime? LastCycleAt, long? Pending, long Failed, long Queued,
         long Paused, long Retrying, DateTime? OldestQueuedAt, long Waiting, long Unsupported,
-        IReadOnlyList<ChannelHealth> Channels, long Faults, IReadOnlyList<long> InvalidTasks, long DetailFaults)
+        IReadOnlyList<ChannelHealth> Channels, long Faults, IReadOnlyList<long> InvalidTasks, long DetailFaults,
+        ReadyReplayView? OldestReadyReplay)
     {
         internal IReadOnlyList<HostWaitView> HostWaits { get; init; } = [];
         internal IReadOnlyList<(long Channel, long[] Ids)> Conflicts { get; init; } = [];
@@ -71,7 +72,9 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
         var summary = (await db.QueryToListAsync(r => new Metrics(GetDateTime(r, 0),
             r.IsDBNull(1) ? null : GetDateTime(r, 1), r.IsDBNull(2) ? null : r.GetInt64(2), r.GetInt64(3),
             r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.IsDBNull(7) ? null : GetDateTime(r, 7),
-            r.GetInt64(8), r.GetInt64(9), [], r.GetInt64(10), [], r.GetInt64(11)), $"""
+            r.GetInt64(8), r.GetInt64(9), [], r.GetInt64(10), [], r.GetInt64(11),
+            r.IsDBNull(12) ? null : new ReadyReplayView(r.GetInt64(12), r.GetInt64(13),
+                r.IsDBNull(14) ? null : GetDateTime(r, 14), GetDateTime(r, 15))), $"""
             WITH articles AS (
                 SELECT count(*) FILTER (WHERE a.status='failed' AND {ArticleInputs.Current}) AS failed,
                     count(*) FILTER (WHERE p.code IS NOT NULL AND {ArticleInputs.Current} IS NOT TRUE) AS waiting,
@@ -85,10 +88,17 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                     count(*) FILTER (WHERE status='queued' AND storage_failures>0) AS retrying,
                     min(create_time) FILTER (WHERE status='queued') AS oldest
                 FROM sys_article_job WHERE kind='replay'
+            ), ready AS (
+                -- 不让刚完成的增量巡检或其他重放的进度掩盖停滞作业。
+                SELECT id,last_id,last_progress_at,greatest(create_time,last_progress_at,next_attempt_at) AS since
+                FROM sys_article_job WHERE kind='replay' AND status='queued'
+                  AND (next_attempt_at IS NULL OR next_attempt_at<=now())
+                ORDER BY since,id LIMIT 1
             )
             SELECT now(),j.update_time,j.pending_count,a.failed,q.queued,q.paused,q.retrying,q.oldest,a.waiting,a.unsupported,
-                (SELECT count(*) {PostgresArticleRepository.CurrentFaults}),(SELECT count(*) {CurrentFaults})
-            FROM articles a CROSS JOIN jobs q LEFT JOIN (
+                (SELECT count(*) {PostgresArticleRepository.CurrentFaults}),(SELECT count(*) {CurrentFaults}),
+                r.id,r.last_id,r.last_progress_at,r.since
+            FROM articles a CROSS JOIN jobs q LEFT JOIN ready r ON true LEFT JOIN (
                 SELECT update_time,pending_count FROM sys_article_job WHERE kind='incremental'
                 ORDER BY update_time DESC,id DESC LIMIT 1
             ) j ON true
@@ -127,7 +137,8 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             r.GetInt64(25), r.GetBoolean(26), r.GetInt64(27), r.IsDBNull(28) ? null : GetDateTime(r, 28),
             GetNullableInt32(r, 29), GetNullableInt32(r, 30), r.IsDBNull(31) ? null : r.GetBoolean(31), GetNullableString(r, 32),
             r.IsDBNull(33) ? null : r.GetInt64(33), GetNullableString(r, 34), GetNullableString(r, 35),
-            r.IsDBNull(36) ? null : GetDateTime(r, 36), r.GetInt64(37), r.GetInt64(38))
+            r.IsDBNull(36) ? null : GetDateTime(r, 36), r.GetInt64(37), r.GetInt64(38), r.GetInt64(39),
+            r.IsDBNull(40) ? null : r.GetInt64(40))
         { Active = !r.IsDBNull(7) }, $$"""
             WITH recent AS (
                 SELECT id,task_detail->>'channel_id' AS channel_id,status,create_time,update_time,left(extra->>'last_error',512) AS error,
@@ -156,11 +167,13 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 SELECT channel_id,max(update_time) AS updated,min(create_time) AS first,
                     count(*) FILTER (WHERE exec_status<>'success') AS pending,
                     min(coalesce(pending_since,create_time)) FILTER (WHERE exec_status<>'success') AS oldest_pending,
-                    -- 旧记录可能携带无效日期。静默跳过格式错误，不能让一条损坏的退避时间中断全部巡检。
-                    count(*) FILTER (WHERE exec_status='failed' AND jsonb_path_exists_tz(
-                        to_jsonb(replace(extra->>'next_retry_at','Z','+00:00')), '$ ? (@.datetime() > $now.datetime())',
-                        jsonb_build_object('now',now()),true)) AS retrying,
-                    count(*) FILTER (WHERE extra ? 'wait_host') AS blocked FROM data_source GROUP BY channel_id
+                    count(*) FILTER (WHERE due IS FALSE) AS retrying,
+                    count(*) FILTER (WHERE due IS NULL) AS invalid,
+                    min(id) FILTER (WHERE due IS NULL) AS invalid_id,
+                    count(*) FILTER (WHERE extra ? 'wait_host') AS blocked
+                FROM (SELECT s.id,s.channel_id,s.update_time,s.create_time,s.pending_since,s.exec_status,s.extra,
+                        {{DetailInputs.RetryDue("now()")}} AS due FROM data_source s) classified
+                GROUP BY channel_id
             ), success AS (
                 SELECT channel_id,max(update_time) AS written,max(create_time) AS added
                 FROM data_detail WHERE exec_status='success' GROUP BY channel_id
@@ -190,7 +203,8 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 CASE WHEN jsonb_typeof(b.extra->'list_complete')='boolean' THEN (b.extra->>'list_complete')::boolean END,
                 CASE WHEN b.extra->>'list_stop_reason' IN ('completed','scan_limit','read_error','parse_error','write_error','unknown')
                     THEN b.extra->>'list_stop_reason' END,
-                latest.id,latest.status,latest.error,latest.create_time,coalesce(f.retrying,0),coalesce(iso.total,0)
+                latest.id,latest.status,latest.error,latest.create_time,coalesce(f.retrying,0),coalesce(iso.total,0),
+                coalesce(f.invalid,0),f.invalid_id
             FROM channel c LEFT JOIN freshness f ON f.channel_id=c.id LEFT JOIN expiry e ON e.channel_id=c.id
             LEFT JOIN success s ON s.channel_id=c.id LEFT JOIN rounds r ON r.channel_id=c.id::text
             LEFT JOIN sys_channel_schedule l ON l.channel_id=c.id
@@ -237,7 +251,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 ('sys_detail_fault','id:bigint source_id:bigint input_hash:bytea attempts:int last_error:text next_attempt_at:timestamptz update_time:timestamptz'),
                 ('sys_host_cooldown','host:text review_id:uuid released_token:uuid lease_token:uuid lease_until:timestamptz cooldown_until:timestamptz last_error:text'),
                 ('sys_article_fault','id:bigint detail_id:bigint input_time:timestamptz parser_code:text parser_version:int attempts:int last_error:text next_attempt_at:timestamptz create_time:timestamptz update_time:timestamptz'),
-                ('sys_article_job','id:bigint retry_first:bool kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
+                ('sys_article_job','id:bigint retry_first:bool last_progress_at:timestamptz kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
             ) t(name,columns) CROSS JOIN LATERAL unnest(string_to_array(t.columns,' ')) AS spec
             WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(t.name)
                 AND a.attname=split_part(spec,':',1) AND a.atttypid=split_part(spec,':',2)::regtype

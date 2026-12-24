@@ -65,7 +65,7 @@ k-spider-admin/
 调度、对账和清理的时钟来源见 [distributed.md](distributed.md)「时间基准」。
 
 `ReconciliationLoop` 按 [distributed.md](distributed.md)「对账」处理失联和超期。
-`NodeHealthMonitor` 按心跳超时把节点写为 offline 墓碑并重派其名下任务。
+`NodeHealthMonitor` 按心跳超时把节点写为 offline 墓碑，名下任务按 [distributed.md](distributed.md)「重派与取消」对账。
 `TaskCleanupLoop` 分批删除终态任务与过期 offline 节点，非终态行永不清理。
 
 ### gRPC 节点通道
@@ -128,7 +128,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 - `POST /api/channels/{id}/run` 遵循 [distributed.md](distributed.md)「手动触发」，成功建单返回 202 和 taskId。渠道不存在返回 404 not_found。非启用、版本变化、已有任务或节点不匹配返回 409 conflict，配置非法返回 400 validation。实际执行状态以任务详情为准。
 - `GET /api/articles` 接受 page、pageSize（默认 1、20，上限 100）、channelId、status（success 或 failed）、q（最多 200 字）。标题和正文按字面子串匹配，按更新时间、编号倒序，返回 items、page、pageSize、total。条目包含 id、detailId、sourceId、channelId、channelName、title、sourceUrl、status、failCount、lastError、nextRetryAt、updatedAt、inputState。status 是上次加工结果。inputState 取 current（成功详情的来源、解析器、版本及输入更新时间均匹配）、pending（支持但待更新）或 unsupported（当前输入不可加工）。无结果的详情只进入监控统计。`GET /api/articles/{id}` 另含 body，缺失返回 404。
-- `POST /api/article-jobs` 接受 fromId、toId 正整数闭区间，返回 202 和作业 id。非法范围或筛选返回 400 validation。`GET /api/article-jobs` 最多返回 100 项，待执行优先，再按最近更新和编号降序，字段为 id、kind、status、fromId、toId、lastId、succeeded、failed、updatedAt、createdAt、skipped、storageFailures、storageDetailId、lastError、nextAttemptAt。执行边界见 [process.md](process.md)「周期与重放作业」。
+- `POST /api/article-jobs` 接受 fromId、toId 正整数闭区间，返回 202 和作业 id。非法范围或筛选返回 400 validation。`GET /api/article-jobs` 最多返回 100 项，待执行优先，再按最近更新和编号降序，字段为 id、kind、status、fromId、toId、lastId、succeeded、failed、updatedAt、createdAt、skipped、storageFailures、storageDetailId、lastError、nextAttemptAt、lastProgressAt。执行边界见 [process.md](process.md)「周期与重放作业」。
 - `GET /api/article-jobs/history` 返回分页对象，分页参数同文章列表。可组合 id（正整数）、kind（incremental / replay）、status（queued / paused / completed），先筛选再按编号倒序分页。`POST /api/article-jobs/{id}/resume` 仅将暂停的重放重新排队，成功 204，编号非法 400，不存在 404，状态冲突 409。
 - `GET /api/operations` 返回 onlineNodes、pending、lastCycleAt、failedArticles、queuedJobs、pausedJobs、retryingJobs、oldestQueuedAt、waitingArticles、unsupportedDetails、channels 和 alerts。在线数以当前采集连接为准。待办和最近周期时间在首次巡检前为空。失败文章只计匹配当前输入的失败，等待加工统计成功详情中可解析但缺少当前结果的数量，未支持统计其余无解析器的成功详情。排队含退避中的作业，最早等待时间取排队作业的最早创建时间。
 - 渠道包含 channelId、name、lastSourceAt（原资源更新时间）、lastAttemptAt（最近建单或资源操作）、lastSuccessAt（最近成功详情写入）、lastAddedAt（最近新增详情）、lastSuccessfulRoundAt（保留历史内最近成功轮次，含无新增）、inactiveTaskId（无进展任务）、abandonedTaskId（最近一轮放弃时的任务）、retentionDays、expiredSources、affectedDetails、affectedArticles、stale、repeatedFailure。到期影响见 [data-model.md](data-model.md)「保留与归档」。
@@ -136,7 +136,9 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 ### 持续运行接口
 
-依据 [0034-operational-continuity.md](../20-adr/0034-operational-continuity.md)，GET /api/operations 的渠道增加 latestTaskId、latestTaskStatus、latestTaskError、latestTaskAt（最近建单时间），无任务时为空。历史产出仍由 reportTaskId 定位。retryingDetails 统计尚未到内容重试时间的失败详情，isolatedDetails 统计当前输入的存储隔离。blockedDetails 保留能力等待口径。各类等待按条件独立统计。损坏的退避时间不计入内容等待。
+依据 [0034-operational-continuity.md](../20-adr/0034-operational-continuity.md)，GET /api/operations 的渠道增加 latestTaskId、latestTaskStatus、latestTaskError、latestTaskAt（最近建单时间），无任务时为空。历史产出仍由 reportTaskId 定位。retryingDetails 统计尚未到内容重试时间的失败详情，isolatedDetails 统计当前输入的存储隔离。blockedDetails 保留能力等待口径。各类等待按条件独立统计。损坏的退避时间不计入内容等待。invalidRetryDetails 统计异常条数，invalidRetrySourceId 指向其中编号最小的资源，无异常时为空，存在异常即告警。判定见 [data-model.md](data-model.md)「异常退避时间」。
+
+按 [0035-queue-progress.md](../20-adr/0035-queue-progress.md)，运行保障增加 oldestReadyReplay。取已到执行时间的排队重放中等待最久的一项，依次按 readySince 和作业号升序。返回 id、lastId、lastProgressAt 和 readySince。等待起点取创建、最近游标推进和当前退避截止三者中最晚者，推进时间未知时显示为空。没有可执行重放则对象为空。等待超过 ProcessTimeoutSeconds 时单独告警，增量心跳和其他作业的进度不抵销此信号。
 
 顶层 hostWaits 按主机列出有效冷却或到期未确认的许可，字段为 host、cooldownUntil、reason、leaseUntil 和 reviewId。仅可人工解除时返回非空恢复编号。POST /api/host-reviews/{id}/resume 使用该 UUID，成功 204，编号无效 400 validation，许可变化、尚未到期或仍在冷却返回 409 conflict。冲突任务、主机等待与超龄待办进入巡检告警。
 
@@ -152,7 +154,7 @@ GET /api/article-faults 按编号升序，after 为上一页末编号，缺省 0
 
 ## 配置
 
-`Admin:Monitoring` 下的 `IntervalSeconds`（默认 60）控制巡检间隔。`ProcessTimeoutSeconds`（300）判定加工心跳超时及最久排队告警，须长于加工周期。`SourceStaleHours`（24）为成功详情的宽限时间。启用的渠道在成功基准之后至少有一次计划已超过宽限才标记过期。无成功时取渠道创建与最早资源的较早时间。编辑、失败、无新增且无详情写入均不刷新基准。`BacklogThreshold`（100）触发加工待办告警。`DetailBacklogHours`（默认 24，范围 1 至 87600 小时）判定启用渠道的详情积压。最早待办达到该时长即告警，最近新增不影响判断。`FailureThreshold`（3）判定最近连续失败轮次。无节点、当前解析失败、重放故障或暂停、无活动和最近一轮放弃也提示。日志只写告警变化及恢复。
+`Admin:Monitoring` 下的 `IntervalSeconds`（默认 60）控制巡检间隔。`ProcessTimeoutSeconds`（300）判定加工心跳超时、最久排队及重放游标停滞告警，须长于加工周期。`SourceStaleHours`（24）为成功详情的宽限时间。启用的渠道在成功基准之后至少有一次计划已超过宽限才标记过期。无成功时取渠道创建与最早资源的较早时间。编辑、失败、无新增且无详情写入均不刷新基准。`BacklogThreshold`（100）触发加工待办告警。`DetailBacklogHours`（默认 24，范围 1 至 87600 小时）判定启用渠道的详情积压。最早待办达到该时长即告警，最近新增不影响判断。`FailureThreshold`（3）判定最近连续失败轮次。无节点、当前解析失败、重放故障或暂停、无活动和最近一轮放弃也提示。日志只写告警变化及恢复。
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |

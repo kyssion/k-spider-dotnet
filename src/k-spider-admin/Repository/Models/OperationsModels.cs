@@ -8,7 +8,10 @@ internal sealed record ArticleView(long Id, long DetailId, long SourceId, long C
 /// <summary>作业完成只表示区间已扫描，解析结果按累计计数查看。</summary>
 internal sealed record ArticleJobView(long Id, string Kind, string Status, long? FromId, long? ToId,
     long LastId, long Succeeded, long Failed, DateTime UpdatedAt, DateTime CreatedAt, long? Skipped,
-    int StorageFailures, string? LastError, DateTime? NextAttemptAt, long? StorageDetailId);
+    int StorageFailures, string? LastError, DateTime? NextAttemptAt, long? StorageDetailId, DateTime? LastProgressAt);
+
+/// <summary>仅跟踪可执行的排队重放。等待起点可晚于游标推进时间，退避中的作业不占位。</summary>
+internal sealed record ReadyReplayView(long Id, long LastId, DateTime? LastProgressAt, DateTime ReadySince);
 
 /// <summary>渠道数据新鲜度与到期影响，所有指标均为只读。</summary>
 internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? LastSourceAt, int? RetentionDays,
@@ -20,7 +23,7 @@ internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? Last
     long Unlisted, bool ScanCapped, long DiscoveryLimitStreak, DateTime? OldestPendingAt,
     int? CompletedPages, int? FailedPage, bool? ListComplete, string? ListStopReason,
     long? LatestTaskId, string? LatestTaskStatus, string? LatestTaskError, DateTime? LatestTaskAt,
-    long RetryingDetails, long IsolatedDetails)
+    long RetryingDetails, long IsolatedDetails, long InvalidRetryDetails, long? InvalidRetrySourceId)
 {
     // 仅用于判断是否巡检，不向旧客户端增加新的调度状态口径。
     internal bool Active { get; init; }
@@ -41,4 +44,4 @@ internal sealed record ArticleFaultView(long Id, long DetailId, long ChannelId, 
 internal sealed record OperationsView(int OnlineNodes, long? Pending, DateTime? LastCycleAt, long FailedArticles,
     long QueuedJobs, IReadOnlyList<ChannelHealth> Channels, IReadOnlyList<string> Alerts,
     long PausedJobs, long RetryingJobs, DateTime? OldestQueuedAt, long WaitingArticles, long UnsupportedDetails, long IncrementalFaults, long DetailFaults,
-    IReadOnlyList<HostWaitView> HostWaits);
+    IReadOnlyList<HostWaitView> HostWaits, ReadyReplayView? OldestReadyReplay);

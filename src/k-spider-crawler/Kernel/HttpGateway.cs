@@ -93,6 +93,7 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
                 await response.Content.LoadIntoBufferAsync(Math.Min(client.MaxResponseContentBufferSize, MaxBytes), request.Token);
                 var raw = await response.Content.ReadAsByteArrayAsync(request.Token);
                 request.Token.ThrowIfCancellationRequested();
+                SourceRestriction.Inspect(raw);
                 inspect?.Invoke(raw);
                 return raw;
             }

@@ -109,5 +109,6 @@
 | [0019-crawl-recovery.md](0019-crawl-recovery.md) | 持续采集故障恢复 | 已实现 |
 | [0020-crawl-continuity.md](0020-crawl-continuity.md) | 采集连续性与重叠建单 | 已实现 |
 | [0021-operational-continuity.md](0021-operational-continuity.md) | 持续运行与积压诊断 | 已实现 |
+| [0022-queue-progress.md](0022-queue-progress.md) | 异常隔离与队列推进 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

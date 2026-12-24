@@ -154,7 +154,7 @@ createdb -T template0 restored
 pg_restore --exit-on-error --single-transaction -d restored "$work/backup.dump"
 # 在还原库的独立副本内验证等长改写，保留原始还原结果。
 sql -d restored -f "$pkg/verify-restore.sql" > "$work/clean"
-for target in data_source processed_article sys_detail_fault sys_host_cooldown review_id retry_first; do
+for target in data_source processed_article sys_detail_fault sys_host_cooldown review_id retry_first last_progress_at; do
   if [[ $target == data_source ]]; then
     mutation="UPDATE data_source SET raw=set_byte(raw,0,get_byte(raw,0)#1) WHERE id=1"
   elif [[ $target == sys_detail_fault ]]; then
@@ -163,6 +163,8 @@ for target in data_source processed_article sys_detail_fault sys_host_cooldown r
     mutation="UPDATE sys_host_cooldown SET cooldown_until=cooldown_until+interval '1 minute'"
   elif [[ $target == review_id ]]; then
     mutation="UPDATE sys_host_cooldown SET review_id=gen_random_uuid()"
+  elif [[ $target == last_progress_at ]]; then
+    mutation="UPDATE sys_article_job SET last_progress_at=NULL WHERE kind='replay'"
   elif [[ $target == retry_first ]]; then
     mutation="UPDATE sys_article_job SET retry_first=NOT retry_first WHERE kind='incremental'"
   else

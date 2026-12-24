@@ -28,6 +28,12 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 45 | JSON 列表收到八种 HTTP 200 验证页，两次派发共请求 16 次，无共享冷却 | [QueueLiveTests.cs](../../tests/k-spider-crawler-tests/QueueLiveTests.cs) 中 RestrictionPrecedesFormatAndWrite 核对第二次零访问，NativeRestrictionAndOrdinaryFormatError 区分内置入口与普通内容错误 |
+| 46 | 宽选择器 body 接收滑块验证页，详情与任务均记成功 | [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 覆盖限制页与正常文章提及验证的对照，写入检查见第 45 项同一用例 |
+| 47 | 详情 1 持锁，客户端命令超时，三轮增量心跳后详情 8 的独立重放仍排队 | [QueueLiveTests.cs](../../tests/k-spider-process-tests/QueueLiveTests.cs) 中 ReplayLockYieldsWithoutSkipping 验证第二个作业完成与原作业续做，CancelReplayPreservesProgress 覆盖等锁取消 |
+| 48 | 失败资源的日期含非法月份，连续领取报 22008 | [QueueLiveTests.cs](../../tests/k-spider-crawler-tests/QueueLiveTests.cs) 中 InvalidRetryDoesNotBlockFollowingSource 验证后续行可领，校正后按原位置恢复 |
+| 49 | 固定两组待办和节点，五轮均选只兼容受限历史主机的节点 | [QueueLiveTests.cs](../../tests/k-spider-admin-tests/Live/QueueLiveTests.cs) 中 ScheduleOldestExecutableHistory 覆盖许可、冷却、重排时间、内容退避和同版存储隔离 |
+| 50 | 暂停和退役渠道连续重派三次耗尽额度 | [QueueLiveTests.cs](../../tests/k-spider-admin-tests/Live/QueueLiveTests.cs) 中 ReconciliationHonoursChannelStateAndDeadline、PauseWinsAgainstWaitingRedispatch 与 RetiredRoundRequiresEvidence 核对锁后状态、代次、探测证据和期限 |
 | 39 | 冷却写入被拒后另一节点在第 60 秒再次请求。429 要求等待 1200 秒，拒写后只剩许可 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 UnconfirmedRateLimitRequiresReviewAfterExpiry 核对到期后零新增请求，TransientReleaseRetriesPreserveConfirmedDeadline 核对补记次数和期限 |
 | 40 | 历史冲突重派先改写代次再检查互斥。同渠道 running 与 run_failed 分别在互斥恢复前后对账 | [ContinuityLiveTests.cs](../../tests/k-spider-admin-tests/Live/ContinuityLiveTests.cs) 中 ConflictingRoundsPreserveAttemptUntilCancelled 核对启动前后两种状态，取消多余任务后只下行一次 |
 | 41 | 旧稿重试占满加工批次。每批 100 条，12100 条旧失败和一条新稿，模拟 125 轮仍无新结果 | [ContinuityLiveTests.cs](../../tests/k-spider-process-tests/ContinuityLiveTests.cs) 中 BothQueuesAdvanceUnderPressure 逐轮核对两类处理量，FairCycleSharesAndBorrowsSlots 验证单条轮转和借用 |

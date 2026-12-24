@@ -181,6 +181,21 @@ public sealed class ReconciliationService(
             return;
         }
 
+        // 到期在探测前处理。暂停不消耗次数，也不能因没有接手节点或已达上限而提前放弃。
+        if (task.ChannelStatus == "paused")
+        {
+            return;
+        }
+        if (task.ChannelStatus == "retired")
+        {
+            // 判死和探测无应答都不足以证明原执行已结束，仍持有或归属未知时等原时限。
+            if (notHeld || status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed)
+            {
+                await adminTasks.TryAbandonAsync(task, "渠道已退役，任务已失败或确认无人持有", cancellationToken);
+            }
+            return;
+        }
+
         if (extra.FailCount >= _options.MaxFailCount)
         {
             await adminTasks.TryAbandonAsync(task, reason, cancellationToken);

@@ -123,27 +123,20 @@ internal sealed partial class RoundRepository
     internal Task<Resource?> TakeAsync(ChannelRound round, CancellationToken ct, Resource? after = null,
         string[]? hosts = null, string[]? adapters = null, string[]? blockedHosts = null)
     {
-        const string sql = $"""
+        const string cutoff = "coalesce(@cutoff::timestamptz,statement_timestamp())";
+        var sql = $"""
             UPDATE data_source SET exec_status='running',update_time=now()
             WHERE id=(
               SELECT s.id FROM data_source s WHERE s.channel_id=@channel AND s.exec_status<>'success'
               -- 与规则解析器相同，未指定详情主机时沿用发现页。过滤只用于本次避让，网关仍逐条校验。
-              AND (cardinality(@blocked::text[])=0 OR lower(coalesce(
-                  extra->'crawl'->>'detail_host',substring(extra->'crawl'->>'list_url' from '(?i)^https://([^/:]+)'),
-                  CASE WHEN adapter='stats.zxfb.list' THEN '{ChannelExecution.StatsHost}' ELSE '' END
-              ))<>ALL(@blocked::text[]))
-              AND NOT EXISTS (SELECT 1 FROM sys_detail_fault f WHERE {DetailInputs.Current}
-                AND (f.next_attempt_at IS NULL OR f.next_attempt_at>coalesce(@cutoff::timestamptz,statement_timestamp())))
-              AND (coalesce(retry_queued_at,pending_since,create_time),id) >
+              AND (cardinality(@blocked::text[])=0 OR {DetailInputs.TargetHost}<>ALL(@blocked::text[]))
+              AND {DetailInputs.Eligible(cutoff)}
+              AND ({DetailInputs.QueueTime},id) >
                   (coalesce(@after::timestamptz,'-infinity'::timestamptz),@afterId)
-              AND coalesce(retry_queued_at,pending_since,create_time)<=coalesce(@cutoff::timestamptz,statement_timestamp())
               AND (NOT (extra ? 'wait_host') OR
                 (adapter=ANY(@adapters::text[]) AND detail_adapter=ANY(@adapters::text[]) AND
                 (extra->>'wait_host'='' OR extra->>'wait_host'=ANY(@hosts::text[]))))
-              AND (exec_status IN ('pending','running') OR
-                (exec_status='failed' AND coalesce((extra->>'next_retry_at')::timestamptz,'-infinity'::timestamptz)
-                    <=coalesce(@cutoff::timestamptz,statement_timestamp())))
-              ORDER BY coalesce(retry_queued_at,pending_since,create_time),id LIMIT 1 FOR UPDATE)
+              ORDER BY {DetailInputs.QueueTime},id LIMIT 1 FOR UPDATE)
             RETURNING id,channel_id,record_key,detail_adapter,write_mode,raw,adapter,(extra->'crawl')::text,
                 coalesce(retry_queued_at,pending_since,create_time),coalesce(@cutoff::timestamptz,statement_timestamp())
             """;

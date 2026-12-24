@@ -493,6 +493,7 @@ test('区分最近尝试、历史报告与主机等待，冲突后重新核对�
       json: {
         ...metrics,
         alerts: ['渠道 2 详情积压已达 24 小时'],
+        oldestReadyReplay: { id: 52, lastId: 47, readySince: updatedAt, lastProgressAt: updatedAt },
         hostWaits: [
           { host: 'cool.example', cooldownUntil: updatedAt, reason: '来源响应 HTTP 429' },
           ...(posted.length < 2
@@ -517,6 +518,8 @@ test('区分最近尝试、历史报告与主机等待，冲突后重新核对�
             pendingDetails: 8,
             blockedDetails: 1,
             retryingDetails: 2,
+            invalidRetryDetails: 1,
+            invalidRetrySourceId: 16,
             isolatedDetails: 3,
           },
         ],
@@ -536,6 +539,10 @@ test('区分最近尝试、历史报告与主机等待，冲突后重新核对�
     '来源响应 HTTP 503',
     '列表完成',
     '内容退避 2',
+    '重试时间异常 1 条 · 资源 #16',
+    '可执行等待起点',
+    '游标 #47',
+    '最近推进',
     '存储隔离 3',
     '等待兼容节点 1',
     '详情积压已达 24 小时',
@@ -549,6 +556,8 @@ test('区分最近尝试、历史报告与主机等待，冲突后重新核对�
       '/tasks?task=' + id,
     )
   }
+  await page.getByRole('button', { name: '查看重放 #52' }).click()
+  await expect(page.getByLabel('作业编号')).toHaveValue('52')
   const review = page.getByRole('button', { name: '核对主机' })
   const confirm = page.getByRole('button', { name: '已核对，确认解除' })
   await expect(review).toHaveCount(1)

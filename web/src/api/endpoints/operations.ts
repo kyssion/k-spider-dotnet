@@ -35,6 +35,8 @@ export interface ArticleJob {
   createdAt: string
   skipped: number | null
   storageFailures: number
+  /** 只有游标前进时更新。旧服务或尚未推进时没有时间。 */
+  lastProgressAt?: string | null
   storageDetailId: number | null
   lastError: string | null
   nextAttemptAt: string | null
@@ -73,6 +75,9 @@ export interface ChannelHealth {
   latestTaskError?: string | null
   retryingDetails?: number
   isolatedDetails?: number
+  /** 异常时间须人工核对，不能并入正常内容退避。 */
+  invalidRetryDetails?: number
+  invalidRetrySourceId?: number | null
   reportTaskId: number | null
   /** 页码只反映最新派发，旧任务或未启用逐页提交时为空。 */
   completedPages: number | null
@@ -122,6 +127,13 @@ export interface Operations {
   pausedJobs: number
   retryingJobs: number
   oldestQueuedAt: string | null
+  /** 仅追踪到期的排队作业，未开始时最近推进时间为空。 */
+  oldestReadyReplay?: {
+    id: number
+    lastId: number
+    lastProgressAt: string | null
+    readySince: string
+  } | null
   waitingArticles: number
   unsupportedDetails: number
   incrementalFaults: number

@@ -19,7 +19,11 @@ public sealed record SysTaskRecord(
     string Status,
     string ExtraJson,
     DateTime CreateTime,
-    DateTime UpdateTime);
+    DateTime UpdateTime)
+{
+    // 只在对账扫描时读取。决策与落库之间可能有人切换渠道状态，写入端还须取得渠道锁。
+    internal string? ChannelStatus { get; init; }
+}
 
 /// <summary>
 ///     任务插入参数。

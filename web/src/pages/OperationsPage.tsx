@@ -47,6 +47,8 @@ export default function OperationsPage() {
   const filter = (values: Record<string, string>) =>
     setParams(initial ? { ...values, detail: initial } : values)
   const data = query.data
+  // 从服务端取可执行队列的最早等待项，避免分页或用户筛选隐藏停滞的重放。
+  const ready = data?.oldestReadyReplay
   return (
     <div className="space-y-4 xl:space-y-5">
       <PageHeader
@@ -108,6 +110,29 @@ export default function OperationsPage() {
               <p className="p-4 text-sm">
                 最早排队 <TableTime value={data.oldestQueuedAt} absolute />
               </p>
+            )}
+            {ready && (
+              <div className="flex flex-wrap items-center gap-3 p-4 text-sm">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => filter({ id: String(ready.id) })}
+                >
+                  查看重放 #{ready.id}
+                </Button>
+                <span>
+                  可执行等待起点 <TableTime value={ready.readySince} absolute />
+                </span>
+                <span>{ready.lastId ? '游标 #' + ready.lastId : '尚未推进'}</span>
+                <span>
+                  最近推进{' '}
+                  {ready.lastProgressAt ? (
+                    <TableTime value={ready.lastProgressAt} absolute />
+                  ) : (
+                    '暂无记录'
+                  )}
+                </span>
+              </div>
             )}
             {data.alerts.length > 0 && (
               <ul className="space-y-2 p-4 text-sm">
@@ -258,7 +283,20 @@ export default function OperationsPage() {
                     </Badge>
                   ),
               },
-              { key: 'cursor', header: '最后详情', render: (job) => job.lastId || '—' },
+              {
+                key: 'cursor',
+                header: '最后详情',
+                render: (job) => (
+                  <div>
+                    {job.lastId || '—'}
+                    {job.lastProgressAt && (
+                      <p>
+                        推进于 <TableTime value={job.lastProgressAt} absolute />
+                      </p>
+                    )}
+                  </div>
+                ),
+              },
               {
                 key: 'counts',
                 header: '成功 / 失败 / 跳过',
@@ -442,6 +480,12 @@ export default function OperationsPage() {
                     {c.oldestPendingAt && (
                       <p>
                         最早待办 <TableTime value={c.oldestPendingAt} absolute />
+                      </p>
+                    )}
+                    {!!c.invalidRetryDetails && (
+                      <p>
+                        重试时间异常 {c.invalidRetryDetails} 条
+                        {c.invalidRetrySourceId && ' · 资源 #' + c.invalidRetrySourceId}
                       </p>
                     )}
                     {!!c.retryingDetails && <p>内容退避 {c.retryingDetails}</p>}

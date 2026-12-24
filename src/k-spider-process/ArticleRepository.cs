@@ -141,6 +141,20 @@ internal sealed class ArticleRepository(string connection)
         await RunBatchAsync(batch, ct, incremental: true);
     }
 
+    /// <summary>让数据库先报告等锁失败，客户端仍有机会回滚保存点。多行依次等锁时还有语句总上限。</summary>
+    private async Task LimitReplayWaitAsync(DataConnection db, CancellationToken ct)
+    {
+        var seconds = Math.Min(new Npgsql.NpgsqlConnectionStringBuilder(connection).CommandTimeout, int.MaxValue / 800);
+        // pg_settings 的两个参数均以毫秒计。零代表无限制，已有更严格的会话设置必须保留。
+        var wait = seconds == 0 ? 2000 : Math.Min(2000, seconds * 500);
+        await db.ExecuteAsync("""
+            SELECT set_config(name,least(nullif(setting::int,0),
+                CASE name WHEN 'lock_timeout' THEN @wait ELSE @statement END)::text,true)
+            FROM pg_settings
+            WHERE name='lock_timeout' OR (name='statement_timeout' AND @statement>0)
+            """, ct, new DataParameter("wait", wait), new DataParameter("statement", seconds * 800));
+    }
+
     private sealed record Replay(long Id, long From, long To, long Last);
 
     private async Task<(int Succeeded, int Failed, long LastId, int Scanned)> RunBatchAsync(BatchOptions batch,
@@ -173,6 +187,7 @@ internal sealed class ArticleRepository(string connection)
                     batch = batch with { From = Math.Max(job.From, job.Last + 1), To = job.To };
                     // 作业锁在保存点之前获取，回滚文章后仍排他持有，避免另一进程先推进游标。
                     await db.ExecuteAsync("SAVEPOINT replay_batch", ct);
+                    await LimitReplayWaitAsync(db, ct);
                 }
                 var parsers = ArticleParser.All;
                 DataParameter[] Parameters() =>
@@ -260,6 +275,7 @@ internal sealed class ArticleRepository(string connection)
                 {
                     await db.ExecuteAsync("""
                         UPDATE sys_article_job SET last_id=greatest(last_id,@last), update_time=clock_timestamp(),
+                            last_progress_at=CASE WHEN @last>last_id THEN clock_timestamp() ELSE last_progress_at END,
                             succeeded=succeeded+@ok, failed=failed+@failed, skipped=coalesce(skipped,0)+@skipped,
                             storage_failures=0, storage_detail_id=NULL, storage_input_time=NULL, last_error=NULL, next_attempt_at=NULL,
                             status=CASE WHEN @done THEN 'completed' ELSE 'queued' END

@@ -30,6 +30,11 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
     private const string TaskColumns =
         "id, node_id, task_type, task_detail::text AS task_detail, status, extra::text AS extra, create_time, update_time";
 
+    // 兼容旧任务和不完整的 JSON，不将任意渠道文本强转为数字。
+    private const string ReconciliationColumns = TaskColumns + """
+        ,(SELECT c.status FROM channel c WHERE c.id::text=sys_task.task_detail->>'channel_id')
+        """;
+
     // 状态集合由枚举派生：新增/调整状态时 SQL 与状态机自动保持一致，不再手写字面量。
     private static readonly string NonTerminalStatuses = string.Join(",",
         Enum.GetValues<AdminTaskStatus>()
@@ -186,7 +191,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         CancellationToken cancellationToken)
     {
         var sql = $"""
-            SELECT {TaskColumns}
+            SELECT {ReconciliationColumns}
             FROM sys_task
             WHERE status IN ({NonTerminalStatuses})
               AND node_id=@nodeId::uuid
@@ -209,7 +214,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         (DateTime UpdatedAt, long Id)? after = null, DateTime? observedAt = null)
     {
         var sql = $"""
-            SELECT {TaskColumns}
+            SELECT {ReconciliationColumns}
             FROM sys_task
             WHERE status IN ({NonTerminalStatuses})
               AND (update_time < @before::timestamptz OR
@@ -358,7 +363,10 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             status IN ({ManualRetryStatuses}) AND task_type='channel_round'
             AND task_detail->>'round_type'='list'
             AND EXISTS (SELECT 1 FROM channel c WHERE c.id=@channel AND c.status='active')
-            """ : $"status IN ({NonTerminalStatuses})";
+            """ : $"""
+            status IN ({NonTerminalStatuses})
+            AND NOT EXISTS (SELECT 1 FROM channel c WHERE c.id=@channel AND c.status<>'active')
+            """;
         var sql = $"""
             UPDATE sys_task
             SET node_id=@nodeId::uuid,
@@ -376,8 +384,13 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                       AND other.task_detail->>'channel_id'=@channel::text)
             """;
 
-        // 先与新建任务锁定同一渠道。锁后独立语句读取新快照，不能提前轮换代次或递增次数。
-        return ExecuteAsync(async db =>
+        return ApplyUnderChannelLockAsync(channelId, sql, cancellationToken, [.. Observed(expected),
+            Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual), Parameter("channel", channelId)]);
+    }
+
+    // 建单、重派和放弃按同一渠道锁排序。锁后独立语句读取新快照，不能提前轮换代次或递增次数。
+    private Task<bool> ApplyUnderChannelLockAsync(long channelId, string sql, CancellationToken cancellationToken,
+        params DataParameter[] parameters) => ExecuteAsync(async db =>
         {
             await using var transaction = await db.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
             try
@@ -385,8 +398,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 await db.ExecuteAsync("SET LOCAL lock_timeout='2s'", cancellationToken);
                 await db.ExecuteAsync("SELECT id FROM channel WHERE id=@channel FOR UPDATE", cancellationToken,
                     Parameter("channel", channelId));
-                var changed = await db.ExecuteAsync(sql, cancellationToken, [.. Observed(expected),
-                    Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual), Parameter("channel", channelId)]);
+                var changed = await db.ExecuteAsync(sql, cancellationToken, parameters);
                 await transaction.CommitAsync(cancellationToken);
                 return changed == 1;
             }
@@ -396,7 +408,6 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 throw;
             }
         }, cancellationToken);
-    }
 
     public Task<bool> TryAbandonAsync(SysTaskRecord expected, string reason, CancellationToken cancellationToken)
     {
@@ -409,9 +420,14 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                     'abandoned_at', to_jsonb(now()),
                     'last_error', @reason::text)
             WHERE {SameAttempt} AND status IN ({NonTerminalStatuses})
+              AND ({Deadline}<=clock_timestamp() OR NOT EXISTS (
+                  SELECT 1 FROM channel c WHERE c.id=@channel AND c.status<>'active'
+                    AND NOT (c.status='retired' AND @retired)))
             """;
 
-        return ExecuteAffectedAsync(sql, cancellationToken, [.. Observed(expected), Parameter("reason", reason)]);
+        var channelId = TaskDetail.ChannelOf(expected.TaskDetailJson);
+        return ApplyUnderChannelLockAsync(channelId, sql, cancellationToken, [.. Observed(expected),
+            Parameter("channel", channelId), Parameter("retired", expected.ChannelStatus == "retired"), Parameter("reason", reason)]);
     }
 
     public Task<int> DeleteTerminalOlderThanAsync(
@@ -511,7 +527,10 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             reader.GetString(4),
             reader.GetString(5),
             GetDateTime(reader, 6),
-            GetDateTime(reader, 7));
+            GetDateTime(reader, 7))
+        {
+            ChannelStatus = reader.FieldCount > 8 ? GetNullableString(reader, 8) : null,
+        };
     }
 
     private sealed record ChannelLastRun(string? ChannelId, DateTime LastRun);

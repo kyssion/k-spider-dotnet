@@ -21,11 +21,28 @@ public sealed class RuleTests
     [DataRow("sms_captcha")]
     [DataRow("cloudflare_challenge")]
     [DataRow("aliyun_waf_captcha")]
+    [DataRow("slider_geetest")]
+    [DataRow("slider_aliyun")]
+    [DataRow("acw_sc_v2")]
+    [DataRow("jsl_clearance")]
     public void ChallengeStopsBeforeContentSelection(string kind)
     {
         var raw = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"verify_{kind}.html"));
         var ex = Assert.ThrowsExactly<HttpRequestException>(() => new HtmlRuleParser().Validate(raw, "body"));
         StringAssert.Contains(SourceFailure.Describe(ex), "访问限制");
+    }
+
+    /// <summary>从正常文章派生正文关键词对照，不能把提及验证的新闻当成验证页。</summary>
+    [TestMethod]
+    public void RestrictionMentionsRemainContent()
+    {
+        var article = Encoding.UTF8.GetString(Sina("detail.html")).Replace("</body>",
+            "<p>请输入验证码、手机验证、geetest_slider、__jsl_clearance=</p></body>", StringComparison.OrdinalIgnoreCase);
+        StringAssert.Contains(article, "geetest_slider");
+        var raw = Encoding.UTF8.GetBytes(article);
+        SourceRestriction.Inspect(raw);
+        new HtmlRuleParser().Validate(raw, "body");
+        SourceRestriction.Inspect(JsonSerializer.SerializeToUtf8Bytes(new { article }));
     }
 
     internal static byte[] Sina(string name) =>

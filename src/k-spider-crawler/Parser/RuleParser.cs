@@ -48,13 +48,7 @@ internal class HtmlRuleParser : RuleParser
         {
             source = encoding.GetString(raw);
             document.LoadHtml(source);
-            // 验证页即使返回 200 且匹配宽泛选择器也必须停止，不采集交互提示或尝试绕过。
-            var title = document.DocumentNode.SelectSingleNode("//title")?.InnerText.Trim();
-            if (title is "请输入验证码" or "手机验证" or "访问受限" or "安全验证" or "Just a moment..." ||
-                document.DocumentNode.SelectSingleNode("//meta[@name='aliyun_waf_aa']|//script[contains(@src,'/cdn-cgi/challenge-platform/')]") != null)
-            {
-                throw SourceFailure.Restricted("来源返回验证或访问限制页面");
-            }
+            SourceRestriction.Check(document.DocumentNode);
             return document.DocumentNode;
         }
         catch (DecoderFallbackException exception)

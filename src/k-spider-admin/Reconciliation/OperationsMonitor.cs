@@ -67,6 +67,10 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
         {
             alerts.Add("重放作业长时间未完成");
         }
+        if (metrics.OldestReadyReplay is { } replay && replay.ReadySince < metrics.Now.AddSeconds(-options.Value.ProcessTimeoutSeconds))
+        {
+            alerts.Add($"重放作业 #{replay.Id} 游标长时间未推进，最近编号 {replay.LastId}");
+        }
         if (metrics.Faults > 0)
         {
             alerts.Add($"增量写入受阻 {metrics.Faults} 条，请核对存储错误与暂停状态");
@@ -115,6 +119,10 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             {
                 alerts.Add($"渠道 {channel.ChannelId} 连续 {channel.DiscoveryLimitStreak} 轮达到列表保存上限，请检查保存预算与采集间隔");
             }
+            if (channel.InvalidRetryDetails > 0)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 有 {channel.InvalidRetryDetails} 条详情重试时间异常，请核对资源 #{channel.InvalidRetrySourceId}");
+            }
             if (channel.BlockedDetails > 0)
             {
                 alerts.Add($"渠道 {channel.ChannelId} 有 {channel.BlockedDetails} 条待兼容节点回填，请核对适配器和域名");
@@ -133,7 +141,8 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             }
         }
         return new OperationsView(online, metrics.Pending, metrics.LastCycleAt, metrics.Failed, metrics.Queued,
-            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported, metrics.Faults, metrics.DetailFaults, metrics.HostWaits);
+            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported, metrics.Faults, metrics.DetailFaults, metrics.HostWaits,
+            metrics.OldestReadyReplay);
     }
 }
 

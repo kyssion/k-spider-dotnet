@@ -132,6 +132,9 @@ ALTER TABLE sys_article_job
     DROP CONSTRAINT IF EXISTS sys_article_job_status_check,
     ADD CONSTRAINT sys_article_job_status_check CHECK(status IN ('queued','completed','paused'));
 ALTER TABLE sys_article_job ALTER COLUMN skipped SET DEFAULT 0;
+-- 不把旧作业的失败或人工恢复时间冒充游标推进时间。
+ALTER TABLE sys_article_job ADD COLUMN IF NOT EXISTS last_progress_at timestamptz;
+COMMENT ON COLUMN sys_article_job.last_progress_at IS '重放末条编号最近推进时刻，尚无或旧作业未知时为空';
 ALTER TABLE sys_article_job ADD COLUMN IF NOT EXISTS retry_first boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN sys_article_job.retry_first IS '周期加工本批优先重试，用于奇数名额的轮转';
 

@@ -17,10 +17,19 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
         "id, category_id, channel_name, source_adapter, detail_adapter, write_mode, retention_days, schedule::text AS schedule, status, extra::text AS extra, create_time, update_time";
 
 
-    // 按能力组合聚合，避免为每个历史条目返回一行。只在建单、单渠道读取时查询。
-    private const string Waiting = """
-        (SELECT jsonb_agg(DISTINCT jsonb_build_array(s.adapter,s.detail_adapter,s.extra->>'wait_host'))::text
-         FROM data_source s WHERE s.channel_id=channel.id AND s.extra ? 'wait_host')
+    // 每组能力只带回最早的一项。过期但尚未核对的许可仍有令牌，不能让该主机影响选点。
+    private static readonly string Waiting = $"""
+        (SELECT jsonb_agg(jsonb_build_array(w.adapter,w.detail_adapter,w.host) ORDER BY w.queued,w.id)::text
+         FROM (
+            SELECT DISTINCT ON (s.adapter,s.detail_adapter,h.host)
+                s.adapter,s.detail_adapter,h.host,{DetailInputs.QueueTime} AS queued,s.id
+            FROM data_source s
+            CROSS JOIN LATERAL (SELECT coalesce(lower(nullif(s.extra->>'wait_host','')),{DetailInputs.TargetHost}) AS host) h
+            WHERE s.channel_id=channel.id AND s.extra ? 'wait_host' AND {DetailInputs.Eligible("statement_timestamp()")}
+              AND NOT EXISTS (SELECT 1 FROM sys_host_cooldown c WHERE c.host=h.host
+                  AND (c.lease_token IS NOT NULL OR c.cooldown_until>statement_timestamp()))
+            ORDER BY s.adapter,s.detail_adapter,h.host,queued,s.id
+         ) w)
         """;
 
     public Task<IReadOnlyList<ChannelRecord>> ListActiveForSchedulingAsync(CancellationToken cancellationToken)
