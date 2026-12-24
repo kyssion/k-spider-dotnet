@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { useAdapterCatalog } from './queries'
-import { statsPreset, type CrawlRule } from './crawl'
+import { statsPreset, type CrawlRule, type TrackingBudget } from './crawl'
 
 /** 同一连接须兼容两段请求，不能把不同节点的能力相加。 */
 interface Target {
@@ -64,13 +64,15 @@ export function ExecutionHint({ source, detail, url, host }: Target) {
 /** 专用旧渠道可保留默认执行方式，通用适配器始终需要规则。 */
 interface Props extends Pick<Target, 'source' | 'detail'> {
   /** 只有点击预设方案才替换批量，其他采集字段保留人工调整。 */
-  tracking?: { batch: number; revision: number }
+  tracking?: TrackingBudget
+  /** 独立列表预算仅在跳过重复时生效，其他模式不提交此字段。 */
+  writeMode: string
   initial?: CrawlRule
   legacy: boolean
 }
 
 /** 采集规则随列表来源切换，切换详情格式时保留已填的列表和分页参数。 */
-export function CrawlFields({ source, detail, initial, legacy, tracking }: Props) {
+export function CrawlFields({ source, detail, initial, legacy, tracking, writeMode }: Props) {
   const stats = source === 'stats.zxfb.list'
   const jsonList = source === 'web.json.list'
   const jsonDetail = detail === 'web.json.detail'
@@ -186,7 +188,23 @@ export function CrawlFields({ source, detail, initial, legacy, tracking }: Props
               label="每轮批量上限"
               placeholder="沿用调度默认值"
               defaultValue={tracking?.batch ?? defaults?.batch_limit}
+              hint={
+                writeMode === 'skip' ? '每轮最多请求的详情数。' : '列表写入和详情请求各自的上限。'
+              }
             />
+            {writeMode === 'skip' && (
+              <Input
+                key={'discovery-' + tracking?.revision}
+                name="discovery_limit"
+                label="列表保存上限"
+                type="number"
+                min={1}
+                max={10000}
+                placeholder="留空沿用每轮批量上限"
+                defaultValue={tracking?.discovery ?? defaults?.discovery_limit}
+                hint="只计新链接，最多 10000 条。未请求的详情留待后续回填。"
+              />
+            )}
           </div>
           {Number(pages) > 1 && (
             <Input

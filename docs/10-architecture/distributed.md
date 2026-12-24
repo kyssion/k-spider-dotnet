@@ -164,7 +164,7 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 ### 渠道任务执行配置
 
-新任务在 `task_detail.execution` 写入 version（1）、source_adapter、detail_adapter、write_mode 及可选 crawl（见 [crawler.md](crawler.md)「渠道采集规则」），batch_limit 为本次实际上限。其他扩展字段不随任务分发。建立任务时复核渠道更新时间。任务重派沿用已保存的 JSON，不重新读取渠道参数，crawler 复核渠道状态、归属、代次与执行期限。
+新任务在 `task_detail.execution` 写入 version（1）、source_adapter、detail_adapter、write_mode 及可选 crawl（见 [crawler.md](crawler.md)「渠道采集规则」），顶层 batch_limit 为本次详情上限，列表写入预算见同一规则表。其他扩展字段不随任务分发。建立任务时复核渠道更新时间。任务重派沿用已保存的 JSON，不重新读取渠道参数，crawler 复核渠道状态、归属、代次与执行期限。
 
 首次派发和重派要求同一在线节点声明对应执行版本、两种适配器及所需域名。筛选后仍按运行任务数、节点 ID 排序。无匹配则等待，首次不建空单，重派不消耗额度。发送前复核当前连接。原有无 execution 的存量任务走原选点和渠道读取路径。
 
@@ -179,6 +179,8 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 ### 连续运行与异常包
 
 依据 [0029-continuity.md](../20-adr/0029-continuity.md)，系统基线增加 sys_article_fault，保存 [process.md](process.md)「周期增量拒写」定义的隔离记录。sys_task.extra 的产出计数随对应采集事务累加，同一任务重派不清零。指标口径见 [admin.md](admin.md)「持续运行接口」。
+
+可选的独立列表预算随 crawl 快照冻结，重派不读取新配置，见 [crawler.md](crawler.md)「渠道采集规则」。任务扩展 unlisted 在列表提交时按已扫描未保存数累加，discovery_limit_hit、scan_capped 在同一任务的任一次派发触发即保留。重派累计的是工作量，跨派发不作全局去重。统计和告警口径见 [admin.md](admin.md)「持续运行接口」。
 
 建单仍须通过当前执行配置的全部能力检查。满足条件时优先兼容历史待办的节点。异常列表任务若能核对正渠道号、执行节点、非空派发代次、合法运行期限和状态，到期后按原任务条件终结。时限缺省沿用旧任务兜底。其他异常仅告警并由操作员核实取消，禁止用损坏快照派发。
 

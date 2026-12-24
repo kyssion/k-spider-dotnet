@@ -75,6 +75,19 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             {
                 alerts.Add($"渠道 {channel.ChannelId} 长期无新增，检查重复覆盖或来源静默");
             }
+            // 已知未写入的数量和到达扫描边界是独立信号，边界以外的条数未知。
+            if (channel.Unlisted > 0)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 任务 #{channel.ReportTaskId} 有 {channel.Unlisted} 个新链接未保存，请核对列表保存上限");
+            }
+            if (channel.ScanCapped)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 任务 #{channel.ReportTaskId} 已达扫描上限，请检查采集间隔");
+            }
+            if (channel.DiscoveryLimitStreak >= options.Value.FailureThreshold)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 连续 {channel.DiscoveryLimitStreak} 轮达到列表保存上限，请检查保存预算与采集间隔");
+            }
             if (channel.BlockedDetails > 0)
             {
                 alerts.Add($"渠道 {channel.ChannelId} 有 {channel.BlockedDetails} 条待兼容节点回填，请核对适配器和域名");

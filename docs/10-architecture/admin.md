@@ -137,6 +137,8 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 GET /api/operations 补充 incrementalFaults（当前增量拒写数）。各渠道增加 pendingDetails、blockedDetails、noNewData、reportTaskId 与最近有统计任务的 discovered（扫描条目）、uniqueLinks（轮内去重后链接）、listed（列表写入）、added（新增详情）、updated（覆盖详情）。统计按任务累计实际工作量，含重新派发。没有统计时报告编号为空。持续无新增按渠道计划与成功宽限计算，以最后新增为基准。异常任务告警标明编号和处置建议。
 
+报告任务增加 unlisted（skip 受保存预算限制而未写入的新键数，排除已知键）、scanCapped（扫描达到一万条去重上限）。以最近有报告的任务倒序计算 discoveryLimitStreak，skip 新键数达到当轮保存上限即记一次，未触顶或旧报告中断连续计数，历史清理后仅统计保留部分。oldestPendingAt 为尚未成功资源的最早待办起点，含退避和能力等待，清空后为 null。未保存或扫描触顶提示立即核对，连续触顶达 FailureThreshold 时提示检查保存预算与采集间隔。触顶不等于实际丢失。
+
 GET /api/article-faults 按编号升序，after 为上一页末编号，缺省 0，每次最多 100 条。返回当前版本隔离记录数组，含 id、detailId、channelId、attempts、lastError、nextAttemptAt、inputTime。下次尝试为空表示暂停。POST /api/article-faults/{id}/resume 仅对当前暂停版本生效，成功 204，参数错误 400，已变化或不存在 409。
 
 ## 配置

@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using KSpider.Admin.Repository.Models;
+using KSpider.Admin.Scheduler;
+using KSpider.Admin.Tasks;
 using KSpider.Admin.Tests.TestSupport;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace KSpider.Admin.Tests;
@@ -107,6 +110,35 @@ public sealed class ConfigurationApiTests
         using var created = await app.Client.PostAsJsonAsync(Channels, input);
         Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
         Assert.AreEqual(rule, app.Channels.Channels.Single().ExtraJson);
+    }
+
+    /// <summary>通过真实配置接口建单，确认独立预算只用于 skip 且重派保留原始值。</summary>
+    [TestMethod]
+    public async Task SavedDiscoveryLimitSurvivesDispatchWithoutChangingDetailBudget()
+    {
+        await using var app = await AdminApiHarness.StartAsync();
+        app.Channels.SeedCategory(new ChannelCategoryRecord(1, null, "站点", "site", 0, "active"));
+        app.Channels.Adapters.Add(new AdapterOption("web.json.list", "列表", "source"));
+        app.Channels.Adapters.Add(new AdapterOption("web.html.detail", "详情", "detail"));
+        const string rule = """
+            {"crawl":{"list_url":"https://feed.example.org/","item_path":"$.data","link_path":"url",
+            "detail_path":"#article","detail_host":"news.example.org","batch_limit":20,"discovery_limit":10000}}
+            """;
+        var input = new ChannelInput(1, "追新", "web.json.list", "web.html.detail", "skip", null, "active", "{}", rule);
+        using var invalidMode = await app.Client.PostAsJsonAsync(Channels, input with { WriteMode = "overwrite" });
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalidMode.StatusCode);
+        using var invalidLimit = await app.Client.PostAsJsonAsync(Channels, input with { ExtraJson = rule.Replace("10000", "10001") });
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalidLimit.StatusCode);
+        using var created = await app.Client.PostAsJsonAsync(Channels, input);
+        Assert.AreEqual(HttpStatusCode.Created, created.StatusCode);
+        var planner = new TaskPlanner(Options.Create(new SchedulerOptions()));
+        var plan = planner.CreateListRound(app.Channels.Channels.Single());
+        var snapshot = plan.DetailJson();
+        var retry = TaskDetail.ReadForDispatch(snapshot);
+        Assert.IsNotNull(retry);
+        Assert.AreEqual(20, retry.BatchLimit);
+        Assert.AreEqual(10000, retry.Execution?.Crawl?.DiscoveryLimit);
+        Assert.IsNull(TaskDetail.ReadForDispatch(snapshot.Replace("10000", "10001")));
     }
 
     private sealed record CategoryListItem(long Id, string Path);

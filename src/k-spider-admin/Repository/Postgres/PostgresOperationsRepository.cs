@@ -78,7 +78,8 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             r.IsDBNull(12) ? null : GetDateTime(r, 12), r.IsDBNull(13) ? null : r.GetInt64(13),
             r.IsDBNull(14) ? null : r.GetInt64(14), r.IsDBNull(15) ? null : GetDateTime(r, 15),
             r.GetInt64(16), r.GetInt64(17), IsStale(GetNullableString(r, 7), summary.Now, GetDateTime(r, 18), staleHours),
-            r.IsDBNull(19) ? null : r.GetInt64(19), r.GetInt64(20), r.GetInt64(21), r.GetInt64(22), r.GetInt64(23), r.GetInt64(24)), """
+            r.IsDBNull(19) ? null : r.GetInt64(19), r.GetInt64(20), r.GetInt64(21), r.GetInt64(22), r.GetInt64(23), r.GetInt64(24),
+            r.GetInt64(25), r.GetBoolean(26), r.GetInt64(27), r.IsDBNull(28) ? null : GetDateTime(r, 28)), """
             WITH recent AS (
                 SELECT id,task_detail->>'channel_id' AS channel_id,status,create_time,update_time,
                     row_number() OVER(PARTITION BY task_detail->>'channel_id' ORDER BY create_time DESC,id DESC) AS rn
@@ -91,13 +92,21 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                         AND update_time<now()-make_interval(secs=>@inactive)) AS inactive,
                     max(id) FILTER (WHERE rn=1 AND status='abandoned') AS abandoned
                 FROM recent GROUP BY channel_id
-            ), reports AS (
-                SELECT DISTINCT ON (task_detail->>'channel_id') task_detail->>'channel_id' AS channel_id,id,extra
+            ), ranked_reports AS (
+                SELECT task_detail->>'channel_id' AS channel_id,id,extra,
+                    row_number() OVER(PARTITION BY task_detail->>'channel_id' ORDER BY create_time DESC,id DESC) AS rn
                 FROM sys_task WHERE extra ? 'discovered' AND task_type='channel_round'
-                ORDER BY task_detail->>'channel_id',create_time DESC,id DESC
+            ), reports AS (
+                -- 首次未触顶的报告截断连续次数。旧报告没有标志，不能算作触顶。
+                SELECT channel_id,id,extra,rn,coalesce(
+                    min(rn) FILTER (WHERE extra->>'discovery_limit_hit' IS DISTINCT FROM 'true')
+                        OVER (PARTITION BY channel_id)-1,
+                    count(*) OVER (PARTITION BY channel_id)) AS streak
+                FROM ranked_reports
             ), freshness AS (
                 SELECT channel_id,max(update_time) AS updated,min(create_time) AS first,
                     count(*) FILTER (WHERE exec_status<>'success') AS pending,
+                    min(coalesce(pending_since,create_time)) FILTER (WHERE exec_status<>'success') AS oldest_pending,
                     count(*) FILTER (WHERE extra ? 'wait_host') AS blocked FROM data_source GROUP BY channel_id
             ), success AS (
                 SELECT channel_id,max(update_time) AS written,max(create_time) AS added
@@ -120,11 +129,13 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 CASE WHEN b.extra->>'unique_links' ~ '^[0-9]{1,18}$' THEN (b.extra->>'unique_links')::bigint ELSE 0 END,
                 CASE WHEN b.extra->>'listed' ~ '^[0-9]{1,18}$' THEN (b.extra->>'listed')::bigint ELSE 0 END,
                 CASE WHEN b.extra->>'added' ~ '^[0-9]{1,18}$' THEN (b.extra->>'added')::bigint ELSE 0 END,
-                CASE WHEN b.extra->>'updated' ~ '^[0-9]{1,18}$' THEN (b.extra->>'updated')::bigint ELSE 0 END
+                CASE WHEN b.extra->>'updated' ~ '^[0-9]{1,18}$' THEN (b.extra->>'updated')::bigint ELSE 0 END,
+                CASE WHEN b.extra->>'unlisted' ~ '^[0-9]{1,18}$' THEN (b.extra->>'unlisted')::bigint ELSE 0 END,
+                coalesce(b.extra->>'scan_capped'='true',false),coalesce(b.streak,0),f.oldest_pending
             FROM channel c LEFT JOIN freshness f ON f.channel_id=c.id LEFT JOIN expiry e ON e.channel_id=c.id
             LEFT JOIN success s ON s.channel_id=c.id LEFT JOIN rounds r ON r.channel_id=c.id::text
             LEFT JOIN sys_channel_schedule l ON l.channel_id=c.id
-            LEFT JOIN reports b ON b.channel_id=c.id::text ORDER BY c.id
+            LEFT JOIN reports b ON b.channel_id=c.id::text AND b.rn=1 ORDER BY c.id
             """, ct, Parameter("threshold", failureThreshold), Parameter("inactive", inactivitySeconds),
             Parameter("preview", preview));
         return summary with { Channels = channels, InvalidTasks = invalid };
@@ -154,7 +165,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 ('crawler_adapter','id:bigint code:text type:text name:text description:text parser_code:text create_time:timestamptz update_time:timestamptz'),
                 ('channel_category','id:bigint parent_id:bigint name:text path:text sort_no:int status:text create_time:timestamptz update_time:timestamptz'),
                 ('channel','id:bigint category_id:bigint channel_name:text source_adapter:text detail_adapter:text write_mode:text retention_days:int schedule:jsonb status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
-                ('data_source','id:bigint channel_id:bigint record_key:text adapter:text raw:bytea detail_adapter:text write_mode:text data_status:text exec_status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
+                ('data_source','id:bigint pending_since:timestamptz retry_queued_at:timestamptz channel_id:bigint record_key:text adapter:text raw:bytea detail_adapter:text write_mode:text data_status:text exec_status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
                 ('data_detail','id:bigint channel_id:bigint source_id:bigint record_key:text fetch_url:text adapter:text raw:bytea write_mode:text data_status:text exec_status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
                 ('processed_article','id:bigint detail_id:bigint input_update_time:timestamptz parser_code:text parser_version:int source_url:text title:text body:text status:text fail_count:int next_retry_at:timestamptz last_error:text create_time:timestamptz update_time:timestamptz'),
                 ('sys_node','id:bigint node_id:uuid node_type:text status:text ip:text port:int device:jsonb extra:jsonb create_time:timestamptz update_time:timestamptz'),

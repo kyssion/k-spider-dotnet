@@ -6,7 +6,7 @@ import { Dialog } from '../../components/ui/Dialog'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import presets from './news-presets.json'
-import { type CrawlRule, defaultDetail, splitExtra, mergeExtra } from './crawl'
+import { type CrawlRule, type TrackingBudget, defaultDetail, splitExtra, mergeExtra } from './crawl'
 import { CrawlFields } from './CrawlFields'
 import { useAdapters, useWriteConfiguration } from './queries'
 
@@ -230,12 +230,13 @@ function ChannelFields({
   const [preset, setPreset] = useState<{ rule: CrawlRule; revision: number }>()
   // 已有配置只在用户选择方案时改变，新建新闻渠道默认追新。
   const [mode, setMode] = useState(item?.writeMode ?? 'overwrite')
-  const [tracking, setTracking] = useState<{ batch: number; revision: number }>()
+  const [tracking, setTracking] = useState<TrackingBudget>()
   /** 每次明确选择方案才重置批量输入，保留操作者已修改的地址、解析规则和频率。
-   * @param batch 方案对应的每轮上限。
+   * @param batch 每轮详情请求上限。
+   * @param discovery 追新方案独立保存的链接上限。
    */
-  function applyBatch(batch: number) {
-    setTracking((current) => ({ batch, revision: (current?.revision ?? 0) + 1 }))
+  function applyBatch(batch: number, discovery?: number) {
+    setTracking((current) => ({ batch, discovery, revision: (current?.revision ?? 0) + 1 }))
   }
   const available = Object.values(presets).filter(
     (p) => sources.some((a) => a.code === p.source) && details.some((a) => a.code === p.detail),
@@ -289,7 +290,7 @@ function ChannelFields({
               onClick={() => {
                 if (!item) {
                   setMode('skip')
-                  applyBatch(20)
+                  applyBatch(20, 10000)
                 }
                 setSource(p.source)
                 setDetail(p.detail)
@@ -321,7 +322,7 @@ function ChannelFields({
               size="sm"
               variant="outline"
               onClick={() => {
-                applyBatch(20)
+                applyBatch(20, 10000)
                 setMode('skip')
               }}
             >
@@ -329,8 +330,8 @@ function ChannelFields({
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            试采会关闭自动调度，每轮覆盖首条。追新每轮最多写入 20
-            个新链接，已知链接不再更新。请按来源频率调整批量并单独确认调度。
+            试采会关闭自动调度，每轮覆盖首条。持续追新默认每轮最多保存 10000 个新链接，
+            按等待顺序请求 20 条详情。请按来源频率调整上限并单独确认调度。
           </p>
         </div>
       )}
@@ -375,6 +376,7 @@ function ChannelFields({
           source={source}
           detail={detail}
           legacy={source === item?.sourceAdapter}
+          writeMode={mode}
           tracking={preset ? tracking : undefined}
           initial={preset?.rule ?? (source === item?.sourceAdapter ? rule : undefined)}
         />

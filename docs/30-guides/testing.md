@@ -58,7 +58,7 @@
 
 2026-12-24 在 macOS ARM64、PostgreSQL 16.11 上通过本机演练。另在指定 Ubuntu ARM64 测试机使用 systemd 259 和独立 PostgreSQL 18 实例，按 [deploy/README.md](../../deploy/README.md) 中三个模板替换测试身份与目录，核对单元、启动、日志、管理端重启和采集重连。强制结束加工主进程后观察到一次自动重启。停写后核对备份还原，在增加来源前后的两个包间切换并回滚，检查控制台、心跳与暂停作业。临时单元未设置开机启动。跨机和证书轮换范围见 [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」。
 
-同日的 M7 演练使用指定测试机上的临时用户单元。先拒绝缺少运行库的回滚包，补齐后切回同一构建的另一份副本。注入一条增量拒写，确认另外两条已提交，故障第五次暂停，移除触发器后通过接口恢复至三篇。确认损坏且到期的旧任务转为 abandoned，停写备份并在空库比对成功。临时服务、数据库和目录已回收。此记录不覆盖 Linux x64 的实际启动与生产网络。
+同日的 M7 演练使用指定测试机上的临时用户单元。先拒绝缺少运行库的回滚包，补齐后切回同一构建的另一份副本。注入一条增量拒写，确认另外两条已提交，故障第五次暂停，移除触发器后通过接口恢复至三篇。确认损坏且到期的旧任务转为 abandoned，停写备份并在空库比对成功。临时服务、数据库和目录已回收。该次 ARM64 演练不涵盖生产网络。Linux x64 执行记录见本节的远端结果入口。
 
 ### 四站小批量实测
 
@@ -87,7 +87,7 @@
 
 ### crawler PostgreSQL Live
 
-使用 [dev-workflow.md](dev-workflow.md)「常用命令」中的 crawler 联调命令。专用库须初始化业务表并允许创建 schema。目录测试清理自建编码，渠道轮次测试在随机 schema 加载基线并于测试结束时删除。HTTP 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 已登记的同篇列表和发布稿响应，外站联调另见 [getting-started.md](getting-started.md)「采集国家统计局最新发布」。
+使用 [dev-workflow.md](dev-workflow.md)「常用命令」中的 crawler 联调命令。专用库须初始化业务表并允许创建 schema。目录测试清理自建编码，渠道轮次测试在随机 schema 加载基线并于测试结束时删除。发现保存、积压回填和扫描边界用例见 [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md)。HTTP 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 已登记的同篇列表和发布稿响应，外站联调另见 [getting-started.md](getting-started.md)「采集国家统计局最新发布」。
 
 ### process PostgreSQL Live
 

@@ -10,7 +10,7 @@ namespace KSpider.Grpc.Execution;
 public sealed partial record CrawlRule(
     string ListUrl, string ItemPath, string LinkPath, string DetailPath,
     string? LinkAttribute = null, string? DetailHost = null, string? PageUrl = null,
-    int MaxPages = 1, int? BatchLimit = null, int TimeoutSeconds = 30, int IntervalMs = 1000)
+    int MaxPages = 1, int? BatchLimit = null, int TimeoutSeconds = 30, int IntervalMs = 1000, int? DiscoveryLimit = null)
 {
     // 只接受有限的后代选择器和属性路径，不把表达式传给脚本或 XPath 引擎。
     [GeneratedRegex(@"\A(?:[a-zA-Z][a-zA-Z0-9-]*|[a-zA-Z0-9-]*[.#][a-zA-Z0-9_-]+)\z")]
@@ -92,10 +92,10 @@ public sealed partial record CrawlRule(
         {
             throw new FormatException("统计局预设仅限国家统计局官网");
         }
-        if (MaxPages is < 1 or > 20 || BatchLimit is < 1 or > 10000 ||
+        if (MaxPages is < 1 or > 20 || BatchLimit is < 1 or > 10000 || DiscoveryLimit is < 1 or > 10000 ||
             TimeoutSeconds is < 1 or > 30 || IntervalMs is < 1000 or > 60000)
         {
-            throw new FormatException("页数应为 1–20，批量 1–10000，超时 1–30 秒，间隔 1000–60000 毫秒");
+            throw new FormatException("页数应为 1–20，详情批量与列表保存上限均为 1–10000，超时 1–30 秒，间隔 1000–60000 毫秒");
         }
         if (MaxPages > 1 || PageUrl is not null)
         {
@@ -157,6 +157,11 @@ public sealed record ChannelExecution(int Version, string SourceAdapter, string 
             string.IsNullOrWhiteSpace(DetailAdapter) || WriteMode is not ("skip" or "overwrite" or "append"))
         {
             throw new FormatException("执行版本、适配器或写入方式无效");
+        }
+        // 独立保存只对跳过存量的新键开放，避免把覆盖或追加的采样范围悄悄放大。
+        if (Crawl?.DiscoveryLimit is not null && WriteMode != "skip")
+        {
+            throw new FormatException("列表保存上限仅适用于跳过重复");
         }
         var stats = SourceAdapter == "stats.zxfb.list" && DetailAdapter == "stats.zxfb.detail";
         // 专用列表以新编码区分节点能力，不能让只懂通用选择器的旧节点接单。

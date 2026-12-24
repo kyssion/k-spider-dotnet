@@ -124,6 +124,7 @@ it('编辑混合规则时回显原值并无损保留扩展字段', async () => {
   expect(await screen.findByLabelText('列表数组路径')).toHaveValue('$.data')
   const limit = screen.getByLabelText('每轮批量上限')
   expect(limit).toHaveValue(3)
+  expect(screen.getByLabelText('列表保存上限')).toHaveValue(null)
   await user.clear(limit)
   await user.type(limit, '5')
   await user.click(screen.getByText('保存'))
@@ -131,6 +132,7 @@ it('编辑混合规则时回显原值并无损保留扩展字段', async () => {
   const change = write.mock.calls[0][0]
   if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
   expect(change.input.extraJson).toContain('9223372036854775807')
+  expect(JSON.parse(change.input.extraJson).crawl).not.toHaveProperty('discovery_limit')
   expect(JSON.parse(change.input.extraJson)).toMatchObject({
     crawl: { ...crawl, batch_limit: 5 },
     other: [{ crawl: 'x,}' }],
@@ -228,10 +230,12 @@ it('新建预设追新，试采限制单条，切换保留来源并能保存追�
   await user.click(await screen.findByText('同花顺财经要闻'))
   await user.type(screen.getByLabelText('渠道名称'), '追新')
   expect(screen.getByLabelText('每轮批量上限')).toHaveValue(20)
+  expect(screen.getByLabelText('列表保存上限')).toHaveValue(10000)
   expect(screen.getByLabelText('写入模式')).toHaveValue('skip')
   await user.click(screen.getByText('单条试采'))
   expect(screen.getByLabelText('每轮批量上限')).toHaveValue(1)
   expect(screen.getByLabelText('写入模式')).toHaveValue('overwrite')
+  expect(screen.queryByLabelText('列表保存上限')).toBeNull()
   await user.clear(screen.getByLabelText('每轮批量上限'))
   await user.type(screen.getByLabelText('每轮批量上限'), '4')
   await user.click(screen.getByText('单条试采'))
@@ -243,5 +247,47 @@ it('新建预设追新，试采限制单条，切换保留来源并能保存追�
   if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
   expect(change.input.writeMode).toBe('skip')
   expect(JSON.parse(change.input.extraJson).crawl.batch_limit).toBe(20)
+  expect(JSON.parse(change.input.extraJson).crawl.discovery_limit).toBe(10000)
   expect(JSON.parse(change.input.scheduleJson).enabled).toBe(false)
+})
+
+it.each(['skip', 'overwrite', 'append'])('回显已保存的列表预算并按 %s 模式提交', async (mode) => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const crawl = {
+    list_url: 'https://feed.example.org/list',
+    item_path: '$.data',
+    link_path: 'url',
+    detail_path: '#body',
+    batch_limit: 2,
+    discovery_limit: 50,
+  }
+  const { user, write, saved } = openEditor({
+    kind: 'channel',
+    item: {
+      ...channel,
+      sourceAdapter: 'web.json.list',
+      detailAdapter: 'web.html.detail',
+      extraJson: JSON.stringify({ crawl }),
+    },
+  })
+  const budget = await screen.findByLabelText('列表保存上限')
+  expect(budget).toHaveValue(50)
+  await user.clear(budget)
+  await user.type(budget, '10001')
+  await user.click(screen.getByText('保存'))
+  expect(write).not.toHaveBeenCalled()
+  await user.clear(budget)
+  await user.type(budget, '100')
+  await user.selectOptions(screen.getByLabelText('写入模式'), mode)
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[0][0]
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  const rule = JSON.parse(change.input.extraJson).crawl
+  expect(rule.batch_limit).toBe(2)
+  expect(rule.discovery_limit).toBe(mode === 'skip' ? 100 : undefined)
 })

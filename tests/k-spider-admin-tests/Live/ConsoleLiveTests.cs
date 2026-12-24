@@ -379,6 +379,8 @@ public sealed class ConsoleLiveTests
     [TestMethod]
     [DataRow("ALTER TABLE sys_node RENAME node_type TO obsolete", "sys_node.node_type")]
     [DataRow("ALTER TABLE data_source RENAME data_status TO obsolete", "data_source.data_status")]
+    [DataRow("ALTER TABLE data_source RENAME pending_since TO obsolete", "data_source.pending_since")]
+    [DataRow("ALTER TABLE data_source RENAME retry_queued_at TO obsolete", "data_source.retry_queued_at")]
     [DataRow("ALTER TABLE data_detail DROP COLUMN data_status", "data_detail.data_status")]
     [DataRow("ALTER TABLE channel_category ALTER COLUMN sort_no TYPE bigint", "channel_category.sort_no")]
     [DataRow("ALTER TABLE crawler_adapter DROP COLUMN parser_code", "crawler_adapter.parser_code")]
@@ -393,6 +395,57 @@ public sealed class ConsoleLiveTests
             var failure = await Assert.ThrowsExactlyAsync<KSpider.Admin.Repository.Exceptions.KDbException>(() => store.CheckSchemaAsync(ct));
             StringAssert.Contains(failure.InnerException!.Message, name);
         });
+
+    /// <summary>旧报告截断触顶次数，退避不改等待起点，积压清空和预算恢复后消除对应信号。</summary>
+    [TestMethod]
+    public Task DiscoveryPressureTracksReportsAndOriginalWait() => WithConsoleAsync(async (client, db, _, ct) =>
+    {
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO channel_category(name,path) VALUES ('追新','track');
+            INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter) VALUES (1,'追新','s','d');
+            INSERT INTO data_source(channel_id,record_key,adapter,raw,detail_adapter,exec_status,create_time,pending_since,retry_queued_at)
+            VALUES (1,'a','s','abc','d','success','2020-01-01Z',null,null),
+                (1,'b','s','abc','d','pending','2022-01-01Z','2025-01-01Z',null),
+                (1,'c','s','abc','d','failed','2023-01-01Z','2024-01-01Z',now()),
+                (1,'d','s','abc','d','pending','2024-06-01Z',null,null);
+            INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+            SELECT gen_random_uuid(),'channel_round','{"channel_id":1}','success',
+                CASE WHEN n=2 THEN '{"discovered":1}'::jsonb
+                     ELSE '{"discovered":25,"discovery_limit_hit":true,"unlisted":5,"scan_capped":true}'::jsonb END
+            FROM generate_series(1,5) n ORDER BY n;
+            """, db);
+        await command.ExecuteNonQueryAsync(ct);
+        var ops = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
+        Assert.IsNotNull(ops);
+        var channel = ops.Channels.Single();
+        Assert.AreEqual((5L, true, 3L), (channel.Unlisted, channel.ScanCapped, channel.DiscoveryLimitStreak));
+        Assert.AreEqual(new DateTime(2024, 1, 1, 0, 0, 0, DateTimeKind.Utc), channel.OldestPendingAt);
+        string[] messages = ["5 个新链接未保存", "已达扫描上限", "连续 3 轮达到列表保存上限"];
+        foreach (var message in messages)
+        {
+            Assert.IsTrue(ops.Alerts.Any(a => a.Contains(message, StringComparison.Ordinal)), message);
+        }
+
+        command.CommandText = """
+            INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+            VALUES (gen_random_uuid(),'channel_round','{"channel_id":1}','success','{"discovered":1,"discovery_limit_hit":false}');
+            UPDATE data_source SET exec_status='success',pending_since=null,retry_queued_at=null WHERE record_key<>'d';
+            """;
+        await command.ExecuteNonQueryAsync(ct);
+        ops = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
+        Assert.IsNotNull(ops);
+        channel = ops.Channels.Single();
+        Assert.AreEqual((0L, false, 0L), (channel.Unlisted, channel.ScanCapped, channel.DiscoveryLimitStreak));
+        Assert.AreEqual(new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc), channel.OldestPendingAt);
+        foreach (var message in messages)
+        {
+            Assert.IsFalse(ops.Alerts.Any(a => a.Contains(message, StringComparison.Ordinal)), message);
+        }
+        command.CommandText = "UPDATE data_source SET exec_status='success' WHERE record_key='d'";
+        await command.ExecuteNonQueryAsync(ct);
+        ops = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
+        Assert.IsNull(ops!.Channels.Single().OldestPendingAt);
+    });
 
     /// <summary>故障分页只指向当前版本，恢复和换版竞争时旧按钮不能恢复新故障。</summary>
     [TestMethod]

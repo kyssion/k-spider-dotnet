@@ -16,7 +16,8 @@ internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? Last
     DateTime? LastAttemptAt, DateTime? LastSuccessAt, DateTime? LastAddedAt, long? InactiveTaskId,
     long? AbandonedTaskId, DateTime? LastSuccessfulRoundAt,
     long PendingDetails, long BlockedDetails, bool NoNewData, long? ReportTaskId, long Discovered, long UniqueLinks,
-    long Listed, long Added, long Updated);
+    long Listed, long Added, long Updated,
+    long Unlisted, bool ScanCapped, long DiscoveryLimitStreak, DateTime? OldestPendingAt);
 
 /// <summary>只暴露当前输入的存储故障，恢复请求按隔离编号而非可复用的详情号提交。</summary>
 internal sealed record ArticleFaultView(long Id, long DetailId, long ChannelId, int Attempts, string LastError,

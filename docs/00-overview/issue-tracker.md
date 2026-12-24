@@ -28,6 +28,9 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 27 | 锁定依赖触发联网审计，日常验证与推送检查不一致 | 冻结安装和共用审计入口见 [0030-release-gates.md](../20-adr/0030-release-gates.md)，远端结果见 [roadmap.md](roadmap.md) M8.1 |
+| 28 | 滚动列表的新增条目超过详情名额时，下一轮可能找不到上轮未保存的链接 | [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md) 覆盖翻页、列表滚动和重启后的回填 |
+| 29 | 每轮只取一条时，反复覆盖置顶项会挤占旧待办 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 OlderPendingPrecedesRefreshedPinnedItem 复现旧版再次领取编号 1，修复后先领取等待更久的编号 2 |
 | 20 | 增量加工单行拒写导致健康行和心跳一起回滚 | [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 覆盖多行隔离、重启、退避、暂停与换版 |
 | 21 | 历史待办的域名或适配器不匹配导致新详情不推进 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 核对跳过与补齐，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 核对选点 |
 | 22 | 重复覆盖被误认为持续新增，异常页可能被采集 | 多轮统计与拦截用例见 [0017-continuity.md](../40-specs/0017-continuity.md) |

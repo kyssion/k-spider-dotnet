@@ -135,6 +135,11 @@ CREATE TABLE IF NOT EXISTS data_source (
     update_time   timestamptz NOT NULL DEFAULT now(),
     CONSTRAINT data_source_uk UNIQUE (channel_id, record_key)   -- 去重键，语义见 docs/10-architecture/data-model.md
 );
+-- 存量库保留原始水位，空的待办起点在读取时回退到创建时间。
+ALTER TABLE data_source ADD COLUMN IF NOT EXISTS pending_since timestamptz;
+ALTER TABLE data_source ADD COLUMN IF NOT EXISTS retry_queued_at timestamptz;
+COMMENT ON COLUMN data_source.pending_since IS '从最近一次进入待办开始计时，成功清空';
+COMMENT ON COLUMN data_source.retry_queued_at IS '失败后重新排队的时刻，独立于原始等待年龄';
 COMMENT ON TABLE data_source IS '数据源列表表：资源登记，每个要抓的资源连接一行';
 COMMENT ON COLUMN data_source.id IS '代理主键';
 COMMENT ON COLUMN data_source.channel_id IS '归属渠道（channel.id）';
@@ -150,6 +155,10 @@ COMMENT ON COLUMN data_source.create_time IS '创建时间（首次入库）';
 COMMENT ON COLUMN data_source.update_time IS '修改时间（分发水位，规则见 docs/10-architecture/data-model.md）';
 
 CREATE INDEX IF NOT EXISTS data_source_sync_idx ON data_source (update_time, id);   -- 双键水位（规则见 docs/10-architecture/data-model.md）
+
+CREATE INDEX IF NOT EXISTS data_source_queue_idx
+    ON data_source (channel_id, (COALESCE(retry_queued_at,pending_since,create_time)), id)
+    WHERE exec_status <> 'success';
 
 CREATE INDEX IF NOT EXISTS data_source_backfill_idx ON data_source (channel_id, exec_status, id);   -- 详情回填取数（按渠道 + 执行状态）
 

@@ -11,8 +11,17 @@ export interface CrawlRule {
   page_url?: string
   max_pages?: number
   batch_limit?: number
+  /** 只用于跳过重复的规则，省略时沿用原批量。 */
+  discovery_limit?: number
   timeout_seconds?: number
   interval_ms?: number
+}
+
+/** 方案切换只重置预算输入框，保留已编辑的解析规则。 */
+export interface TrackingBudget {
+  batch: number
+  discovery?: number
+  revision: number
 }
 
 /** 统计局同栏稿件仍由专用适配器校验链接和生成历史去重键。 */
@@ -39,7 +48,13 @@ export function splitExtra(raw: string): { rule?: CrawlRule; extra: string } {
       'detail_host',
       'page_url',
     ]
-    const numericKeys = ['max_pages', 'batch_limit', 'timeout_seconds', 'interval_ms']
+    const numericKeys = [
+      'max_pages',
+      'batch_limit',
+      'discovery_limit',
+      'timeout_seconds',
+      'interval_ms',
+    ]
     if (
       Object.entries(rule).some(([key, value]) =>
         textKeys.includes(key)
@@ -98,6 +113,7 @@ export function mergeExtra(raw: string, data: FormData): string {
   const pageUrl = field('page_url')
   if (pages > 1 && pageUrl.split('{page}').length !== 2)
     throw new Error('分页地址需要且仅允许一个 {page} 占位符')
+  const discovery = field('discovery_limit')
   const rule: CrawlRule = {
     list_url: field('list_url'),
     item_path: field('item_path'),
@@ -108,6 +124,7 @@ export function mergeExtra(raw: string, data: FormData): string {
     page_url: pages > 1 ? pageUrl : undefined,
     max_pages: pages,
     batch_limit: Number(field('batch_limit')) || undefined,
+    discovery_limit: discovery ? Number(discovery) : undefined,
     interval_ms: Number(field('interval_ms')),
     timeout_seconds: Number(field('timeout_seconds')),
   }

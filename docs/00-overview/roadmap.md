@@ -102,7 +102,7 @@ REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定�
 | 1 调度可靠性 | 建单隔离、进度复核、有界对账、单节点恢复、整轮时限与节点镜像 | 已验收，回归见 [issue-tracker.md](issue-tracker.md)「已处理」 |
 | 2 数据业务闭环 | 周期加工、文章检索、原文版本核对、重放隔离与断点恢复 | 已验收，见 [0014-operations.md](../40-specs/0014-operations.md) |
 | 3 数据治理与运行保障 | 只读保留期预览、按周期监控、故障告警、作业追踪、[0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) | 已验收，告警限控制台和日志 |
-| 4 正式部署 | 自包含发布、systemd 托管、日志、备份恢复、回滚、跨机演练，见 [deploy/README.md](../../deploy/README.md) | macOS 与 Ubuntu ARM64 隔离演练通过，范围见 [testing.md](../30-guides/testing.md)「发布演练」。Linux x64 仍只有交叉发布与静态检查 |
+| 4 正式部署 | 自包含发布、systemd 托管、日志、备份恢复、回滚、跨机演练，见 [deploy/README.md](../../deploy/README.md) | macOS 与 Ubuntu ARM64 隔离演练通过，范围见 [testing.md](../30-guides/testing.md)「发布演练」。Linux x64 运行记录见 M8.1 |
 | 5 数据源与分析扩展 | 来源和文章处理见 [0016-news-sources.md](../40-specs/0016-news-sources.md) | 两条来源的登记响应已验收，实站见 M7.2。按所有者决定暂缓分析接口与页面 |
 
 ## M7 · 持续运行
@@ -114,12 +114,12 @@ REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定�
 - [ ] M7.2 证监会要闻实站全链路通过，见 [issue-tracker.md](issue-tracker.md) #26。
 - [x] M7.3 异常任务处置、数据库启动检查与业务就绪验证。
 - [x] M7.4 整包清单、恢复内容核对和独立工作流，演练范围见 [testing.md](../30-guides/testing.md)「发布演练」。
-- [ ] M7.4 跟踪独立工作流首次 Linux x64 远端结果。
+- [x] M7.4 独立工作流首次 Linux x64 远端结果见 M8.1。
 
 ## M8 · 生产可靠性与采集完整性
 
-- [ ] M8.1 依赖与联网门禁统一，核对同一提交的日常 CI 和 Linux x64 独立演练，范围见 [testing.md](../30-guides/testing.md)「发布演练」。
-- [ ] M8.2 分离发现保存和详情请求预算，按待办时间回填，展示积压与触顶情况。
+- [x] M8.1 统一依赖与联网门禁。提交 `5af8c20` 的 [日常 CI](https://github.com/kyssion/k-spider-dotnet/actions/runs/51522453511) 和 [Linux x64 隔离演练](https://github.com/kyssion/k-spider-dotnet/actions/runs/51522453581) 均通过，范围见 [testing.md](../30-guides/testing.md)「发布演练」。
+- [x] M8.2 列表保存与详情请求独立限量，按待办时间回填，积压与触顶可查。验收见 [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md)。
 
 ## 暂不考虑
 

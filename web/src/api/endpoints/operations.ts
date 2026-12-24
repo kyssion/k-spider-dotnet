@@ -70,6 +70,11 @@ export interface ChannelHealth {
   discovered: number
   uniqueLinks: number
   listed: number
+  /** 被列表保存预算截断的已知新键，扫描范围外的数量未知。 */
+  unlisted: number
+  scanCapped: boolean
+  discoveryLimitStreak: number
+  oldestPendingAt: string | null
   added: number
   updated: number
 }

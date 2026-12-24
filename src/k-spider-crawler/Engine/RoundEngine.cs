@@ -54,7 +54,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
 
         // 存量待办也参与回填，避免列表滚动后丢失上轮中断的资源。
-        long afterId = 0;
+        Resource? after = null;
         var incomplete = false;
         var hosts = gateway.Hosts.Select(h => h.ToLowerInvariant()).ToArray();
         var deferred = 0;
@@ -62,14 +62,14 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         for (var index = 0; index < round.Limit && deferred < 32;)
         {
             ct.ThrowIfCancellationRequested();
-            var source = await repository.TakeAsync(round, ct, afterId, hosts, bindings.Codes);
+            var source = await repository.TakeAsync(round, ct, after, hosts, bindings.Codes);
             if (source is null)
             {
                 break;
             }
 
             // 只向前推进，即使某条记录在长任务中到达重试时间，也留给下一轮。
-            afterId = source.Id;
+            after = source;
             if (!bindings.Codes.Contains(source.Source) || !bindings.Codes.Contains(source.Detail))
             {
                 await repository.DeferAsync(task, source, "", ct);
@@ -146,7 +146,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
                         throw new InvalidDataException("列表条目累计超限");
                     }
                     rows.Add(row);
-                    if (rows.Count == 10000 || round.Mode != "skip" && rows.Count == round.Limit)
+                    if (rows.Count == ChannelRound.ScanLimit || round.Mode != "skip" && rows.Count == round.Limit)
                     {
                         return (rows, discovered);
                     }

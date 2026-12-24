@@ -324,6 +324,17 @@ export default function OperationsPage() {
                       <p>
                         发现 {c.discovered} · 去重后 {c.uniqueLinks} · 写入 {c.listed}
                       </p>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {c.unlisted > 0 ? (
+                          <Badge tone="warning">未保存 {c.unlisted}</Badge>
+                        ) : (
+                          <span>未保存 {c.unlisted ?? '—'}</span>
+                        )}
+                        {c.discoveryLimitStreak > 0 && (
+                          <Badge tone="warning">列表连续触顶 {c.discoveryLimitStreak} 轮</Badge>
+                        )}
+                        {c.scanCapped && <Badge tone="warning">已达扫描上限</Badge>}
+                      </div>
                       <p>
                         新增详情 {c.added} · 覆盖 {c.updated}
                       </p>
@@ -338,6 +349,11 @@ export default function OperationsPage() {
                 render: (c) => (
                   <div>
                     {c.pendingDetails ?? '—'}
+                    {c.oldestPendingAt && (
+                      <p>
+                        最早待办 <TableTime value={c.oldestPendingAt} absolute />
+                      </p>
+                    )}
                     {c.blockedDetails > 0 && (
                       <Badge tone="warning">等待兼容节点 {c.blockedDetails}</Badge>
                     )}

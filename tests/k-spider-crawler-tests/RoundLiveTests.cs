@@ -25,6 +25,8 @@ public sealed class RoundLiveTests : IAsyncDisposable
     private readonly CancellationToken _ct = CancellationToken.None;
     private readonly AdapterRegistry _registry = AdapterRegistry.Discover(typeof(AdapterRegistry).Assembly);
     private NpgsqlConnection _db = null!;
+    // 连接打开后驱动会隐藏密码，模拟重启必须复用初始化时的隔离配置。
+    private string _connectionString = null!;
     private RoundRepository _store = null!;
     private CrawlerRegistration _node = null!;
 
@@ -39,7 +41,8 @@ public sealed class RoundLiveTests : IAsyncDisposable
 
         // search_path 不含 public，禁止把测试数据写入已有业务表。
         var builder = new NpgsqlConnectionStringBuilder(connection) { SearchPath = _schema, Pooling = false };
-        _db = new NpgsqlConnection(builder.ConnectionString);
+        _connectionString = builder.ConnectionString;
+        _db = new NpgsqlConnection(_connectionString);
         await _db.OpenAsync(_ct);
         await ExecuteAsync($"CREATE SCHEMA {_schema}");
         foreach (var file in new[] { "001_business_tables.sql", "002_sys_tables.sql" })
@@ -52,7 +55,7 @@ public sealed class RoundLiveTests : IAsyncDisposable
             VALUES (1,'最新发布','stats.zxfb.list','stats.zxfb.detail','skip');
             """);
         _node = new CrawlerRegistration(_registry);
-        _store = new RoundRepository(builder.ConnectionString);
+        _store = new RoundRepository(_connectionString);
     }
 
     public async ValueTask DisposeAsync()
@@ -466,6 +469,140 @@ public sealed class RoundLiveTests : IAsyncDisposable
         await _store.SaveDetailAsync(task, retry, row.Address, ReleaseTests.Fixture("detail"), _ct);
         Assert.AreEqual("{}", await ScalarAsync<string>("SELECT extra::text FROM data_source WHERE exec_status='success'"));
         Assert.AreEqual("skip", await ScalarAsync<string>("SELECT write_mode FROM data_detail"));
+    }
+
+    /// <summary>真实两页先保存全部不同链接。次轮列表滚动后仍可恢复上次未抓详情的资源。</summary>
+    [TestMethod]
+    public async Task DiscoveryPersistsBeyondOneDetailAndSurvivesRestart()
+    {
+        var rule = RuleTests.Mixed with { DiscoveryLimit = 10000, BatchLimit = 1 };
+        var parser = new JsonRuleParser();
+        var pages = new[] { RuleTests.Sina("roll_page1.json"), RuleTests.Sina("roll_page2.json") };
+        var rows = pages.SelectMany((body, i) => parser.Read(body, rule, rule.Page(i + 1)))
+            .DistinctBy(r => r.Address).ToArray();
+        Assert.IsTrue(rows.Length > 50);
+        var fetched = new List<Uri>();
+        var pass = 0;
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            var url = request.RequestUri!;
+            byte[] body;
+            if (url.Host == rule.Page(1).Host)
+            {
+                body = pass == 0 && url == rule.Page(1) ? pages[0] : pages[1];
+            }
+            else
+            {
+                fetched.Add(url);
+                body = RuleTests.Sina("detail.html");
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(body) };
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System, new CrawlDomains([rule.Page(1).Host, rule.DetailHost!]));
+        for (; pass < 2; pass++)
+        {
+            var task = await DispatchAsync("skip");
+            var snapshot = new ChannelExecution(1, "web.json.list", "web.html.detail", "skip", rule);
+            await using var command = new NpgsqlCommand("""
+                UPDATE sys_task SET task_detail=task_detail || jsonb_build_object('execution',@snapshot::jsonb)
+                WHERE id=@id
+                """, _db);
+            command.Parameters.AddWithValue("id", task.Id);
+            command.Parameters.AddWithValue("snapshot", JsonSerializer.Serialize(snapshot, ChannelExecution.Json));
+            await command.ExecuteNonQueryAsync(_ct);
+            var store = new RoundRepository(_connectionString);
+            Assert.IsTrue(await store.ClaimAsync(task, _ct));
+            await new RoundEngine(new ChannelBindings(_registry), gateway, store).RunAsync(task, _ct);
+            Assert.AreEqual(1, await store.FinishAsync(task, null, _ct));
+            Assert.AreEqual(rows.Length, await ScalarAsync<int>("SELECT count(*)::int FROM data_source"));
+            Assert.AreEqual(pass + 1, await ScalarAsync<int>("SELECT count(*)::int FROM data_detail"));
+            Assert.IsFalse(await ScalarAsync<bool>("SELECT bool_or((extra->'crawl') ? 'discovery_limit') FROM data_source"));
+            Assert.AreEqual(rows.Length - pass - 1, await ScalarAsync<int>("SELECT count(pending_since)::int FROM data_source"));
+            Assert.AreEqual(pass == 0 ? rows.Length : 0, await ScalarAsync<int>("SELECT (extra->>'listed')::int FROM sys_task ORDER BY id DESC LIMIT 1"));
+            Assert.AreEqual(0, await ScalarAsync<int>("SELECT (extra->>'unlisted')::int FROM sys_task ORDER BY id DESC LIMIT 1"));
+        }
+        CollectionAssert.AreEqual(rows.Take(2).Select(r => r.Address).ToArray(), fetched.ToArray());
+        CollectionAssert.AreEqual(rows.Last().Raw, await ScalarAsync<byte[]>("SELECT raw FROM data_source ORDER BY id DESC LIMIT 1"));
+    }
+
+    /// <summary>卡在扫描边界时能写满默认预算，不对未扫描的部分推测遗漏数。</summary>
+    [TestMethod]
+    public async Task FullDiscoveryWindowReportsScanBoundary()
+    {
+        var task = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        var rule = RuleTests.Mixed with { DiscoveryLimit = 10000, BatchLimit = 20 };
+        round = round with { Limit = 20, Source = "web.json.list", Detail = "web.html.detail", Crawl = rule };
+        // 仓储容量用例只扩展去重键，条目原文取自已登记的响应，不发起网络请求。
+        var sample = new JsonRuleParser().Read(RuleTests.Sina("roll_page1.json"), rule, rule.Page(1)).First();
+        var rows = Enumerable.Range(1, 10000)
+            .Select(i => sample with { Address = new Uri(sample.Address, $"?item={i}") }).ToArray();
+        Assert.AreEqual(10000, await _store.SaveListAsync(round, "web", rows, _ct));
+        Assert.AreEqual(10000L, await ScalarAsync<long>("SELECT count(*) FROM data_source WHERE exec_status='pending'"));
+        using var report = JsonDocument.Parse(await ScalarAsync<string>("SELECT extra::text FROM sys_task"));
+        Assert.IsTrue(report.RootElement.GetProperty("scan_capped").GetBoolean());
+        Assert.IsTrue(report.RootElement.GetProperty("discovery_limit_hit").GetBoolean());
+        Assert.AreEqual(0, report.RootElement.GetProperty("unlisted").GetInt32());
+    }
+
+    /// <summary>同一集合分轮回补，已登记的键不消耗预算，准确区分恰好满额和超额。</summary>
+    [TestMethod]
+    public async Task DiscoveryCountsOnlyNewKeysAndClearsPressure()
+    {
+        var rows = new JsonRuleParser().Read(RuleTests.Sina("roll_page1.json"), RuleTests.Mixed, RuleTests.Mixed.Page(1))
+            .DistinctBy(r => r.Address).Take(4).ToArray();
+        Assert.HasCount(4, rows);
+        foreach (var (written, missed, hit) in new[] { (2, 2, true), (2, 0, true), (0, 0, false) })
+        {
+            var task = await DispatchAsync("skip");
+            Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+            var round = await _store.LoadAsync(task, _ct);
+            var rule = RuleTests.Mixed with { DiscoveryLimit = 2 };
+            round = round with { Source = "web.json.list", Detail = "web.html.detail", Crawl = rule };
+            Assert.AreEqual(written, await _store.SaveListAsync(round, "web", rows, _ct));
+            using var report = JsonDocument.Parse(await ScalarAsync<string>("SELECT extra::text FROM sys_task ORDER BY id DESC LIMIT 1"));
+            Assert.AreEqual(missed, report.RootElement.GetProperty("unlisted").GetInt32());
+            Assert.AreEqual(hit, report.RootElement.GetProperty("discovery_limit_hit").GetBoolean());
+            Assert.AreEqual(1, await _store.FinishAsync(task, null, _ct));
+        }
+        Assert.AreEqual(4L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
+    }
+
+    /// <summary>首条长期置顶时，先前被中断而留下的第二条也应获得下一轮唯一的详情名额。</summary>
+    [TestMethod]
+    public async Task OlderPendingPrecedesRefreshedPinnedItem()
+    {
+        var items = new ReleaseParser().ReadList(ReleaseTests.Fixture("list")).Take(2).ToArray();
+        var task = await DispatchAsync("overwrite");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        Assert.AreEqual(2, await _store.SaveListAsync(round with { Limit = 2 }, "stats.zxfb", items, _ct));
+        var first = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(first);
+        Assert.AreEqual(1L, first.Id);
+        await _store.SaveDetailAsync(task, first, items[0].Address, ReleaseTests.Fixture("detail"), _ct);
+        Assert.AreEqual(1, await _store.FinishAsync(task, null, _ct));
+
+        // 新持有者重新保存了第一条，第二条仍然保留上轮的更早排队时间。
+        var next = await DispatchAsync("overwrite");
+        Assert.IsTrue(await _store.ClaimAsync(next, _ct));
+        var current = await _store.LoadAsync(next, _ct);
+        Assert.AreEqual(1, await _store.SaveListAsync(current, "stats.zxfb", items, _ct));
+        var pending = await _store.TakeAsync(current, _ct);
+        Assert.IsNotNull(pending);
+        Assert.AreEqual(2L, pending.Id);
+        CollectionAssert.AreEqual(items[1].Raw, pending.Raw);
+        // 游标次序是时间、编号。第二项的编号可以更小，中途失败的行不应在同轮再次出现。
+        var start = await ScalarAsync<DateTime>("SELECT pending_since FROM data_source WHERE id=2");
+        await _store.FailAsync(next, pending, "内容异常", _ct);
+        await ExecuteAsync("UPDATE data_source SET extra=extra-'next_retry_at' WHERE id=2");
+        var pinned = await _store.TakeAsync(current, _ct, pending);
+        Assert.IsNotNull(pinned);
+        Assert.AreEqual(1L, pinned.Id);
+        Assert.IsNull(await _store.TakeAsync(current, _ct, pinned));
+        Assert.AreEqual(start, await ScalarAsync<DateTime>("SELECT pending_since FROM data_source WHERE id=2"));
     }
 
     [TestMethod]

@@ -331,6 +331,10 @@ test('查看轮次覆盖并确认恢复增量拒写', async ({ page }) => {
             discovered: 16,
             uniqueLinks: 14,
             listed: 3,
+            unlisted: 5,
+            scanCapped: true,
+            discoveryLimitStreak: 3,
+            oldestPendingAt: updatedAt,
             added: 1,
             updated: 2,
             pendingDetails: 3,
@@ -369,6 +373,10 @@ test('查看轮次覆盖并确认恢复增量拒写', async ({ page }) => {
     '/tasks?task=42',
   )
   await expect(page.getByText('新增详情 1 · 覆盖 2')).toBeVisible()
+  await expect(page.getByText('未保存 5')).toBeVisible()
+  await expect(page.getByText('列表连续触顶 3 轮')).toBeVisible()
+  await expect(page.getByText('已达扫描上限')).toBeVisible()
+  await expect(page.getByText('最早待办')).toBeVisible()
   await expect(page.getByText('等待兼容节点 1')).toBeVisible()
   await page.getByRole('button', { name: '恢复增量 #8' }).click()
   expect(resumed).toBe(false)

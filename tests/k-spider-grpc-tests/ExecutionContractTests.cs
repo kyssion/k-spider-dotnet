@@ -54,6 +54,26 @@ public sealed class ExecutionContractTests
         Assert.ThrowsExactly<FormatException>(execution.Validate);
     }
 
+    /// <summary>旧快照不添加新限制，追新预算可以独立于详情名额，不能扩大其他模式。</summary>
+    [TestMethod]
+    public void DiscoveryLimitIsOptionalAndRestrictedToSkip()
+    {
+        var legacy = new ChannelExecution(1, Source, Detail, "skip", Rule with { BatchLimit = 1 });
+        var json = JsonSerializer.Serialize(legacy, ChannelExecution.Json);
+        Assert.IsFalse(json.Contains("discovery_limit", StringComparison.Ordinal));
+        foreach (var limit in new[] { 1, 10000 })
+        {
+            var crawl = Rule with { BatchLimit = 20, DiscoveryLimit = limit };
+            var extra = JsonSerializer.Serialize(new { crawl }, ChannelExecution.Json);
+            var frozen = ChannelExecution.FromChannel(Source, Detail, "skip", extra);
+            Assert.AreEqual(crawl, frozen.Crawl);
+            foreach (var mode in new[] { "append", "overwrite" })
+            {
+                Assert.ThrowsExactly<FormatException>(() => ChannelExecution.FromChannel(Source, Detail, mode, extra));
+            }
+        }
+    }
+
     [TestMethod]
     public void RejectsInvalidPathsLimitsHostsAndTemplates()
     {
@@ -61,6 +81,7 @@ public sealed class ExecutionContractTests
         {
             Rule with { ItemPath = "$..data" }, Rule with { DetailPath = "//div" },
             Rule with { LinkAttribute = "href" }, Rule with { MaxPages = 2 },
+            Rule with { DiscoveryLimit = 0 }, Rule with { DiscoveryLimit = 10001 },
             Rule with { MaxPages = 21 }, Rule with { BatchLimit = 0 }, Rule with { IntervalMs = 999 },
             Rule with { TimeoutSeconds = 31 }, Rule with { DetailHost = "*.example.org" },
             Rule with { PageUrl = "https://other.example.org/{page}" },

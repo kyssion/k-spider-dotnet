@@ -83,7 +83,7 @@ export K_SPIDER__Crawler__AllowedHosts__4=www.csrc.gov.cn
 export K_SPIDER__Crawler__AllowedHosts__5=news.10jqka.com.cn
 ```
 
-在「新建渠道」填写名称和分类，点击所需预设（新浪财经滚动、每日经济新闻头条、证监会要闻、同花顺财经要闻），核对列表入口、详情域名、批量与节点提示。首次验证选择「单条试采」，启用渠道并手动采集。检查任务、原文和文章后，编辑渠道并套用对应预设，选择「持续追新」，复核批量、写入模式、调整过的采集规则再单独开启调度。配置语义见 [web.md](../10-architecture/web.md)「试采与持续运行」，外站边界见 [testing.md](testing.md)「四站小批量实测」。日历模式按选定时区运行，示例 `0 9 * * 1-5` 表示周一至周五 9 点。
+在「新建渠道」填写名称和分类，点击所需预设（新浪财经滚动、每日经济新闻头条、证监会要闻、同花顺财经要闻），核对列表入口、详情域名、批量与节点提示。首次验证选择「单条试采」，启用渠道并手动采集。检查任务、原文和文章后，编辑渠道并套用对应预设，选择「持续追新」，复核列表保存上限、每轮详情批量、写入模式及调整过的采集规则，再单独开启调度。两项预算的关系见 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」。配置语义见 [web.md](../10-architecture/web.md)「试采与持续运行」，外站边界见 [testing.md](testing.md)「四站小批量实测」。日历模式按选定时区运行，示例 `0 9 * * 1-5` 表示周一至周五 9 点。
 
 若任务提示「来源解析为代理映射地址」，先确认本机确实使用可信透明代理，限制见 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」。仅当前终端可设置 `K_SPIDER__Crawler__AllowFakeIp=true`。若希望本机 Development 后续启动也生效，可执行 `dotnet user-secrets set "Crawler:AllowFakeIp" "true" --project src/k-spider-crawler`，随后重启 crawler。退出该代理环境后用 `dotnet user-secrets remove "Crawler:AllowFakeIp" --project src/k-spider-crawler` 移除本机设置并重启。无需修改渠道 URL。
 
