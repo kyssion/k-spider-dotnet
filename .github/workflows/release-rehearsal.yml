@@ -2,6 +2,8 @@ name: release-rehearsal
 
 # 与日常门禁隔离，只使用一次性数据库和本地真实响应，禁止访问新闻站点。
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
   schedule:
     - cron: '17 3 * * 1'

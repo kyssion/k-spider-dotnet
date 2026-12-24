@@ -13,6 +13,7 @@
         "format:check": "prettier --check .",
         "test": "vitest run",
         "check:bundle": "node ./scripts/check-bundle-budget.mjs",
+        "audit:ci": "pnpm audit --audit-level high --registry https://registry.npmjs.org/",
         "verify": "pnpm run typecheck && pnpm run lint && pnpm run format:check && pnpm run test && pnpm run build && pnpm run check:bundle",
         "test:e2e": "playwright test",
         "test:e2e:live": "playwright test -c playwright.live.config.ts"

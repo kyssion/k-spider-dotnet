@@ -14,6 +14,7 @@
 | --- | --- |
 | 构建后端 | `dotnet build k-spider-dotnet.sln` |
 | 全量验证 | `./scripts/verify.sh` |
+| 推送前联网验证 | `./scripts/verify.sh --audit`，审计范围见 [testing.md](testing.md)「当前门禁与目标门禁」 |
 | 文档引用检查（单独跑） | `node scripts/check-doc-references.mjs` |
 | 文档重复检查（单独跑） | `node scripts/check-doc-duplication.mjs` |
 | 文档结构检查（单独跑） | `node scripts/check-doc-structure.mjs` |
@@ -153,7 +154,7 @@ journalctl -u 'k-spider-*' --since '10 minutes ago' --no-pager
   （lint / format / 单元 / build / 体积 / 注释一致性）、E2E、后端构建（XML 注释一致性）、格式校验、v2 解决方案测试与 v1 过渡测试
   （排除 `TestCategory=Live`）。默认要求 dotnet / Node / pnpm / Playwright 浏览器齐全；
   仅本地冒烟可用 `--skip-tests` 跳过前端单元 / E2E 与后端测试，输出会显式标注。
-- `scripts/build-web.sh`：`pnpm install --frozen-lockfile`（失败时回退普通 install）→ `pnpm build` →
+- `scripts/build-web.sh`：`pnpm install --frozen-lockfile`（安装失败立即停止，显式更新锁文件后重试）→ `pnpm build` →
   清空 `src/k-spider-admin/wwwroot` 并复制 `web/dist`。
 - `scripts/dev.sh`：前台同时启动 admin（REST 5094 / gRPC 5095）与 web（5173），Ctrl+C 停止全部子进程。
 - `scripts/stop.sh`：按端口停止 5094 / 5095 / 5173 / 5899，停后复查；未释放时非零退出。
@@ -179,7 +180,7 @@ bash 只做编排，递归目录、正则提取、路径解析这类逻辑交给
 
 ## 提交与推送
 
-1. 交付前跑 `./scripts/verify.sh`，记录实际输出；
+1. 按本文「常用命令」运行全量验证，推送时选联网验证并记录结果。
 2. 确认没有残留的后台进程与临时文件；
 3. 只有在项目所有者明确指示时才提交或推送；未经指示不提交、不推送、不改写远端历史。
 

@@ -12,8 +12,9 @@ if ! command -v pnpm >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> pnpm install ( 存在锁文件时按锁安装 )"
-pnpm install --frozen-lockfile 2>/dev/null || pnpm install
+# 安装失败必须保留错误，避免自动改写刚刚审计的依赖树。
+echo "==> 按锁文件安装前端依赖"
+pnpm install --frozen-lockfile
 
 echo "==> pnpm build ( tsc 类型检查 + vite 打包 )"
 pnpm build

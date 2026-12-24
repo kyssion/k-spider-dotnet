@@ -43,7 +43,7 @@
 | 依赖可复现 | CPM + `nuget.config` + 传递依赖钉版 | 保持 |
 | 前端静态门禁 | `tsc --noEmit` + ESLint + Prettier + Vitest（纯逻辑 + 组件）+ 体积预算 | 保持；新增组件继续补测试 |
 | 前端 E2E | Playwright 离线路径与真实后端 Live 路径（独立演练或手动），数量随测试集变化 | 保留离线门禁；Live 用例不进入默认门禁 |
-| 依赖审计 | 后端 NuGet 审计随 restore / build；CI 跑 `pnpm audit` | 保持 |
+| 依赖审计 | 后端 NuGet 审计随 restore / build。前端日常 CI 和本地联网验证共用 `audit:ci`，检查完整依赖树，高危及以上或审计请求失败均阻断。默认本地验证不请求 npm 审计服务 | 保持 |
 | 注释一致性 | 后端 XML 文档生成 + 前端 ESLint jsdoc | 保持；语义描述按 DoD 评审 |
 | 文档 / 技能 | 4 个文档检查 + 技能清单 | 保持 |
 
@@ -52,7 +52,7 @@
 
 ### 发布演练
 
-日常门禁通过 [test-release.sh](../../scripts/test-release.sh) 检查切换、重复安装、缺件、额外文件、内容改动和回滚。独立的 [release-rehearsal.yml](../../.github/workflows/release-rehearsal.yml) 支持手动触发和每周一在 Linux x64 运行，使用临时数据库，不发起新闻采集。远端运行结果单独记录在 [roadmap.md](../00-overview/roadmap.md)「M7 · 持续运行」。
+日常门禁通过 [test-release.sh](../../scripts/test-release.sh) 检查切换、重复安装、缺件、额外文件、内容改动和回滚。独立的 [release-rehearsal.yml](../../.github/workflows/release-rehearsal.yml) 在推送 main、手动触发和每周一于 Linux x64 运行，使用临时数据库，不发起新闻采集。远端运行结果单独记录在 [roadmap.md](../00-overview/roadmap.md)「M8 · 生产可靠性与采集完整性」。
 
 自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改均能检出，以及恢复后的新写入。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
 
@@ -100,7 +100,7 @@
 [NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 需要临时回环端口与创建 schema 的权限。它使用本次生成的测试证书和两个 gRPC 客户端，手动驱动对账。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
 
 同目录的仓储用例直接调用真实仓储，覆盖总览、资源筛选、分类与渠道维护、任务条件更新和建单时的状态复核；
-用例带 `TestCategory=Live`，默认 `verify.sh` 与 CI 均排除。
+用例带 `TestCategory=Live`，默认 `verify.sh` 与日常 CI 均排除，独立发布演练见本文「发布演练」。
 
 - 注入 `K_SPIDER_LIVE_DB`（Npgsql 连接串）并执行
   `dotnet test tests/k-spider-admin-tests/k-spider-admin-tests.csproj --filter "TestCategory=Live"`；

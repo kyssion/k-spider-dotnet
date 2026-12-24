@@ -3,12 +3,14 @@
 # 全量校验：交付前必须全绿的唯一入口。
 #
 # 与 .github/workflows/ci.yml 同源：同一质量口径（构建、格式与测试都用 Release）；CI 按后端 / 前端 / 文档并行。
-# 允许的质量差异只有一处，且必须在此登记 —— 不登记的差异就是「本地绿、CI 红」的起点：
+# 推送前使用 --audit 对齐 CI 的联网审计。默认本地回归不调用审计服务。
+# 本地参数与 CI 的差异如下。
 #   1. 测试跳过：--skip-tests 只用于本地快速冒烟（跳过前端单元 / E2E 与后端测试），输出会显式标注；
 #      CI 永远跑完整测试，不提供跳过开关。
 #
 # 用法：
-#   ./scripts/verify.sh              # 全量
+#   ./scripts/verify.sh              # 全量本地验证
+#   ./scripts/verify.sh --audit      # 全量验证并执行与日常 CI 相同的审计
 #   ./scripts/verify.sh --skip-tests # 本地冒烟（文档 + 技能 + 前端静态 + 构建 + 格式）
 
 set -euo pipefail
@@ -17,13 +19,20 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOLUTION="$ROOT_DIR/k-spider-dotnet.sln"
 WEB_DIR="$ROOT_DIR/web"
 
+AUDIT="false"
 SKIP_TESTS="false"
 for arg in "$@"; do
   case "$arg" in
     --skip-tests) SKIP_TESTS="true" ;;
+    --audit) AUDIT="true" ;;
     *) echo "未知参数：$arg" >&2; exit 2 ;;
   esac
 done
+
+if [ "$AUDIT" = true ] && [ "$SKIP_TESTS" = true ]; then
+  echo "联网交付验证不能跳过测试" >&2
+  exit 2
+fi
 
 step() {
   printf '\n\033[1;36m▶ %s\033[0m\n' "$1"
@@ -72,6 +81,12 @@ bash "$ROOT_DIR/scripts/test-release.sh" || fail "发布切换与回滚检查失
 step "6/10 前端校验（install + lint / format / build / 体积 / 注释一致性）"
 bash "$ROOT_DIR/scripts/build-web.sh" || fail "前端构建失败"
 (cd "$WEB_DIR" && pnpm run lint && pnpm run format:check && pnpm run check:bundle) || fail "前端静态校验失败"
+
+if [ "$AUDIT" = true ]; then
+  pnpm --dir "$WEB_DIR" run audit:ci || fail "前端联网审计失败"
+else
+  echo '本次未执行前端联网审计，推送前使用 --audit'
+fi
 
 if [ "$SKIP_TESTS" = "true" ]; then
   step "7/10 前端单元测试与 E2E（已跳过）"

@@ -141,6 +141,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0027-recovery-and-observability.md](0027-recovery-and-observability.md) | 故障隔离、执行期限与结果追踪 | 已确认 |
 | [0028-news-sources.md](0028-news-sources.md) | 证监会与同花顺文章渠道 | 已确认 |
 | [0029-continuity.md](0029-continuity.md) | 连续采集、增量隔离和发布验证 | 已确认 |
+| [0030-release-gates.md](0030-release-gates.md) | 联网审计与主分支发布演练 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

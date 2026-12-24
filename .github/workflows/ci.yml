@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 # 与 scripts/verify.sh 同源：同一质量口径；CI 按后端 / 前端 / 文档并行。
-# 唯一允许的本地差异是 verify.sh --skip-tests（本地冒烟），CI 永远跑完整测试。
+# 对齐本地 verify.sh --audit。日常 CI 始终运行联网审计及全套离线测试。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -106,7 +106,7 @@ jobs:
         run: pnpm --dir web run lint && pnpm --dir web run format:check && pnpm --dir web run test && pnpm --dir web run check:bundle
 
       - name: 前端依赖审计
-        run: pnpm --dir web audit --audit-level high --registry https://registry.npmjs.org/
+        run: pnpm --dir web run audit:ci
 
       # playwright 浏览器缓存：命中时跳过下载；安装与跑测拆成两步，挂起时能直接看出卡在哪；
       # 不用 --with-deps（ubuntu runner 镜像自带依赖，apt 安装会与镜像维护进程抢锁）
