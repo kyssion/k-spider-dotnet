@@ -216,10 +216,18 @@ public sealed class NodeRecoveryLiveTests
                 await using var mirror = new NpgsqlCommand("SELECT status FROM sys_node WHERE node_id=@id", connection);
                 mirror.Parameters.AddWithValue("id", b);
                 Assert.AreEqual("online", await mirror.ExecuteScalarAsync(ct));
+
+                // 模拟独立重启 admin，节点仍持有流。等待客户端自行断开会耗尽托管停机时间。
+                await app.StopAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(8), ct);
+                Assert.IsFalse(nodes.TryGetConnection(b, out _));
+                Assert.AreEqual("offline", await mirror.ExecuteScalarAsync(ct));
             }
             finally
             {
-                await app.StopAsync(CancellationToken.None);
+                if (!app.Lifetime.ApplicationStopped.IsCancellationRequested)
+                {
+                    await app.StopAsync(CancellationToken.None);
+                }
             }
         }
         finally

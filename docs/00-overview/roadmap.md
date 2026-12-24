@@ -102,8 +102,8 @@ REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定�
 | 1 调度可靠性 | 建单隔离、进度复核、有界对账、单节点恢复、整轮时限与节点镜像 | 已验收，回归见 [issue-tracker.md](issue-tracker.md)「已处理」 |
 | 2 数据业务闭环 | 周期加工、文章检索、原文版本核对、重放隔离与断点恢复 | 已验收，见 [0014-operations.md](../40-specs/0014-operations.md) |
 | 3 数据治理与运行保障 | 只读保留期预览、按周期监控、故障告警、作业追踪、[0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) | 已验收，告警限控制台和日志 |
-| 4 正式部署 | 自包含发布、systemd 托管、日志、备份恢复、回滚、跨机演练，见 [deploy/README.md](../../deploy/README.md) | macOS ARM64 已实跑、切换回滚并演练恢复。Linux x64 已交叉发布和静态检查单元，systemd 实机与跨机待验 |
-| 5 数据源与分析扩展 | 按真实需求选择新来源、内容模型和统计口径，再评估语义层、查询引擎与派生表 | 待具体需求 |
+| 4 正式部署 | 自包含发布、systemd 托管、日志、备份恢复、回滚、跨机演练，见 [deploy/README.md](../../deploy/README.md) | macOS 与 Ubuntu ARM64 隔离演练通过，范围见 [testing.md](../30-guides/testing.md)「发布演练」。Linux x64 仍只有交叉发布与静态检查 |
+| 5 数据源与分析扩展 | 来源和文章处理见 [0016-news-sources.md](../40-specs/0016-news-sources.md) | 两条来源的登记响应已验收，外站待核对。按所有者决定暂缓分析接口与页面 |
 
 ## 暂不考虑
 

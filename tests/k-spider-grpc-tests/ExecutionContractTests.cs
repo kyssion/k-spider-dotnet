@@ -12,6 +12,22 @@ public sealed class ExecutionContractTests
     private static readonly CrawlRule Rule = new("https://example.org/news/1", "$.data", "url", "div.article");
 
     [TestMethod]
+    [DataRow("csrc.news.list", "www.csrc.gov.cn")]
+    [DataRow("ths.today.list", "news.10jqka.com.cn")]
+    public void DedicatedNewsListsRequireSameHostRulesAndHtml(string source, string host)
+    {
+        var rule = new CrawlRule($"https://{host}/", "li", "a", "div.article");
+        var item = new ChannelExecution(1, source, Detail, "skip", rule);
+        item.Validate();
+        Assert.IsTrue(item.AllowsHosts(new HashSet<string> { host }));
+        Assert.IsFalse(item.AllowsHosts(new HashSet<string> { ChannelExecution.StatsHost }));
+        Assert.ThrowsExactly<FormatException>(() => (item with { Crawl = null }).Validate());
+        Assert.ThrowsExactly<FormatException>(() => (item with { Crawl = rule with { DetailHost = "example.org" } }).Validate());
+        Assert.ThrowsExactly<FormatException>(() => (item with { Crawl = rule with { ListUrl = "https://example.org/" } }).Validate());
+        Assert.ThrowsExactly<FormatException>(() => (item with { DetailAdapter = "web.json.detail" }).Validate());
+    }
+
+    [TestMethod]
     public void OnlyRegisteredCombinationsCanUseRules()
     {
         Assert.IsNull(ChannelExecution.FromChannel("stats.zxfb.list", "stats.zxfb.detail", "skip", "{}").Crawl);

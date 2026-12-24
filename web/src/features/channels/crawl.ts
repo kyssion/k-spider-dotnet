@@ -1,3 +1,5 @@
+import presets from './news-presets.json'
+
 /** 对应任务快照 v1 的公开采集参数。缺省的限制由服务端补全。 */
 export interface CrawlRule {
   list_url: string
@@ -72,6 +74,8 @@ export function splitExtra(raw: string): { rule?: CrawlRule; extra: string } {
 
 /** 列表和详情格式可混用。首次选择时优先配套同种格式，避免误选列表即全文。 */
 export function defaultDetail(source: string) {
+  // 专用列表与后端能力编码配对，沿用预设里的 HTML 详情。
+  if (source === presets.csrc.source || source === presets.ths.source) return presets.csrc.detail
   return ['stats.zxfb.list', 'web.html.list', 'web.json.list'].includes(source)
     ? source.replace(/\.list$/, '.detail')
     : ''

@@ -70,6 +70,11 @@ HTML 使用空格分隔的后代选择器，支持标签、单个类或 ID 及�
 
 财经来源复用通用规则。新浪滚动用 JSON 列表与 HTML 详情，每经头条用 HTML 列表和详情。具体规则以 [news-presets.json](../../web/src/features/channels/news-presets.json) 为准，仅供显式填入，域名仍须由部署方允许。
 
+按 [0028-news-sources.md](../20-adr/0028-news-sources.md)，两个新增列表都要求规则且只能配套 `web.html.detail`，沿用 [data-model.md](data-model.md)「record_key」中的通用网页算法和规则快照。列表与详情必须同站。节点需同时报告列表、详情能力及域名。站点路径限制在发现与回填时都生效。
+
+- `csrc.news.list` 限 www.csrc.gov.cn，仅取总会要闻及其图片稿栏目 c100028、c106311 的静态稿件，保留原栏目路径，不将日期出现在标题内的交易周报当作要闻。
+- `ths.today.list` 限 news.10jqka.com.cn，按日期和文章编号识别详情。只对该站匹配的默认端口 HTTP 文章链接在解析时改成 HTTPS，绝不发起明文请求。列表支持 UTF-8 和 GBK，保留来源编码的条目字节。详情沿用 UTF-8。
+
 ### 列表轮
 
 admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「渠道任务执行配置」读取本轮参数；source adapter 拉列表；parser 做最小解析（`record_key` 预映射、详情抓取目标）；repository 按渠道 `write_mode` 写入 `data_source`。

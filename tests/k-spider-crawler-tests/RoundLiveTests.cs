@@ -138,10 +138,19 @@ public sealed class RoundLiveTests : IAsyncDisposable
 
     /// <summary>每经使用同域 HTML 列表，验证真实渠道轮写入原文并保留发现时的规则。</summary>
     [TestMethod]
-    public async Task NbdPresetPersistsMatchingSourceAndDetail()
+    public Task NbdPresetPersistsMatchingSourceAndDetail() =>
+        CheckHtmlRoundAsync("nbd", "nbd_article_list_toutiao.html", "nbd_article_detail.html");
+
+    [TestMethod]
+    [DataRow("csrc", "csrc_policy_list.html", "csrc_policy_detail.html")]
+    [DataRow("ths", "ths_article_list_today.html", "ths_article_detail.html")]
+    public Task NewsRoundPreservesSourceAndDetail(string code, string list, string detail) =>
+        CheckHtmlRoundAsync(code, list, detail);
+
+    private async Task CheckHtmlRoundAsync(string code, string list, string detail)
     {
         var task = await DispatchAsync("skip");
-        var snapshot = RuleTests.Preset("nbd");
+        var snapshot = RuleTests.Preset(code);
         var rule = snapshot.Crawl!;
         await using var command = new NpgsqlCommand("""
             UPDATE sys_task SET task_detail=task_detail || jsonb_build_object('execution',@snapshot::jsonb)
@@ -150,20 +159,23 @@ public sealed class RoundLiveTests : IAsyncDisposable
         await command.ExecuteNonQueryAsync(_ct);
         Assert.IsTrue(await _store.ClaimAsync(task, _ct));
         var root = Path.Combine(AppContext.BaseDirectory, "Fixtures");
-        var page = await File.ReadAllBytesAsync(Path.Combine(root, "nbd_article_list_toutiao.html"), _ct);
-        var article = await File.ReadAllBytesAsync(Path.Combine(root, "nbd_article_detail.html"), _ct);
+        var page = await File.ReadAllBytesAsync(Path.Combine(root, list), _ct);
+        var article = await File.ReadAllBytesAsync(Path.Combine(root, detail), _ct);
+        var second = code == "ths" ? await File.ReadAllBytesAsync(Path.Combine(root, "ths_article_list_today_p2.html"), _ct) : null;
         var bindings = new ChannelBindings(_registry);
         var first = bindings.Rules(snapshot.SourceAdapter).Read(page, rule, rule.Page(1)).First();
         using var handler = new ReleaseTests.ResponseHandler(request =>
         {
             var bytes = request.RequestUri == rule.Page(1) ? page :
+                second != null && request.RequestUri == rule.Page(2) ? second :
                 request.RequestUri == first.Address ? article : throw new InvalidOperationException("意外的文章地址");
             return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
         });
         using var client = new HttpClient(handler);
         using var gateway = new HttpGateway(client, TimeProvider.System, new CrawlDomains([rule.Page(1).Host]));
         await new RoundEngine(bindings, gateway, _store).RunAsync(task, _ct);
-        Assert.AreEqual(2, handler.Calls);
+        Assert.AreEqual(code == "ths" ? 3 : 2, handler.Calls);
+        Assert.AreEqual(snapshot.SourceAdapter, await ScalarAsync<string>("SELECT adapter FROM data_source"));
         Assert.AreEqual(1L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
         Assert.AreEqual(rule.ListUrl, await ScalarAsync<string>("SELECT extra->'crawl'->>'list_url' FROM data_source"));
         Assert.AreEqual(first.Address.AbsoluteUri, await ScalarAsync<string>("SELECT fetch_url FROM data_detail"));

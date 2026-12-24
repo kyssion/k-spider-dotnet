@@ -245,9 +245,9 @@ function ChannelFields({
   const configured = !!defaultDetail(source)
   const compatible = configured
     ? details.filter((a) =>
-        source === 'stats.zxfb.list'
-          ? a.code === 'stats.zxfb.detail'
-          : ['web.html.detail', 'web.json.detail'].includes(a.code),
+        source === 'web.html.list' || source === 'web.json.list'
+          ? ['web.html.detail', 'web.json.detail'].includes(a.code)
+          : a.code === defaultDetail(source),
       )
     : details
   const sourceHelp = sources.find((option) => option.code === source)?.description

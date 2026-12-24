@@ -30,6 +30,66 @@ public sealed class RuleTests
     internal static readonly CrawlRule Mixed = Preset("sina").Crawl!;
 
     [TestMethod]
+    public void CsrcKeepsOnlyHeadOfficeNewsAndResolvesOriginalLinks()
+    {
+        var preset = Preset("csrc");
+        var rule = preset.Crawl!;
+        var parser = new ChannelBindings(AdapterRegistry.Discover(typeof(AdapterRegistry).Assembly)).Rules(preset.SourceAdapter);
+        var page = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "csrc_policy_list.html"));
+        var rows = parser.Read(page, rule, rule.Page(1)).ToList();
+        Assert.AreEqual("https://www.csrc.gov.cn/csrc/c106311/c7657131/content.shtml", rows.First().Address.AbsoluteUri);
+        Assert.AreEqual(16, rows.Select(item => item.Address).Distinct().Count());
+        Assert.IsTrue(rows.Count > 16, "门户保留重复条目供引擎按规范链接去重");
+        foreach (var row in rows)
+        {
+            Assert.IsTrue(row.Address.AbsolutePath.StartsWith("/csrc/c100028/", StringComparison.Ordinal) ||
+                row.Address.AbsolutePath.StartsWith("/csrc/c106311/", StringComparison.Ordinal));
+            Assert.AreEqual(row.Address, parser.Resolve(row.Raw, rule));
+            Assert.IsTrue(page.AsSpan().IndexOf(row.Raw) >= 0);
+        }
+        Assert.IsFalse(preset.AllowsHosts(new CrawlDomains().Hosts));
+    }
+
+    [TestMethod]
+    public void ThsPreservesGbkItemsAndUpgradesOnlySameSiteNews()
+    {
+        var preset = Preset("ths");
+        var rule = preset.Crawl!;
+        var bindings = new ChannelBindings(AdapterRegistry.Discover(typeof(AdapterRegistry).Assembly));
+        var parser = bindings.Rules(preset.SourceAdapter);
+        var gbk = CodePagesEncodingProvider.Instance.GetEncoding(936)!;
+        var seen = new HashSet<Uri>();
+        for (var number = 1; number <= 2; number++)
+        {
+            var name = number == 1 ? "ths_article_list_today.html" : "ths_article_list_today_p2.html";
+            var page = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", name));
+            var address = rule.Page(number);
+            var rows = parser.Read(page, rule, address).ToList();
+            Assert.HasCount(25, rows);
+            if (number == 1)
+            {
+                Assert.AreEqual("https://news.10jqka.com.cn/20260930/c680400243.shtml", rows[0].Address.AbsoluteUri);
+            }
+            // 登记文件已转存为 UTF-8，用同一响应复原列表编码，不另造网页。
+            var encoded = gbk.GetBytes(Encoding.UTF8.GetString(page));
+            var original = parser.Read(encoded, rule, address).ToList();
+            Assert.HasCount(25, original);
+            for (var i = 0; i < original.Count; i++)
+            {
+                var row = original[i];
+                Assert.IsTrue(encoded.AsSpan().IndexOf(row.Raw) >= 0);
+                Assert.IsTrue(seen.Add(row.Address));
+                Assert.AreEqual("https", row.Address.Scheme);
+                Assert.AreEqual(rows[i].Address, parser.Resolve(row.Raw, rule));
+                Assert.AreEqual(rows[i].Address, row.Address);
+            }
+            Assert.IsEmpty(bindings.Rules("web.html.list").Read(page, rule, address));
+            Assert.IsEmpty(parser.Read(page, rule with { DetailHost = "example.org" }, address));
+        }
+        Assert.IsFalse(preset.AllowsHosts(new CrawlDomains().Hosts));
+    }
+
+    [TestMethod]
     [DataRow("sina", "sina_article_roll_page1.json", "https://finance.sina.com.cn/stock/usstock/c/2026-09-29/doc-initmeav9622448.shtml")]
     [DataRow("nbd", "nbd_article_list_toutiao.html", "https://www.nbd.com.cn/articles/2026-09-29/4595080.html")]
     public void FinancePresetsResolveMatchingArticle(string name, string list, string url)

@@ -7,6 +7,16 @@ namespace KSpider.Crawler.Adapter;
     ParserCode = HtmlRuleParser.Code, ParameterHelp = "填写列表入口、条目选择器和条目内的链接元素。")]
 internal sealed class HtmlList : ISourceAdapter;
 
+/// <summary>要闻与其他栏目共用门户列表，必须使用专用解析器筛选链接。</summary>
+[CrawlerAdapter(Code = "csrc.news.list", Type = AdapterType.Source, Name = "中国证监会 · 要闻列表",
+    ParserCode = CsrcNewsParser.Code, ParameterHelp = "使用证监会要闻预设，搭配同站 HTML 详情。")]
+internal sealed class CsrcNewsList : ISourceAdapter;
+
+/// <summary>同花顺的列表与详情编码不同，节点明确声明该能力后才接单。</summary>
+[CrawlerAdapter(Code = "ths.today.list", Type = AdapterType.Source, Name = "同花顺 · 财经要闻列表",
+    ParserCode = ThsTodayParser.Code, ParameterHelp = "使用同花顺财经要闻预设，搭配同站 HTML 详情。")]
+internal sealed class ThsTodayList : ISourceAdapter;
+
 /// <summary>JSON 数组内的条目按原文保存。</summary>
 [CrawlerAdapter(Code = "web.json.list", Type = AdapterType.Source, Name = "通用 JSON 列表",
     ParserCode = JsonRuleParser.Code, ParameterHelp = "填写数组路径和条目内的链接字段，例如 $.result.data 和 url。")]

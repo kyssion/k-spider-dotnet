@@ -43,6 +43,9 @@ jobs:
       - name: 技能清单检查
         run: node scripts/check-skills-manifest.mjs
 
+      - name: 版本切换与回滚检查
+        run: bash scripts/test-release.sh
+
   backend:
     name: 后端（构建 / 格式 / 测试）
     runs-on: ubuntu-latest

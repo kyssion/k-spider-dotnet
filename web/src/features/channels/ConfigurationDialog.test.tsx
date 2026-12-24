@@ -185,3 +185,32 @@ it('切换财经预设只替换采集规则，日历与扩展参数可读回并�
   expect(JSON.parse(change.input.extraJson).crawl.detail_path).toBe('div.g-articl-text')
   expect(JSON.parse(change.input.extraJson).crawl.page_url).toBeUndefined()
 })
+
+it.each([
+  ['证监会要闻', 'csrc.news.list', 'www.csrc.gov.cn', 'div.detail-news', 1],
+  ['同花顺财经要闻', 'ths.today.list', 'news.10jqka.com.cn', 'div.news-content-parsed', 2],
+] as const)('只为已登记的%s填入同站 HTML 规则', async (name, source, host, path, pages) => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const { user, write, saved } = openEditor({ kind: 'channel', item: channel }, [
+    { code: source, name: '专用列表', type: 'source' },
+    { code: 'web.html.detail', name: 'HTML 详情', type: 'detail' },
+    { code: 'web.json.detail', name: 'JSON 详情', type: 'detail' },
+  ])
+  await user.click(await screen.findByRole('button', { name }))
+  expect(screen.queryByText('JSON 详情')).toBeNull()
+  expect(screen.queryByText(name === '证监会要闻' ? '同花顺财经要闻' : '证监会要闻')).toBeNull()
+  expect(screen.getByText(/暂无匹配节点/)).toBeVisible()
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[0][0]
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  expect(change.input).toMatchObject({ sourceAdapter: source, detailAdapter: 'web.html.detail' })
+  expect(change.input.extraJson).toContain('9223372036854775807')
+  const { crawl } = JSON.parse(change.input.extraJson)
+  expect(new URL(crawl.list_url).host).toBe(host)
+  expect(crawl).toMatchObject({ max_pages: pages, detail_path: path, batch_limit: 1 })
+})

@@ -16,7 +16,7 @@ internal abstract class RuleParser : ICrawlerParser
     protected virtual Uri? Normalize(Uri address) => address.Fragment.Length == 0
         ? address : new Uri(address.GetLeftPart(UriPartial.Query));
 
-    protected Uri? Target(Uri page, string? value, CrawlRule rule)
+    protected virtual Uri? Target(Uri page, string? value, CrawlRule rule)
     {
         if (string.IsNullOrWhiteSpace(value) || value.TrimStart().StartsWith('#') ||
             !Uri.TryCreate(page, value.Trim(), out var address) || !CrawlRule.IsPublicUrl(address) ||
@@ -35,17 +35,23 @@ internal class HtmlRuleParser : RuleParser
     internal const string Code = "web.html";
     protected static readonly UTF8Encoding Utf8 = new(false, true);
 
-    protected static HtmlNode Parse(byte[] raw)
+    // 列表与已存条目都要按原编码读取，通用 HTML 仍只接受严格 UTF-8。
+    protected virtual Encoding ListEncoding(byte[] raw) => Utf8;
+
+    protected static HtmlNode Parse(byte[] raw) => Parse(raw, Utf8, out _);
+
+    private static HtmlNode Parse(byte[] raw, Encoding encoding, out string source)
     {
         var document = new HtmlDocument();
         try
         {
-            document.LoadHtml(Utf8.GetString(raw));
+            source = encoding.GetString(raw);
+            document.LoadHtml(source);
             return document.DocumentNode;
         }
         catch (DecoderFallbackException exception)
         {
-            throw new InvalidDataException("页面不是有效的 UTF-8", exception);
+            throw new InvalidDataException("页面字符编码无效", exception);
         }
     }
 
@@ -93,18 +99,22 @@ internal class HtmlRuleParser : RuleParser
 
     internal override IEnumerable<Listing> Read(byte[] raw, CrawlRule rule, Uri page)
     {
-        foreach (var item in Select(Parse(raw), rule.ItemPath))
+        var encoding = ListEncoding(raw);
+        var root = Parse(raw, encoding, out var source);
+        foreach (var item in Select(root, rule.ItemPath))
         {
             if (Link(item, rule, page) is { } target)
             {
-                yield return new Listing(target, Encoding.UTF8.GetBytes(item.OuterHtml), page);
+                // OuterHtml 可能重排空白和属性引号。按解析器的原始位置截取，保留来源字节。
+                var original = source.Substring(item.OuterStartIndex, item.OriginalOuterLength);
+                yield return new Listing(target, encoding.GetBytes(original), page);
             }
         }
     }
 
     internal override Uri Resolve(byte[] item, CrawlRule rule)
     {
-        var element = Parse(item).ChildNodes.FirstOrDefault(node => node.NodeType == HtmlNodeType.Element);
+        var element = Parse(item, ListEncoding(item), out _).ChildNodes.FirstOrDefault(node => node.NodeType == HtmlNodeType.Element);
         return (element is null ? null : Link(element, rule, rule.Page(1)))
             ?? throw new InvalidDataException("条目不含允许的详情地址");
     }

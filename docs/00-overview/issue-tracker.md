@@ -27,6 +27,9 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 17 | 发布目录缺少程序集或单元时仍可切换 | [test-release.sh](../../scripts/test-release.sh) 验证缺件拒绝且版本指针不变 |
+| 18 | 采集节点持续连接使管理端优雅停机超时 | [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」记录带流停机与跨机重连 |
+| 19 | HTML 重新序列化可能改变原始属性与空白 | [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 校验采集的条目是原响应的连续字节 |
 | 13 | 首渠道建单拒写会让后续渠道持续挨饿，提交应答丢失会留下未知占用 | [TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖单项拒写、未知提交、全库错误与取消，恢复查询见 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) |
 | 14 | 单节点在线但不持有任务时无限占用渠道，串行探测拖慢后页 | [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖并发界限、探测结果、旧代次冲突与执行到期 |
 | 15 | 拒写的区间重放持续排在队首，原文更新后还可能阻塞增量 | [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 核对存储退避、版本隔离、后续重放和增量健康行 |

@@ -11,7 +11,7 @@ k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 
 
 ### 数据源清单
 
-v2 的首条渠道为国家统计局最新发布，见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。新浪财经滚动和每日经济新闻头条预设见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。下表只列 v1 曾实现的源。
+v2 的首条渠道为国家统计局最新发布，见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。新浪财经滚动和每日经济新闻头条预设见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。证监会要闻和同花顺财经要闻见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。下表只列 v1 曾实现的源。
 
 | 源 | 内容域 | 数据形态 | 管线表达 |
 |---|---|---|---|

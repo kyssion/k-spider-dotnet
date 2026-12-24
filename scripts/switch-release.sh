@@ -33,11 +33,35 @@ else
   [[ "$2" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]] || fail "版本名无效"
   target="releases/$2"
 fi
+# READY 只能说明构建端完成过发布。到达目标机后还需核对传输结果，再改动任一指针。
 [[ ! -L "$target" && -f "$target/READY" && "$(cat "$target/READY")" == "$platform-$arch" ]] || fail "目标未就绪或平台不符"
-for role in admin crawler process; do
-  [[ -f "$target/$role/k-spider-$role" && -x "$target/$role/k-spider-$role" ]] || fail "服务入口不可执行 $role"
+[[ -z "$(find "$target" -type l -print -quit)" ]] || fail "发布目录含符号链接"
+require_file() {
+  [[ -f "$target/$1" && -s "$target/$1" ]] || fail "发布文件缺失或为空 $1"
+}
+require_file admin/wwwroot/index.html
+for sql in 001_business_tables 002_sys_tables 003_auth_tables; do
+  require_file "db/$sql.sql"
 done
-[[ -s "$target/admin/wwwroot/index.html" ]] || fail "控制台入口缺失"
+for role in admin crawler process; do
+  entry="$role/k-spider-$role"
+  require_file "$entry"
+  [[ -x "$target/$entry" ]] || fail "服务入口不可执行 $role"
+  for ext in dll deps.json runtimeconfig.json; do
+    require_file "$entry.$ext"
+  done
+  [[ ! -e "$target/$role/appsettings.Development.json" ]] || fail "发布目录含开发配置 $role"
+done
+
+# 仅向旧版回滚时允许完全不带托管文件的历史包，残缺的一组文件不可用于托管。
+if [[ "$2" != --rollback || -e "$target/systemd" || -e "$target/switch-release.sh" || -e "$target/verify-restore.sql" ]]; then
+  for role in admin crawler process; do
+    require_file "systemd/k-spider-$role.service"
+  done
+  require_file verify-restore.sql
+  require_file switch-release.sh
+  [[ -x "$target/switch-release.sh" ]] || fail "切换脚本不可执行"
+fi
 
 # 单次重命名替换链接，不能先移除线上指针。重复切同一版本时保留回滚点。
 stage=$(mktemp -d .switch.XXXXXXXX)

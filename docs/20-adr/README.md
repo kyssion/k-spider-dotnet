@@ -139,6 +139,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0025-article-operations.md](0025-article-operations.md) | 周期加工与管理端重放 | 已确认 |
 | [0026-operational-safeguards.md](0026-operational-safeguards.md) | 运行监控与服务托管 | 已确认 |
 | [0027-recovery-and-observability.md](0027-recovery-and-observability.md) | 故障隔离、执行期限与结果追踪 | 已确认 |
+| [0028-news-sources.md](0028-news-sources.md) | 证监会与同花顺文章渠道 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

@@ -13,6 +13,8 @@ public sealed class ArticleTests
     [DataRow("stats.zxfb", "stats_policy", "中国采购经理指数", "制造业")]
     [DataRow("sina.finance", "sina_article", "美光", "美元")]
     [DataRow("nbd.news", "nbd_article", "电池回收", "回收")]
+    [DataRow("csrc.news", "csrc_policy", "吴清主席会见", "穆巴拉克")]
+    [DataRow("ths.today", "ths_article", "四箭齐发", "抵押补充贷款")]
     public void ParsesRegisteredResponseAndRejectsMissingBody(string code, string file, string title, string body)
     {
         var parser = ArticleParser.All.Single(p => p.Code == code);
@@ -21,6 +23,8 @@ public sealed class ArticleTests
         Assert.Contains(title, result.Value.Title);
         Assert.Contains(body, result.Value.Body);
         Assert.DoesNotContain("<script", result.Value.Body);
+        Assert.DoesNotContain("1.jpg", result.Value.Body);
+        Assert.DoesNotContain("政府网站年度报表", result.Value.Title);
         Assert.IsNull(parser.Parse([]));
         Assert.IsNull(parser.Parse([0xff]));
     }

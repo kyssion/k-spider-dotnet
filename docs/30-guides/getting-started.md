@@ -72,16 +72,18 @@ crawler 不监听 HTTP，启动时自动同步已编入的适配器。空清单�
 
 ## 使用通用采集规则
 
-按 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」配置 crawler 的允许域名并重启节点。示例中保留统计局，并允许两条财经渠道的列表和详情。只添加实际需要的域名。
+按 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」配置 crawler 的允许域名并重启节点。示例中保留统计局，并允许四条预设的列表和详情。只添加实际需要的域名。
 
 ```bash
 export K_SPIDER__Crawler__AllowedHosts__0=www.stats.gov.cn
 export K_SPIDER__Crawler__AllowedHosts__1=feed.mix.sina.com.cn
 export K_SPIDER__Crawler__AllowedHosts__2=finance.sina.com.cn
 export K_SPIDER__Crawler__AllowedHosts__3=www.nbd.com.cn
+export K_SPIDER__Crawler__AllowedHosts__4=www.csrc.gov.cn
+export K_SPIDER__Crawler__AllowedHosts__5=news.10jqka.com.cn
 ```
 
-在「新建渠道」填写名称和分类，点击“新浪财经滚动”或“每日经济新闻头条”，核对列表入口、详情域名、批量与节点提示。可在保存前调整规则。预设依据历史响应，开启调度前需复核现站结构。日历模式按选定时区运行，示例 `0 9 * * 1-5` 表示周一至周五 9 点。
+在「新建渠道」填写名称和分类，点击所需预设（新浪财经滚动、每日经济新闻头条、证监会要闻、同花顺财经要闻），核对列表入口、详情域名、批量与节点提示。可在保存前调整规则。预设依据历史响应，开启调度前需复核现站结构。日历模式按选定时区运行，示例 `0 9 * * 1-5` 表示周一至周五 9 点。
 
 若任务提示「来源解析为代理映射地址」，先确认本机确实使用可信透明代理，限制见 [crawler.md](../10-architecture/crawler.md)「渠道采集规则」。仅当前终端可设置 `K_SPIDER__Crawler__AllowFakeIp=true`。若希望本机 Development 后续启动也生效，可执行 `dotnet user-secrets set "Crawler:AllowFakeIp" "true" --project src/k-spider-crawler`，随后重启 crawler。退出该代理环境后用 `dotnet user-secrets remove "Crawler:AllowFakeIp" --project src/k-spider-crawler` 移除本机设置并重启。无需修改渠道 URL。
 

@@ -10,6 +10,8 @@ internal static class ArticleInputs
         ("www.stats.gov.cn", "stats.zxfb", 1),
         ("finance.sina.com.cn", "sina.finance", 1),
         ("www.nbd.com.cn", "nbd.news", 1),
+        ("www.csrc.gov.cn", "csrc.news", 1),
+        ("news.10jqka.com.cn", "ths.today", 1),
     ];
 
     // 保留未匹配的原文供重放扫描和统计。没有解析器时不能套用其他来源的成功结果。

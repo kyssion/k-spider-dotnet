@@ -70,7 +70,7 @@ k-spider-admin/
 
 ### gRPC 节点通道
 
-`SchedulerGrpcService` 依据 [distributed.md](distributed.md)「gRPC 双向流」校验凭据与首帧。写入在线镜像、发出确认帧后才将连接发布给调度器。`NodeLifecycle` 协调同一节点的重连、超时判死与离线写入，旧流退出时不能注销替代连接。探测按节点与请求编号共同匹配。
+`SchedulerGrpcService` 依据 [distributed.md](distributed.md)「gRPC 双向流」校验凭据与首帧。写入在线镜像、发出确认帧后才将连接发布给调度器。`NodeLifecycle` 协调同一节点的重连、超时判死与离线写入，旧流退出时不能注销替代连接。探测按节点与请求编号共同匹配。管理端停机信号取消等待首帧和已注册流的读取，随后按连接归属清除在线镜像。
 
 ### REST 管理 API
 

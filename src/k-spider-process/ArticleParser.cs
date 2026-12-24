@@ -12,6 +12,8 @@ internal sealed record ArticleParser(string Host, string Code, int Version, stri
             "stats.zxfb" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' trs_editor_view ')]",
             "sina.finance" => "//*[@id='artibody']",
             "nbd.news" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' g-articl-text ')]",
+            "csrc.news" => "//div[contains(concat(' ', normalize-space(@class), ' '), ' detail-news ')]",
+            "ths.today" => "//div[contains(concat(' ', normalize-space(@class), ' '), ' news-content-parsed ')]",
             _ => throw new InvalidOperationException("文章解析器未登记正文路径"),
         })).ToArray();
 
@@ -30,14 +32,21 @@ internal sealed record ArticleParser(string Host, string Code, int Version, stri
             return null;
         }
         var root = document.DocumentNode;
-        var title = Text(root.SelectSingleNode("//h1"));
+        // 总会网页的 h1 属于页脚的政府网站年度报表，不能用作稿件标题。
+        var title = Code == "csrc.news" ? string.Empty : Text(root.SelectSingleNode("//h1"));
         // 统计局标题由脚本渲染。只读页面自带的元数据，不执行脚本。
         if (title.Length == 0)
         {
             var meta = root.SelectSingleNode("//meta[@name='ArticleTitle']");
             title = HtmlEntity.DeEntitize(meta?.GetAttributeValue("content", "") ?? "").Trim();
         }
-        var body = Text(root.SelectSingleNode(BodyPath));
+        var container = root.SelectSingleNode(BodyPath);
+        if (Code == "csrc.news")
+        {
+            // 隐藏的附件清单有文件名，但不能据此判断正文非空。
+            container?.SelectSingleNode(".//*[@id='files']")?.Remove();
+        }
+        var body = Text(container);
         return title.Length > 0 && body.Length > 0 && !title.Contains('\0') && !body.Contains('\0')
             ? (title, body) : null;
     }

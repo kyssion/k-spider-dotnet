@@ -76,6 +76,12 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 
 脚本重新构建 web，按服务分目录发布 Release 可执行文件，附上当前 SQL 基线、恢复核对脚本、systemd 单元与版本切换脚本。仅当三个入口、前端和配置检查都成功才生成 `READY` 文件。失败目录留作排查，禁止用作部署包。切换版本前保留上一份完整目录，检查目标机执行权限、服务工作目录、环境变量及本文「远程节点接入」。脚本不安装服务、不连接数据库。
 
+在与包同平台的开发机上用普通用户执行下面的独立演练。需要本仓库的构建和浏览器测试环境、PostgreSQL 服务端和客户端工具在 PATH 中，运行者有权创建临时实例。演练范围见 [testing.md](testing.md)「发布演练」。
+
+```bash
+./scripts/rehearse-release.sh "$HOME/k-spider-release-$(git rev-parse --short HEAD)"
+```
+
 备份演练在无并发写入的**隔离测试库**执行。用 PostgreSQL 客户端的 `PGHOST`、`PGPORT`、`PGUSER` 和独立凭据文件选择实例，显式指定 `PGDATABASE`。以下命令仅向新建的空库恢复可信备份，目标已存在时立即停止。备份含原始载荷和任务元数据，须限制访问并置于仓库外。
 
 ```bash
@@ -104,6 +110,8 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 
 在 `/etc/k-spider/` 按角色准备 `admin.env`、`crawler.env`、`process.env`，root 持有且权限 0600。每行写一个 `键=值`，不加 export。三者的 `K_SPIDER__Database__ConnectionString` 必须指向同一目标库。远程节点另见本文「远程节点接入」。证书放在服务可读的受控路径。按 [admin.md](../10-architecture/admin.md)「配置」核对加工超时和巡检频率。
 
+[switch-release.sh](../../scripts/switch-release.sh) 在移动指针前检查本机平台、三个服务的可执行入口与运行文件、网页首页、数据库基线、单元、切换与恢复工具。拒绝开发配置和包内符号链接。仅回滚到完全没有托管文件的历史包时允许省略托管文件。检查范围仅限必要文件，包来源与完整传输仍需部署方核对。
+
 升级前暂停管理写入并排空重放，包括排障后恢复暂停的作业。已有服务先执行下方停机命令，首次安装跳过停机。备份并按 [getting-started.md](getting-started.md)「初始化数据库」顺序应用目标版本的业务和系统基线。以下操作串行执行，遇错停止。
 
 ```bash
@@ -128,7 +136,7 @@ journalctl -u 'k-spider-*' --since '10 minutes ago' --no-pager
 
 ## 脚本行为
 
-- `scripts/verify.sh`：依次跑文档引用 / 重复 / 结构 / 状态四检查、技能清单、前端校验
+- `scripts/verify.sh`：依次跑文档引用 / 重复 / 结构 / 状态四检查、技能清单、离线切换回归、前端校验
   （lint / format / 单元 / build / 体积 / 注释一致性）、E2E、后端构建（XML 注释一致性）、格式校验、v2 解决方案测试与 v1 过渡测试
   （排除 `TestCategory=Live`）。默认要求 dotnet / Node / pnpm / Playwright 浏览器齐全；
   仅本地冒烟可用 `--skip-tests` 跳过前端单元 / E2E 与后端测试，输出会显式标注。

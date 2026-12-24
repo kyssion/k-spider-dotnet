@@ -65,6 +65,9 @@ node "$ROOT_DIR/scripts/check-doc-status.mjs" || fail "索引与正文状态不�
 step "5/10 技能清单检查"
 node "$ROOT_DIR/scripts/check-skills-manifest.mjs" || fail "技能清单与磁盘不一致（见上方清单）"
 
+# 仅在临时目录检验停机切换，不启动服务或依赖已安装的 PostgreSQL。
+bash "$ROOT_DIR/scripts/test-release.sh" || fail "发布切换与回滚检查失败"
+
 # ── 前端 ────────────────────────────────────────────────────────────────
 step "6/10 前端校验（install + lint / format / build / 体积 / 注释一致性）"
 bash "$ROOT_DIR/scripts/build-web.sh" || fail "前端构建失败"

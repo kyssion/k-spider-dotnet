@@ -159,6 +159,27 @@ public sealed record ChannelExecution(int Version, string SourceAdapter, string 
             throw new FormatException("执行版本、适配器或写入方式无效");
         }
         var stats = SourceAdapter == "stats.zxfb.list" && DetailAdapter == "stats.zxfb.detail";
+        // 专用列表以新编码区分节点能力，不能让只懂通用选择器的旧节点接单。
+        var newsHost = SourceAdapter switch
+        {
+            "csrc.news.list" => "www.csrc.gov.cn",
+            "ths.today.list" => "news.10jqka.com.cn",
+            _ => null,
+        };
+        if (newsHost is not null)
+        {
+            if (DetailAdapter != "web.html.detail" || Crawl is null || Crawl.Page(1).Host != newsHost ||
+                !string.Equals(Crawl.DetailHost ?? newsHost, newsHost, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new FormatException($"该列表仅允许 {newsHost} 同站 HTML 详情，需填写采集规则");
+            }
+            Crawl.Check(false, false, false);
+            return;
+        }
+        if (DetailAdapter is "csrc.news.list" or "ths.today.list")
+        {
+            throw new FormatException("专用文章列表不能作为详情适配器");
+        }
         var web = SourceAdapter is "web.html.list" or "web.json.list" &&
                   DetailAdapter is "web.html.detail" or "web.json.detail";
         if (!stats && !web && (Crawl is not null || SourceAdapter.StartsWith("web.", StringComparison.Ordinal) ||

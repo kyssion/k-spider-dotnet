@@ -26,5 +26,31 @@
             "detail_path": "div.g-articl-text",
             "batch_limit": 1
         }
+    },
+    "csrc": {
+        "name": "证监会要闻",
+        "source": "csrc.news.list",
+        "detail": "web.html.detail",
+        "rule": {
+            "list_url": "https://www.csrc.gov.cn/csrc/c106311/common_xq_list.shtml",
+            "item_path": "a",
+            "link_path": ".",
+            "detail_path": "div.detail-news",
+            "batch_limit": 1
+        }
+    },
+    "ths": {
+        "name": "同花顺财经要闻",
+        "source": "ths.today.list",
+        "detail": "web.html.detail",
+        "rule": {
+            "list_url": "https://news.10jqka.com.cn/today_list/",
+            "page_url": "https://news.10jqka.com.cn/today_list/index_{page}.shtml",
+            "max_pages": 2,
+            "item_path": "div.list-con li",
+            "link_path": "span.arc-title a.news-link",
+            "detail_path": "div.news-content-parsed",
+            "batch_limit": 1
+        }
     }
 }

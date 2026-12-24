@@ -74,6 +74,12 @@ public sealed class SchedulerGrpcService(
                 throw new RpcException(new Status(StatusCode.Unauthenticated, "节点认证失败"));
             }
         }
+        // Kestrel 优雅停机时会等待活动请求。长连接不能反过来等服务器强制断开，
+        // 因此连首帧等待也要响应宿主停机，让已注册的节点有时间完成离线写入。
+        var stopping = http.RequestServices.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+        // 客户端可能继续发送心跳，即使 MoveNext 已取消，HTTP/2 仍可能等待请求体结束。
+        // 只中止当前调度请求，不触碰同一宿主上的其他请求或已派发的采集任务。
+        using var shutdown = stopping.Register(http.Abort);
         var cancellationToken = context.CancellationToken;
 
         if (!await requestStream.MoveNext(cancellationToken))
