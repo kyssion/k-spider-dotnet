@@ -49,7 +49,11 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
             throw new InvalidOperationException("当前节点未允许该请求地址");
         }
         var gate = _hosts.GetOrAdd(address.Host, static _ => new HostGate());
-        await gate.Mutex.WaitAsync(ct);
+        // 其他轮次持有本机许可时保留短暂交接窗口，仍忙则把机会还给异域历史待办。
+        if (!await gate.Mutex.WaitAsync(TimeSpan.FromMilliseconds(750), ct))
+        {
+            throw SourceFailure.Defer("主机正在执行其他请求，暂缓本轮访问");
+        }
         try
         {
             var remaining = gate.Cooldown - clock.GetUtcNow();

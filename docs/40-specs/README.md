@@ -111,5 +111,6 @@
 | [0021-operational-continuity.md](0021-operational-continuity.md) | 持续运行与积压诊断 | 已实现 |
 | [0022-queue-progress.md](0022-queue-progress.md) | 异常隔离与队列推进 | 已实现 |
 | [0023-request-and-recovery.md](0023-request-and-recovery.md) | 请求保护与恢复验收 | 已实现 |
+| [0024-workload.md](0024-workload.md) | 积压可见性与满载保护 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

@@ -17,11 +17,37 @@ internal sealed partial class RoundRepository
               AND (h.cooldown_until IS NULL OR h.cooldown_until<=clock_timestamp())
             """;
         var token = Guid.NewGuid();
+        var waiting = System.Diagnostics.Stopwatch.GetTimestamp();
         while (true)
         {
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var acquired = await ExecuteAsync(db => db.ExecuteAsync(claim, ct,
-                new DataParameter("host", host), new DataParameter("token", token)), ct);
+            // 冲突更新本身也可能等待未提交的许可行。仅在数据库明确回滚后按繁忙让行。
+            var acquired = await ExecuteAsync(async db =>
+            {
+                await using var transaction = await db.BeginTransactionAsync(ct);
+                try
+                {
+                    // 设置仅对本次抢占生效，保留部署方更短的锁等待上限。
+                    await db.ExecuteAsync("""
+                        SELECT set_config(name,least(nullif(setting::int,0),400)::text,true)
+                        FROM pg_settings WHERE name='lock_timeout'
+                        """, ct);
+                    var changed = await db.ExecuteAsync(claim, ct,
+                        new DataParameter("host", host), new DataParameter("token", token));
+                    await transaction.CommitAsync(ct);
+                    return changed;
+                }
+                catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.LockNotAvailable)
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return 0;
+                }
+                catch
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    throw;
+                }
+            }, ct);
             if (acquired == 1)
             {
                 // 极慢的数据库往返可能耗尽许可，必须给最长 30 秒的 HTTP 请求留足时间。
@@ -50,6 +76,11 @@ internal sealed partial class RoundRepository
                     throw SourceFailure.Defer(reason);
                 }
                 throw SourceFailure.Defer($"来源冷却中，剩余约 {seconds} 秒。上次失败原因：{reason}");
+            }
+            // 冷却和待核对优先于繁忙提示。超出交接窗口仅让行，不改动持有者的许可。
+            if (System.Diagnostics.Stopwatch.GetElapsedTime(waiting) >= TimeSpan.FromMilliseconds(600))
+            {
+                throw SourceFailure.Defer("主机许可已占用，暂缓本轮访问");
             }
             await Task.Delay(200, ct);
         }

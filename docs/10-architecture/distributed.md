@@ -195,9 +195,13 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 sys_host_cooldown 以小写主机名为键，同库节点使用数据库时间。仅在请求前后执行短语句，按令牌占用主机，60 秒到期仍持有令牌表示释放未确认，禁止自动接管。review_id 是每次占用重新生成的公开恢复编号，独立于许可。released_token 仅用于内部辨认上次释放的提交应答丢失。人工核对只允许解除同编号、已到期且无有效冷却的占用。主机错误（含 HTTP 200 已识别的访问限制）至少等待一分钟，Retry-After 的日期或秒数更长时取更晚期限。历史详情与列表经过同一检查。只记录脱敏原因，不保存 URL 或凭据。
 
-sys_article_job 的 retry_first 保存本次周期增量选取时优先重试的标记，仅用于下次小批轮转。旧记录默认假。选取规则见 [process.md](process.md)「周期与重放作业」。
-
 sys_task.extra 的 completed_pages、failed_page、list_complete 和 list_stop_reason 描述最新派发的追新列表进度，接单时重置，已提交页面与产出同事务推进。部分结果不能代表未扫描的数量。
+
+### 节点容量与周期快照
+
+按 [0037-workload-and-acceptance.md](../20-adr/0037-workload-and-acceptance.md)，管理端在渠道锁后以节点为单位串行核对派发容量。pushing、pushed 和 running 占用名额，失败等待重派与终态释放。自动建单、手动执行和重派共享上限，换代时扣除原任务本身。心跳尚未更新且首选节点实际满载时，建单可改选其他兼容节点。重派仅在确认原记录未变且本次未换代时改选，每个候选最多试一次，仍须遵守原节点回派限制。未能分配时不更改派发代次、次数或调度进度。
+
+系统作业表的增量心跳增加 next_lane（下一优先类）、fresh_pending、upgrade_pending、retry_pending、oldest_ready_at、upgrade_since 和 last_success_at。历史数据未知时为空。历史 retry_first 为真时下一批从新稿开始，否则从到期重试开始。新记录保留该字段供回退使用，重放仍使用独立游标与推进时间。
 
 ## 配置
 

@@ -215,8 +215,7 @@ app → pages → features → components
   任务取消二次确认与节点状态；业务 API 在用例内 mock，保持门禁离线。另有 `web/tests/live/`
   真实后端用例：真实 Chromium 访问 admin 托管产物，API 直连 admin 与 PostgreSQL，
   覆盖核心页面、渠道启停和任务取消，通过 `pnpm test:e2e:live` 手动执行。
-- **门禁**：继续使用 `pnpm verify` 与 `./scripts/verify.sh`；首屏体积预算为 450 kB / 140 kB gzip，较骨架期上调 50/20 kB，
-  原因是 Router、Query、基础组件与核心页面进入首屏；数字以 [bundle-budget.json](../../web/bundle-budget.json) 为准，脚本见
+- **门禁**：继续使用 `pnpm verify` 与 `./scripts/verify.sh`；发布目标为 ES2022，浏览器原生处理模块预加载。全部 JS 和 CSS 构建资源按类型累加，包含延迟加载的页面，另列 HTML 入口直接引用与其他资源的用量。可选的路由测量每条路径新建一个 Chromium 上下文，只允许本机构建产物，接口统一模拟 503。按实际加载文件去重、逐个计算 gzip 后相加。该报告不计接口数据，也不改变全包门禁。运行保障按 [admin.md](admin.md)「加工积压和节点上限」展示三类待办及等待与成功时间。预算以 [bundle-budget.json](../../web/bundle-budget.json) 为准，脚本见
   [check-bundle-budget.mjs](../../web/scripts/check-bundle-budget.mjs)。
 - 新增页面必须有路由级 E2E 或组件测试，至少覆盖主路径与错误态；不得用截图快照代替行为断言。
 - ESLint 同时启用 jsdoc 规则：导出成员必须有 JSDoc，且 `@param`/`@returns`/类型/标签与实际签名一致；C# 后端由 XML 文档编译检查参数名。

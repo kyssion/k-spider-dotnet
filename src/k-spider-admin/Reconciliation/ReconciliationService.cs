@@ -215,7 +215,8 @@ public sealed class ReconciliationService(
         }
         if (selected is null)
         {
-            if (notHeld)
+            // 满载属于暂时没有名额，不能当成永久没有兼容节点。
+            if (notHeld && !candidates.Any(n => n.CanExecute(detail.Execution)))
             {
                 await adminTasks.TryAbandonAsync(task, "节点连续确认未持有且无其他兼容节点", cancellationToken);
                 return;
@@ -232,11 +233,8 @@ public sealed class ReconciliationService(
             return;
         }
 
-        var result = await adminTasks.TryRedispatchAsync(
-            task,
-            selected.NodeId,
-            _options.MaxFailCount,
-            cancellationToken);
+        var (target, result) = await nodeSelector.AssignRetryAsync(task, detail.Execution, selected, candidates,
+            id => adminTasks.TryRedispatchAsync(task, id, _options.MaxFailCount, cancellationToken));
 
         if (result.Outcome == TaskTransitionOutcome.FailLimitReached)
         {
@@ -246,7 +244,7 @@ public sealed class ReconciliationService(
 
         if (!result.Applied || result.Token is null)
         {
-            AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, "任务状态已变化或缺少新 token");
+            AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, "任务或渠道状态变化、节点满载或缺少新派发标识");
             return;
         }
 
@@ -257,14 +255,14 @@ public sealed class ReconciliationService(
         }
 
         var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, result.Token.Value, detail.Execution);
-        var sent = await dispatcher.DispatchAsync(selected.NodeId, request, cancellationToken);
+        var sent = await dispatcher.DispatchAsync(target.NodeId, request, cancellationToken);
         if (sent)
         {
             await adminTasks.MarkPushedAsync(task.Id, result.Token.Value, cancellationToken);
             return;
         }
 
-        AdminLog.DispatchFailed(logger, task.Id, selected.NodeId, "重派下行写入失败");
+        AdminLog.DispatchFailed(logger, task.Id, target.NodeId, "重派下行写入失败");
         await adminTasks.MarkPushFailedAsync(
             task.Id,
             result.Token.Value,

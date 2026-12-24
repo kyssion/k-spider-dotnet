@@ -70,6 +70,8 @@ export default function OperationsPage() {
   const data = query.data
   // 从服务端取可执行队列的最早等待项，避免分页或用户筛选隐藏停滞的重放。
   const ready = data?.oldestReadyReplay
+  // 心跳只证明进程在工作，成功产出和换版等待使用各自的数据库时间。
+  const cycle = data?.incremental
   return (
     <div className="space-y-4 xl:space-y-5">
       <PageHeader
@@ -107,6 +109,9 @@ export default function OperationsPage() {
               ['当前待加工原文', data.waitingArticles],
               ['不支持的原文', data.unsupportedDetails],
               ['增量拒写', data.incrementalFaults ?? 0],
+              ['新稿或变更', cycle?.freshPending ?? '—'],
+              ['换版待办', cycle?.upgradePending ?? '—'],
+              ['到期重试', cycle?.retryPending ?? '—'],
             ].map(([name, value]) => (
               <Card key={name} className="p-4">
                 <p className="text-sm text-muted-foreground">{name}</p>
@@ -125,6 +130,17 @@ export default function OperationsPage() {
               <span className="text-sm text-muted-foreground">
                 最近周期加工 {data.lastCycleAt ? absoluteTime(data.lastCycleAt) : '尚无记录'}
               </span>
+            </div>
+            <div className="flex flex-wrap gap-3 p-4 text-sm">
+              {[
+                ['最早可执行文章', cycle?.oldestReadyAt],
+                ['换版积压起点', cycle?.upgradeSince],
+                ['最近增量成功', cycle?.lastSuccessAt],
+              ].map(([label, value]) => (
+                <span key={label}>
+                  {label} {value ? absoluteTime(value) : '—'}
+                </span>
+              ))}
             </div>
             {data.oldestQueuedAt && (
               <p className="p-4 text-sm">最早排队 {absoluteTime(data.oldestQueuedAt)}</p>

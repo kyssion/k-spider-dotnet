@@ -51,7 +51,7 @@ k-spider-dotnet/                     仓库根 = 解决方案根
 │   ├── k-spider-admin/             旁路：中央调度、集群维护与前端托管
 │   ├── k-spider-grpc/              分布式契约：调度流 v1 与生成代码（admin / crawler 引用）
 │   ├── k-spider-test/              v1 测试与夹具（门禁过渡，待新测试替换）
-│   └── k-spider-dotnet-old/        v1 代码/部署/旧库导出归档（仅考古，生产不依赖）
+│   └── k-spider-dotnet-old/        v1 代码/部署/旧库导出只读归档（生产不依赖）
 └── tests/
     ├── k-spider-guards/            v2 架构/契约守卫（离线，已入解决方案与门禁）
     ├── k-spider-admin-tests/       admin 核心与接口测试
@@ -60,7 +60,7 @@ k-spider-dotnet/                     仓库根 = 解决方案根
     └── k-spider-grpc-tests/        gRPC 契约消息 round-trip
 ```
 
-v1 测试临时引用归档项目，保留和替换条件见 [issue-tracker.md](docs/00-overview/issue-tracker.md) #1。v2 仅复用已登记的响应夹具。
+v1 测试在独立门禁引用归档项目，逐例对照与保留边界见 [legacy-tests.md](docs/30-guides/legacy-tests.md)。v2 仅复用已登记的响应夹具。
 
 ## 快速开始
 

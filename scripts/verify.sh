@@ -110,7 +110,11 @@ else
   # 替换条件见问题追踪 #1。v1 测试项目不在 sln 中，不能用 --no-build，保证按 Release 重建。
   step "10/10 v2 解决方案测试 + v1 过渡测试（Release，排除 Live）"
   dotnet test "$SOLUTION" --configuration Release --no-build --filter "TestCategory!=Live" --nologo -v quiet || fail "v2 解决方案测试失败"
-  dotnet test "$ROOT_DIR/src/k-spider-test/k-spider-test.csproj" --configuration Release --filter "TestCategory!=Live" --nologo -v quiet || fail "v1 过渡测试失败"
+  legacy_dir=$(mktemp -d "${TMPDIR:-/tmp}/k-spider-legacy.XXXXXXXX")
+  trap 'rm -rf -- "$legacy_dir"' EXIT
+  dotnet test "$ROOT_DIR/src/k-spider-test/k-spider-test.csproj" --configuration Release --filter "TestCategory!=Live" --nologo -v quiet \
+    --results-directory "$legacy_dir" --logger "trx;LogFileName=v1.trx" || fail "v1 过渡测试失败"
+  node "$ROOT_DIR/scripts/check-legacy-map.mjs" "$legacy_dir/v1.trx" || fail "v1 测试逐例对照与运行结果不一致"
 fi
 
 if [ "$SKIP_TESTS" = "true" ]; then

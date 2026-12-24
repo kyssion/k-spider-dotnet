@@ -123,6 +123,15 @@ export function resumeHost(id: string) {
 /** 没有心跳时待办为空，页面不能将其解释为零。 */
 export interface Operations {
   onlineNodes: number
+  /** 上一完整周期的快照。旧版心跳不提供分项，不能按零展示。 */
+  incremental?: {
+    freshPending: number
+    upgradePending: number
+    retryPending: number
+    oldestReadyAt: string | null
+    upgradeSince: string | null
+    lastSuccessAt: string | null
+  } | null
   pending: number | null
   lastCycleAt: string | null
   failedArticles: number

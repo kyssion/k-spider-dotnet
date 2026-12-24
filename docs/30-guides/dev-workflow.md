@@ -32,6 +32,7 @@
 | 前端 E2E | `cd web && pnpm test:e2e` |
 | 前端 Live E2E（真实 admin + PG） | `cd web && pnpm test:e2e:live` |
 | 启动 admin + web | `./scripts/dev.sh` |
+| 构建后按路由核对实际加载的脚本和样式 | `node web/scripts/check-bundle-budget.mjs --routes` |
 | 停止开发期进程 | `./scripts/stop.sh` |
 | 启动 admin | `dotnet run --project src/k-spider-admin` |
 | admin 核心测试（单独跑） | `dotnet test tests/k-spider-admin-tests/k-spider-admin-tests.csproj --configuration Release` |
@@ -111,8 +112,20 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 
 核对项目见 [verify-restore.sql](../../deploy/verify-restore.sql)。在停写且相同 PostgreSQL 主版本下比对所有业务及运行表的逐行摘要，核对序列和归属。输出含内部编号，应放入受限目录并在核对后回收。数据一致后在隔离副本核对必要表、列类型和唯一约束，禁用真实调度，检查管理端启动、采集节点注册、新增量心跳与重放。启动检查失败时先核对基线版本和还原日志，不切换流量。用隔离副本验证新写入，并检查在原恢复库增量复跑不会重复产出。此演练不包含角色、对象权限、证书或外部配置。不要让两个 admin 同时连接同一库。回滚应用前先核对旧版本与现有结构是否兼容，需要恢复数据时先停写、保留现场，再从新库核对，避免覆盖原库。演练完成后按环境要求回收临时库与备份。
 
+### 指定主机的 SSH 演练
+
+在本机准备与目标架构一致的可信发布包。示例中的 `test-linux` 为部署方已核验主机指纹的 SSH 别名。目标账号须为普通用户，具备可执行的临时目录、Bash、tar、curl、Python 3、pg_config 和 PostgreSQL 服务端及客户端工具。机器无需 SDK。可用 `K_SPIDER_SSH_CONFIG` 指定本机 SSH 配置文件，凭据不随包传递。
+
+```bash
+./scripts/publish.sh linux-arm64 "$HOME/k-spider-candidate"
+./scripts/rehearse-ssh.sh test-linux "$HOME/k-spider-candidate" "$HOME/k-spider-previous"
+```
+
+第三个参数为可选的同平台旧包。省略时只验候选版。脚本校验清单，通过 SSH 将包、演练脚本与登记夹具送入独立目录，使用临时库和回环端口。退出时停止本轮服务并清理远端目录。首行给出本机诊断文件路径，保存时间、阶段、断言和异常类型。失败先对照最后阶段，保留脱敏记录后再清理该文件。无需上传服务日志、环境配置或数据库备份。结果范围见 [testing.md](testing.md)「指定 Linux 测试机」。
+
 ### 持续运行核对
 
+- 按 [0037-workload-and-acceptance.md](../20-adr/0037-workload-and-acceptance.md) 升级，配置项见 [admin.md](../10-architecture/admin.md)「加工积压和节点上限」。满载时先看在途任务和心跳负载，等候释放后再试。换版后观察各类积压和最近成功时间，只有巡检时间刷新时检查故障隔离与行锁。
 - 上线前由部署方指定处置人、可接受的数据丢失量与恢复时长，按此选择备份间隔、异地保管和恢复演练窗口。单独监测服务单元与管理端回环探活，在管理端自身停止时也能发现问题。
 - 首次升级追新队列时遵循 [0031-discovery-queue.md](../20-adr/0031-discovery-queue.md) 的兼容顺序。停写并核对备份后应用包内 [001_business_tables.sql](../../db/001_business_tables.sql)，核对启动检查和待办数量，所有节点更新完成后再选用新方案。
 - 引入采集故障恢复时按 [0032-crawl-recovery.md](../20-adr/0032-crawl-recovery.md) 的升级与回退顺序切换。用包内 [002_sys_tables.sql](../../db/002_sys_tables.sql) 更新系统基线，启动前核对管理端与各采集节点是否连接同一库和同一 schema。
@@ -168,7 +181,7 @@ journalctl -u 'k-spider-*' --since '10 minutes ago' --no-pager
 
 - `scripts/verify.sh`：依次跑文档引用 / 重复 / 结构 / 状态四检查、技能清单、离线切换回归、前端校验
   （lint / format / 单元 / build / 体积 / 注释一致性）、E2E、后端构建（XML 注释一致性）、格式校验、v2 解决方案测试与 v1 过渡测试
-  （排除 `TestCategory=Live`）。默认要求 dotnet / Node / pnpm / Playwright 浏览器齐全；
+  （排除 `TestCategory=Live`），最后核对 [legacy-tests.md](legacy-tests.md) 中的逐例清单。默认要求 dotnet / Node / pnpm / Playwright 浏览器齐全；
   仅本地冒烟可用 `--skip-tests` 跳过前端单元 / E2E 与后端测试，输出会显式标注。
 - `scripts/build-web.sh`：`pnpm install --frozen-lockfile`（安装失败立即停止，显式更新锁文件后重试）→ `pnpm build` →
   清空 `src/k-spider-admin/wwwroot` 并复制 `web/dist`。

@@ -43,7 +43,7 @@ internal abstract class PostgresRepositoryBase
         {
             throw;
         }
-        catch (ChannelUnavailableException)
+        catch (Exception ex) when (ex is ChannelUnavailableException or NodeFullException)
         {
             throw;
         }

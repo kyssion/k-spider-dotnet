@@ -152,8 +152,8 @@ public static class ManagementEndpoints
             RetryOutcome.NotFailed => Conflict("只有推送失败或运行失败的任务可以重新执行"),
             RetryOutcome.InvalidTask => Conflict("任务类型或原始执行配置无效，无法重新执行"),
             RetryOutcome.Inactive => Conflict("渠道未启用或已不存在，无法重新执行"),
-            RetryOutcome.Busy => Conflict("该渠道已有其他任务，请等待其结束"),
-            RetryOutcome.Unavailable => Conflict("没有匹配的在线节点，请检查节点连接、适配器和允许域名"),
+            RetryOutcome.Busy => Conflict("该渠道已有其他任务或匹配节点已满，请稍后重试"),
+            RetryOutcome.Unavailable => Conflict("没有匹配的空闲节点，请检查节点负载、连接、适配器和允许域名"),
             RetryOutcome.Conflict => Conflict("任务或渠道状态已变化，请刷新后再试"),
             RetryOutcome.DispatchFailed => Results.Json(
                 new ApiError("dispatch_failed", "推送失败，请检查节点连接后重试"), statusCode: StatusCodes.Status503ServiceUnavailable),

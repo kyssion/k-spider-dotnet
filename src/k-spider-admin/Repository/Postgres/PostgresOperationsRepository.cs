@@ -4,13 +4,17 @@ using LinqToDB.Data;
 
 namespace KSpider.Admin.Repository.Postgres;
 
+/// <summary>启动自检发现结构缺失，仅携带预先登记的对象名，供宿主报告部署错误。</summary>
+internal sealed class SchemaMismatchException(string names)
+    : InvalidOperationException($"数据库必要表、列类型或唯一约束不匹配，请先执行基线：{names}");
+
 /// <summary>用数据库时钟核对业务产出，避免宿主机时钟偏差触发错误告警。</summary>
 internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory factory) : PostgresRepositoryBase(factory)
 {
     internal sealed record Metrics(DateTime Now, DateTime? LastCycleAt, long? Pending, long Failed, long Queued,
         long Paused, long Retrying, DateTime? OldestQueuedAt, long Waiting, long Unsupported,
         IReadOnlyList<ChannelHealth> Channels, long Faults, IReadOnlyList<long> InvalidTasks, long DetailFaults,
-        ReadyReplayView? OldestReadyReplay)
+        ReadyReplayView? OldestReadyReplay, IncrementalView? Incremental)
     {
         internal IReadOnlyList<HostWaitView> HostWaits { get; init; } = [];
         internal IReadOnlyList<(long Channel, long[] Ids)> Conflicts { get; init; } = [];
@@ -74,7 +78,10 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.IsDBNull(7) ? null : GetDateTime(r, 7),
             r.GetInt64(8), r.GetInt64(9), [], r.GetInt64(10), [], r.GetInt64(11),
             r.IsDBNull(12) ? null : new ReadyReplayView(r.GetInt64(12), r.GetInt64(13),
-                r.IsDBNull(14) ? null : GetDateTime(r, 14), GetDateTime(r, 15))), $"""
+                r.IsDBNull(14) ? null : GetDateTime(r, 14), GetDateTime(r, 15)),
+            r.IsDBNull(16) || r.IsDBNull(17) || r.IsDBNull(18) ? null : new IncrementalView(
+                r.GetInt64(16), r.GetInt64(17), r.GetInt64(18), r.IsDBNull(19) ? null : GetDateTime(r, 19),
+                r.IsDBNull(20) ? null : GetDateTime(r, 20), r.IsDBNull(21) ? null : GetDateTime(r, 21))), $"""
             WITH articles AS (
                 SELECT count(*) FILTER (WHERE a.status='failed' AND {ArticleInputs.Current}) AS failed,
                     count(*) FILTER (WHERE p.code IS NOT NULL AND {ArticleInputs.Current} IS NOT TRUE) AS waiting,
@@ -97,9 +104,11 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             )
             SELECT now(),j.update_time,j.pending_count,a.failed,q.queued,q.paused,q.retrying,q.oldest,a.waiting,a.unsupported,
                 (SELECT count(*) {PostgresArticleRepository.CurrentFaults}),(SELECT count(*) {CurrentFaults}),
-                r.id,r.last_id,r.last_progress_at,r.since
+                r.id,r.last_id,r.last_progress_at,r.since,
+                j.fresh_pending,j.upgrade_pending,j.retry_pending,j.oldest_ready_at,j.upgrade_since,j.last_success_at
             FROM articles a CROSS JOIN jobs q LEFT JOIN ready r ON true LEFT JOIN (
-                SELECT update_time,pending_count FROM sys_article_job WHERE kind='incremental'
+                SELECT update_time,pending_count,fresh_pending,upgrade_pending,retry_pending,
+                    oldest_ready_at,upgrade_since,last_success_at FROM sys_article_job WHERE kind='incremental'
                 ORDER BY update_time DESC,id DESC LIMIT 1
             ) j ON true
             """, ct, ArticleInputs.Parameters())).Single();
@@ -254,7 +263,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 ('sys_detail_fault','id:bigint source_id:bigint input_hash:bytea attempts:int last_error:text next_attempt_at:timestamptz update_time:timestamptz'),
                 ('sys_host_cooldown','host:text review_id:uuid released_token:uuid lease_token:uuid lease_until:timestamptz cooldown_until:timestamptz last_error:text'),
                 ('sys_article_fault','id:bigint detail_id:bigint input_time:timestamptz parser_code:text parser_version:int attempts:int last_error:text next_attempt_at:timestamptz create_time:timestamptz update_time:timestamptz'),
-                ('sys_article_job','id:bigint retry_first:bool last_progress_at:timestamptz resumed_at:timestamptz kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
+                ('sys_article_job','id:bigint next_lane:int fresh_pending:bigint upgrade_pending:bigint retry_pending:bigint oldest_ready_at:timestamptz upgrade_since:timestamptz last_success_at:timestamptz retry_first:bool last_progress_at:timestamptz resumed_at:timestamptz kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
             ) t(name,columns) CROSS JOIN LATERAL unnest(string_to_array(t.columns,' ')) AS spec
             WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(t.name)
                 AND a.attname=split_part(spec,':',1) AND a.atttypid=split_part(spec,':',2)::regtype
@@ -262,7 +271,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             """, ct);
         if (missing.Count > 0)
         {
-            throw new InvalidOperationException($"数据库必要表、列类型或唯一约束不匹配，请先执行基线：{string.Join('、', missing)}");
+            throw new SchemaMismatchException(string.Join('、', missing));
         }
         return 0;
     }, ct);

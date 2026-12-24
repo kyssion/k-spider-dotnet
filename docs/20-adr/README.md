@@ -88,9 +88,9 @@ ADR 就是为了把「权衡过程」固化下来。
 | 用户系统回归形态与时间（认证/账号/权限，ADR 0014 移除后待定） | [auth.md](../10-architecture/auth.md) |
 | 跨模块架构待确认入口 | [system-overview.md](../10-architecture/system-overview.md) |
 | 新增专用来源的 `record_key` 格式 | [data-model.md](../10-architecture/data-model.md) |
-| `channel.extra` 键表 | [crawler.md](../10-architecture/crawler.md) |
-| crawler 抓取配置键 | [crawler.md](../10-architecture/crawler.md) |
-| 反爬策略细节 | [crawler.md](../10-architecture/crawler.md) |
+| `channel.extra` 其他键 | [crawler.md](../10-architecture/crawler.md) |
+| 节点级抓取配置覆盖策略 | [crawler.md](../10-architecture/crawler.md) |
+| 来源限制识别器的扩展判据 | [crawler.md](../10-architecture/crawler.md) |
 | 生产环境对账参数 | [distributed.md](../10-architecture/distributed.md) |
 | 认证账号 PATCH 端点拆分 | [auth.md](../10-architecture/auth.md) |
 | 权限模型 | [auth.md](../10-architecture/auth.md) |
@@ -102,7 +102,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | DTO 生成 | [web.md](../10-architecture/web.md) |
 | 前端 i18n | [web.md](../10-architecture/web.md) |
 | 富文本 / HTML 注入策略 | [web.md](../10-architecture/web.md) |
-| process 节点接入 | [process.md](../10-architecture/process.md) / [distributed.md](../10-architecture/distributed.md) |
+| process 节点接入与分析查询 | [process.md](../10-architecture/process.md) / [distributed.md](../10-architecture/distributed.md) |
 | `data_detail` 失败行语义 | [data-model.md](../10-architecture/data-model.md) |
 | 列表即全文的 detail 行 | [crawler.md](../10-architecture/crawler.md) |
 
@@ -147,6 +147,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0034-operational-continuity.md](0034-operational-continuity.md) | 来源保护、任务冲突与积压治理 | 已确认 |
 | [0035-queue-progress.md](0035-queue-progress.md) | 来源限制、队列推进与渠道状态 | 已确认 |
 | [0036-request-and-recovery.md](0036-request-and-recovery.md) | 请求归属、局部阻塞与恢复验证 | 已确认 |
+| [0037-workload-and-acceptance.md](0037-workload-and-acceptance.md) | 加工轮转、节点容量与隔离验收 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

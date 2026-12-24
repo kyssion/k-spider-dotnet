@@ -11,6 +11,7 @@
 | --- | --- |
 | [getting-started.md](getting-started.md) | 环境准备、数据库初始化、首次启动与验证 |
 | [dev-workflow.md](dev-workflow.md) | 常用命令、端口与同步点、脚本行为与选型、进程收尾、提交与推送 |
+| [legacy-tests.md](legacy-tests.md) | 过渡用例、v2 对照方法和保留原因 |
 | [testing.md](testing.md) | 测试分层、当前与目标门禁、v2 测试接入、断言与隔离、Live 用例、夹具 |
 | [add-a-feature.md](add-a-feature.md) | 从一个需求到可交付改动的分步做法 |
 
@@ -27,7 +28,6 @@
 | 是否建设跨服务夹具库 | [testing.md](testing.md)「待确认事项」 |
 | 组件测试覆盖率目标与页面 E2E 边界 | [testing.md](testing.md)「待确认事项」 |
 | 未来外部环境 Live 用例触发方式与凭据 | [testing.md](testing.md)「待确认事项」 |
-| v1 测试替换时间与迁移范围 | [testing.md](testing.md)「待确认事项」/ [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
 | CI 缓存与耗时调优 | [0007-ci-parallel-jobs.md](../20-adr/0007-ci-parallel-jobs.md) / [testing.md](testing.md)「待确认事项」 |
 | 目标环境日志、备份及跨机恢复窗口 | [dev-workflow.md](dev-workflow.md)「待确认事项」/ [roadmap.md](../00-overview/roadmap.md)「M6」 |
 | 生产网络与反向代理拓扑 | [getting-started.md](getting-started.md)「待确认事项」 |

@@ -140,6 +140,23 @@ COMMENT ON COLUMN sys_article_job.resumed_at IS '最近一次人工恢复，重�
 ALTER TABLE sys_article_job ADD COLUMN IF NOT EXISTS retry_first boolean NOT NULL DEFAULT false;
 COMMENT ON COLUMN sys_article_job.retry_first IS '周期加工本批优先重试，用于奇数名额的轮转';
 
+-- 原有心跳没有分项，不能以默认零冒充已巡检。
+ALTER TABLE sys_article_job
+    ADD COLUMN IF NOT EXISTS next_lane int CHECK(next_lane BETWEEN 0 AND 2),
+    ADD COLUMN IF NOT EXISTS fresh_pending bigint CHECK(fresh_pending >= 0),
+    ADD COLUMN IF NOT EXISTS upgrade_pending bigint CHECK(upgrade_pending >= 0),
+    ADD COLUMN IF NOT EXISTS retry_pending bigint CHECK(retry_pending >= 0),
+    ADD COLUMN IF NOT EXISTS oldest_ready_at timestamptz,
+    ADD COLUMN IF NOT EXISTS upgrade_since timestamptz,
+    ADD COLUMN IF NOT EXISTS last_success_at timestamptz;
+COMMENT ON COLUMN sys_article_job.next_lane IS '下一轮从首次或变更、重试、换版三类中的哪一类开始';
+COMMENT ON COLUMN sys_article_job.fresh_pending IS '可执行的首次加工或原文变更数';
+COMMENT ON COLUMN sys_article_job.upgrade_pending IS '可执行的解析器换版数';
+COMMENT ON COLUMN sys_article_job.retry_pending IS '已到期内容重试数';
+COMMENT ON COLUMN sys_article_job.oldest_ready_at IS '最早可执行待办时间';
+COMMENT ON COLUMN sys_article_job.upgrade_since IS '连续发现可执行换版待办的起点';
+COMMENT ON COLUMN sys_article_job.last_success_at IS '最近有增量成功产出的周期时间';
+
 COMMENT ON TABLE sys_article_job IS '周期增量和管理端重放的批次结果与进度';
 COMMENT ON COLUMN sys_article_job.id IS '作业编号';
 COMMENT ON COLUMN sys_article_job.kind IS '增量或区间重放';

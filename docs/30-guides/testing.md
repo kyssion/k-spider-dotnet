@@ -22,7 +22,7 @@
 | crawler 与 process PostgreSQL Live | 上述两个项目 | 否 | 采集轮写入、并发上限、排队取消、失败重试与重放，见本文各服务的 Live 说明。采集恢复边界见 [0019-crawl-recovery.md](../40-specs/0019-crawl-recovery.md) |
 | admin PostgreSQL Live | `tests/k-spider-admin-tests/Live/` | 否 | 仓储与 TLS 双节点故障恢复，需 `K_SPIDER_LIVE_DB`，按 `TestCategory=Live` 排除 |
 | 注释一致性 | `web` ESLint jsdoc + C# XML doc | 是 | `@param`/`@returns`/类型/标签与签名一致；业务项目缺失 XML 文档也会阻断；语义描述由评审确认 |
-| v1 过渡测试 | `src/k-spider-test/` | 是 | 排除 `TestCategory=Live`；替换条件见 [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
+| v1 过渡测试 | `src/k-spider-test/` | 是 | 排除 `TestCategory=Live`；保留依据见 [legacy-tests.md](legacy-tests.md) |
 | 前端纯逻辑 | `web/src/**/*.test.ts` | 是 | Vitest；工具函数、格式化等可脱离 DOM 的逻辑 |
 | 前端组件 | `web/src/**/*.test.tsx` | 是 | Vitest + Testing Library + jsdom；每个组件覆盖渲染、交互与加载/空/错误/禁用态 |
 | 前端 E2E | `web/tests/` | 是 | Playwright；默认门禁为离线冒烟，API 在用例内 mock |
@@ -54,17 +54,21 @@
 
 日常门禁通过 [test-release.sh](../../scripts/test-release.sh) 检查切换、重复安装、缺件、额外文件、内容改动和回滚。独立的 [release-rehearsal.yml](../../.github/workflows/release-rehearsal.yml) 在推送 main、手动触发和每周一于 Linux x64 运行，使用临时数据库，不发起新闻采集。远端运行结果单独记录在 [roadmap.md](../00-overview/roadmap.md)「M8 · 生产可靠性与采集完整性」。
 
-自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改与详情隔离、主机冷却、恢复编号、加工轮转标记、重放推进时间和人工恢复时间的变化均能检出，并核对恢复后的新写入。恢复副本缺少主机恢复唯一索引时，数据摘要仍相同，要求管理端因该表结构错误拒绝启动。另一个完整副本模拟旧版文章，运行三个角色，必须读到新心跳中的重算数量、新重放的完成记录和当前文章。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
+自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改与详情隔离、主机冷却、恢复编号、加工轮转标记、三类待办及进度时间、重放推进时间和人工恢复时间的变化均能检出，并核对恢复后的新写入。恢复副本缺少主机恢复唯一索引时，数据摘要仍相同，要求管理端因该表结构错误拒绝启动。另一个完整副本模拟旧版文章，运行三个角色，必须读到新心跳中的重算数量、新重放的完成记录和当前文章。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
 
 2026-12-24 在 macOS ARM64、PostgreSQL 16.11 上通过本机演练。另在指定 Ubuntu ARM64 测试机使用 systemd 259 和独立 PostgreSQL 18 实例，按 [deploy/README.md](../../deploy/README.md) 中三个模板替换测试身份与目录，核对单元、启动、日志、管理端重启和采集重连。强制结束加工主进程后观察到一次自动重启。停写后核对备份还原，在增加来源前后的两个包间切换并回滚，检查控制台、心跳与暂停作业。临时单元未设置开机启动。跨机和证书轮换范围见 [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」。
 
 同日的 M7 演练使用指定测试机上的临时用户单元。先拒绝缺少运行库的回滚包，补齐后切回同一构建的另一份副本。注入一条增量拒写，确认另外两条已提交，故障第五次暂停，移除触发器后通过接口恢复至三篇。确认损坏且到期的旧任务转为 abandoned，停写备份并在空库比对成功。临时服务、数据库和目录已回收。该次 ARM64 演练不涵盖生产网络。Linux x64 执行记录见本节的远端结果入口。
 
+### 指定 Linux 测试机
+
+2026-12-24 在 Linux ARM64、PostgreSQL 18.7 上通过 SSH 验收。用 `213f0fd` 包复现副本启动前的错误拒绝。未配置计划时数据库保存空对象，原检查把非空列当作启用计划。[rehearsal.sh](../../scripts/lib/rehearsal.sh) 只允许空对象并检查在途任务，分别用有效计划和在途任务做阻断对照。用旧包基线写入样本后应用本轮系统基线，检查真实接口、取消、重连、三篇文章、还原与缺键拒绝启动。回退至旧包后再升级，两个版本分别注册节点并产生新心跳。未触发托管工作流，此结果只覆盖指定主机。浏览器与解决方案数据库测试在本机单独执行。
+
 ### 四站小批量实测
 
 仅在取得来源访问授权后按 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」显式开启。[check-news.mjs](../../scripts/check-news.mjs) 每站手动建单一次，最多一页一条详情，按域名限频，要求任务成功、详情新增、标题与正文非空、来源域名和当前版本匹配。遇到跳转、验证或访问限制即停止该渠道，任何一站未通过都会使命令失败。禁止自动跟随或改用其他域名。
 
-2026-12-24 本机隔离库使用发布包的实测结果如下。扫描条数只代表该次响应，登记夹具的断言另见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。
+2026-12-24 本机隔离库使用本轮候选包复测，三站通过，一站受限，整体退出码为 1。扫描条数只代表该次响应，登记夹具的断言另见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。
 
 | 渠道 | 扫描条目 | 新增并加工 | 结果 |
 | --- | ---: | ---: | --- |
@@ -172,7 +176,7 @@ v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 
 - 本地与 CI 的门禁边界、跳过开关见 [dev-workflow.md](dev-workflow.md)「脚本行为」；
 - 新服务测试项目落地后，必须加入解决方案与门禁，不能只留在本机；
-- v2 守卫项目已在 `.sln` 与 verify / CI 中；v1 测试项目是过渡门禁，替换条件见 [issue-tracker.md](../00-overview/issue-tracker.md) #1，不长期保留双轨。
+- v2 项目与只读归档的隔离由 [SolutionLayoutTests.cs](../../tests/k-spider-guards/SolutionLayoutTests.cs) 检查。本地全量校验增加 [check-legacy-map.mjs](../../scripts/check-legacy-map.mjs)，逐项比较 v1 非 Live 运行报告与 [legacy-tests.md](legacy-tests.md)，检查缺失、重复、参数行与 v2 目标。
 
 ## 验证闭环
 
@@ -206,7 +210,6 @@ v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 - 不同服务是否需要统一的测试夹具库。
 - 组件测试的覆盖率目标与页面 E2E 的边界；
 - 未来需外部环境的 Live 用例如何触发和提供凭据。现有隔离工作流与实站授权分别见本文「发布演练」和「四站小批量实测」。
-- v1 测试替换的时间点与旧用例迁移范围；
 - CI 缓存与耗时调优（ADR 0007 的后续观察项）。
 
 ## 相关文档

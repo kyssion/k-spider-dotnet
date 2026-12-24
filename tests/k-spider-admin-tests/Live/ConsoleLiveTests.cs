@@ -132,6 +132,17 @@ public sealed partial class ConsoleLiveTests
         Assert.IsNull(items.Items.Single().Body);
         var article = await client.GetFromJsonAsync<ArticleView>("/api/articles/1", ct);
         Assert.AreEqual("测试%正文", article!.Body);
+        var beyond = await client.GetFromJsonAsync<PageResponse<ArticleView>>("/api/articles?channelId=1&q=%25&page=2", ct);
+        Assert.AreEqual(1L, beyond!.Total);
+        Assert.IsEmpty(beyond.Items);
+        // 通配符和转义符本身只能字面命中。标题与正文均保留大小写不敏感的检索。
+        var literal = await client.GetFromJsonAsync<PageResponse<ArticleView>>("/api/articles?q=_", ct);
+        Assert.AreEqual(0L, literal!.Total);
+        await using var update = new NpgsqlCommand("UPDATE processed_article SET title='a!_%B' WHERE detail_id=1", db);
+        await update.ExecuteNonQueryAsync(ct);
+        var escaped = await client.GetFromJsonAsync<PageResponse<ArticleView>>("/api/articles?q=A!_%25b", ct);
+        Assert.AreEqual(1L, escaped!.Total);
+        Assert.AreEqual(1L, escaped.Items.Single().Id);
         var failed = await client.GetFromJsonAsync<PageResponse<ArticleView>>("/api/articles?status=failed", ct);
         Assert.AreEqual("没有正文", failed!.Items.Single().LastError);
         using var invalid = await client.GetAsync("/api/articles?pageSize=101", ct);

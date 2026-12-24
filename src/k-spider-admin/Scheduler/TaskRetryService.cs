@@ -66,7 +66,8 @@ public sealed class TaskRetryService(
         }
 
         // 原节点故障修复后可以再次接单。旧任务与自动对账共用无快照兼容路径。
-        var node = selector.Select(directory.GetOnlineNodes(NodeTypes.Crawler), detail.Execution);
+        var candidates = directory.GetOnlineNodes(NodeTypes.Crawler);
+        var node = selector.Select(candidates, detail.Execution);
         if (node is null)
         {
             return RetryOutcome.Unavailable;
@@ -80,7 +81,8 @@ public sealed class TaskRetryService(
         // 失败任务本来就持有互斥。争抢同一任务的请求由库内条件更新裁决，败方不能释放胜方的互斥。
         // 一旦开始换代，浏览器断开不能把任务遗留在 pushing。发送超时仍由下行通道执行。
         var stopping = lifetime.ApplicationStopping;
-        var result = await tasks.TryManualRetryAsync(task, node.NodeId, stopping);
+        var (target, result) = await selector.AssignRetryAsync(task, detail.Execution, node, candidates,
+            candidate => tasks.TryManualRetryAsync(task, candidate, stopping));
         if (!result.Applied || result.Token is not { } token)
         {
             // 取消或清理可能早于本次取得互斥，失败方只能释放已复核为终态或不存在的同一任务。
@@ -93,7 +95,7 @@ public sealed class TaskRetryService(
             {
                 guard.Release(detail.ChannelId, id);
             }
-            // 原记录未变时，库内拒绝本次写入的剩余原因是渠道不可用或还有另一条非终态任务。
+            // 原记录未变时，仍可能是渠道不可用、其他任务占用或候选节点均已满载。
             if (result.Outcome == TaskTransitionOutcome.Conflict && result.Task == task)
             {
                 return (await channels.GetAsync(detail.ChannelId, stopping))?.Status == "active"
@@ -103,10 +105,10 @@ public sealed class TaskRetryService(
         }
 
         var request = new DispatchRequest(id, task.TaskType, task.TaskDetailJson, token, detail.Execution);
-        if (!await dispatcher.DispatchAsync(node.NodeId, request, stopping))
+        if (!await dispatcher.DispatchAsync(target.NodeId, request, stopping))
         {
             const string reason = "手动重试推送失败";
-            AdminLog.DispatchFailed(logger, id, node.NodeId, reason);
+            AdminLog.DispatchFailed(logger, id, target.NodeId, reason);
             var failure = await tasks.MarkPushFailedAsync(id, token, reason, stopping);
             return failure.Applied ? RetryOutcome.DispatchFailed : RetryOutcome.Conflict;
         }

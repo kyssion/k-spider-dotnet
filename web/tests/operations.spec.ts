@@ -493,6 +493,14 @@ test('区分最近尝试、历史报告与主机等待，冲突后重新核对�
       json: {
         ...metrics,
         alerts: ['渠道 2 详情积压已达 24 小时'],
+        incremental: {
+          freshPending: 8,
+          upgradePending: 17,
+          retryPending: 2,
+          oldestReadyAt: updatedAt,
+          upgradeSince: updatedAt,
+          lastSuccessAt: null,
+        },
         oldestReadyReplay: { id: 52, lastId: 47, readySince: updatedAt, lastProgressAt: updatedAt },
         hostWaits: [
           { host: 'cool.example', cooldownUntil: updatedAt, reason: '来源响应 HTTP 429' },
@@ -546,6 +554,12 @@ test('区分最近尝试、历史报告与主机等待，冲突后重新核对�
     '可执行等待起点',
     '游标 #47',
     '最近推进',
+    '换版待办',
+    '新稿或变更',
+    '到期重试',
+    '换版积压起点',
+    '最早可执行文章',
+    '最近增量成功 —',
     '存储隔离 3',
     '等待兼容节点 1',
     '详情积压已达 24 小时',

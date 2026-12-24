@@ -8,6 +8,7 @@ using KSpider.Admin.Tasks;
 using KSpider.Admin.Scheduler;
 using LinqToDB;
 using LinqToDB.Data;
+using Microsoft.Extensions.Options;
 
 namespace KSpider.Admin.Repository.Postgres;
 
@@ -18,9 +19,23 @@ namespace KSpider.Admin.Repository.Postgres;
 ///     SQL 中的状态集合从 <see cref="AdminTaskStatus" /> 枚举派生，与状态机共用同一事实源，
 ///     避免 WHERE 状态集合与状态机漂移（曾导致 running 任务无法重派/放弃，见 issue-tracker S）。
 /// </remarks>
-internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory)
+internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory, IOptions<SchedulerOptions>? options = null)
     : PostgresRepositoryBase(connectionFactory), ITaskRepository
 {
+    private readonly int _capacity = (options?.Value ?? new SchedulerOptions()).MaxInFlightPerNode;
+
+    /// <summary>先锁渠道再按目标节点串行化，锁后的新快照包含先前提交，心跳滞后也不会超派。</summary>
+    private async Task<bool> HasCapacityAsync(DataConnection db, Guid target, long? replacing, CancellationToken ct)
+    {
+        await db.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended(@target::text,3737))", ct,
+            Parameter("target", target));
+        return await db.ExecuteAsync<bool>("""
+            SELECT count(*) < @capacity FROM sys_task
+            WHERE node_id=@target AND status IN ('pushing','pushed','running')
+              AND (@replacing::bigint IS NULL OR id<>@replacing)
+            """, ct, Parameter("target", target), Parameter("capacity", _capacity), Parameter("replacing", replacing));
+    }
+
     // 旧包使用固定兜底。格式损坏的历史 JSON 不能使整页 SQL 的类型转换失败。
     private const string Deadline = """
         create_time + make_interval(secs=>CASE WHEN task_detail->>'max_runtime_seconds' ~ '^[1-9][0-9]{0,5}$'
@@ -118,6 +133,10 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 if (insert.RequiredChannelId is long id)
                 {
                     await CheckRoundAsync(db, id, insert, cancellationToken);
+                    if (!await HasCapacityAsync(db, insert.NodeId, null, cancellationToken))
+                    {
+                        throw new NodeFullException();
+                    }
                 }
                 var task = (await db.QueryToListAsync(ReadTask, sql, cancellationToken,
                     Parameter("nodeId", insert.NodeId), Parameter("taskType", insert.TaskType),
@@ -384,12 +403,13 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                       AND other.task_detail->>'channel_id'=@channel::text)
             """;
 
-        return ApplyUnderChannelLockAsync(channelId, sql, cancellationToken, [.. Observed(expected),
+        return ApplyUnderChannelLockAsync(channelId, sql, (nodeId, expected.Id), cancellationToken, [.. Observed(expected),
             Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual), Parameter("channel", channelId)]);
     }
 
     // 建单、重派和放弃按同一渠道锁排序。锁后独立语句读取新快照，不能提前轮换代次或递增次数。
-    private Task<bool> ApplyUnderChannelLockAsync(long channelId, string sql, CancellationToken cancellationToken,
+    private Task<bool> ApplyUnderChannelLockAsync(long channelId, string sql, (Guid Node, long TaskId)? assignment,
+        CancellationToken cancellationToken,
         params DataParameter[] parameters) => ExecuteAsync(async db =>
         {
             await using var transaction = await db.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
@@ -398,6 +418,11 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 await db.ExecuteAsync("SET LOCAL lock_timeout='2s'", cancellationToken);
                 await db.ExecuteAsync("SELECT id FROM channel WHERE id=@channel FOR UPDATE", cancellationToken,
                     Parameter("channel", channelId));
+                if (assignment is { } target && !await HasCapacityAsync(db, target.Node, target.TaskId, cancellationToken))
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    return false;
+                }
                 var changed = await db.ExecuteAsync(sql, cancellationToken, parameters);
                 await transaction.CommitAsync(cancellationToken);
                 return changed == 1;
@@ -426,7 +451,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             """;
 
         var channelId = TaskDetail.ChannelOf(expected.TaskDetailJson);
-        return ApplyUnderChannelLockAsync(channelId, sql, cancellationToken, [.. Observed(expected),
+        return ApplyUnderChannelLockAsync(channelId, sql, null, cancellationToken, [.. Observed(expected),
             Parameter("channel", channelId), Parameter("retired", expected.ChannelStatus == "retired"), Parameter("reason", reason)]);
     }
 

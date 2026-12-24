@@ -1,5 +1,6 @@
 using KSpider.Admin.Hosting;
 using KSpider.Admin.Repository.Postgres;
+using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.WebHosting;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -26,5 +27,16 @@ app.MapSpaFallback();
 
 // 启动 Kestrel 与所有 IHostedService（调度、对账、节点健康、任务清理）。
 // 先验证数据库写入前提。配置错误要在开始接单前暴露。
-await app.Services.GetRequiredService<PostgresOperationsRepository>().CheckSchemaAsync(CancellationToken.None);
+try
+{
+    await app.Services.GetRequiredService<PostgresOperationsRepository>().CheckSchemaAsync(CancellationToken.None);
+}
+catch (KDbException ex) when (ex.InnerException is SchemaMismatchException mismatch)
+{
+    // 结构缺失是可诊断的部署错误，明确返回失败而不触发运行时崩溃转储。
+    Console.Error.WriteLine(mismatch.Message);
+    Environment.ExitCode = 1;
+    await app.DisposeAsync();
+    return;
+}
 await app.RunAsync();

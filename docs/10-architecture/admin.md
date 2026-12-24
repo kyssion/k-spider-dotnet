@@ -112,6 +112,12 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 `GET /api/crawler-adapters/catalog` 提供只读视图。响应 `items` 数组按类型与编码排序，每项包含 code、name、type、parserCode、description（可空，包含参数说明）、updateTime、channels（id、channelName、asSource、asDetail）和 supportingNodeIds。相同渠道在两个角色引用同一编码时合并。顶层 onlineCount、reportedCount 分别统计在线和已报告的 crawler。节点信息按 [distributed.md](distributed.md)「节点适配器能力」聚合，无能力时仍可查看历史条目。渠道选项接口保留原字段并附带 description。目录无写端点。附加的 executionNodes 提供在线节点 nodeId、executionVersion 和 allowedHosts，供配置时检查同一节点能否执行。
 
+### 加工积压和节点上限
+
+运行保障响应增加可空的 `incremental`。未收到新版周期快照时为空，否则返回 freshPending、upgradePending、retryPending、oldestReadyAt、upgradeSince 和 lastSuccessAt。分项统计与时间规则见 [process.md](process.md)「周期与重放作业」。`Admin:Monitoring:ArticleBacklogHours` 默认 24，范围 1 至 87600。最老等待达到阈值时独立告警。日志按规则和对象识别同一故障，数量和描述变化只更新提示，故障消失才通知恢复。
+
+`Admin:Scheduler:MaxInFlightPerNode` 默认 4，范围 1 至 128。选点排除已报告满载的节点，最终持久化复核见 [distributed.md](distributed.md)「节点容量与周期快照」。
+
 ### 配置维护
 
 渠道配置保存和任务规划共用 [crawler.md](crawler.md)「渠道采集规则」校验。无节点时可先保存，无效规则返回 validation。
@@ -126,7 +132,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 ### 文章与运行保障
 
-- `POST /api/channels/{id}/run` 遵循 [distributed.md](distributed.md)「手动触发」，成功建单返回 202 和 taskId。渠道不存在返回 404 not_found。非启用、版本变化、已有任务或节点不匹配返回 409 conflict，配置非法返回 400 validation。实际执行状态以任务详情为准。
+- `POST /api/channels/{id}/run` 遵循 [distributed.md](distributed.md)「手动触发」，成功建单返回 202 和 taskId。渠道不存在返回 404 not_found。非启用、版本变化、已有任务、节点满载或不匹配返回 409 conflict，配置非法返回 400 validation。实际执行状态以任务详情为准。
 - `GET /api/articles` 接受 page、pageSize（默认 1、20，上限 100）、channelId、status（success 或 failed）、q（最多 200 字）。标题和正文按字面子串匹配，按更新时间、编号倒序，返回 items、page、pageSize、total。条目包含 id、detailId、sourceId、channelId、channelName、title、sourceUrl、status、failCount、lastError、nextRetryAt、updatedAt、inputState。status 是上次加工结果。inputState 取 current（成功详情的来源、解析器、版本及输入更新时间均匹配）、pending（支持但待更新）或 unsupported（当前输入不可加工）。无结果的详情只进入监控统计。`GET /api/articles/{id}` 另含 body，缺失返回 404。
 - `POST /api/article-jobs` 接受 fromId、toId 正整数闭区间，返回 202 和作业 id。非法范围或筛选返回 400 validation。`GET /api/article-jobs` 最多返回 100 项，待执行优先，再按最近更新和编号降序，字段为 id、kind、status、fromId、toId、lastId、succeeded、failed、updatedAt、createdAt、skipped、storageFailures、storageDetailId、lastError、nextAttemptAt、lastProgressAt。执行边界见 [process.md](process.md)「周期与重放作业」。
 - `GET /api/article-jobs/history` 返回分页对象，分页参数同文章列表。可组合 id（正整数）、kind（incremental / replay）、status（queued / paused / completed），先筛选再按编号倒序分页。`POST /api/article-jobs/{id}/resume` 仅将暂停的重放重新排队，成功 204，编号非法 400，不存在 404，状态冲突 409。

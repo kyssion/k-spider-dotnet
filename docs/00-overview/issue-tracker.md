@@ -16,9 +16,6 @@
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
 | 26 | 证监会要闻实站试采尚未通过 | 现站详情入库和加工缺少实证 | [testing.md](../30-guides/testing.md)「四站小批量实测」 | 核实官方公开直达入口与访问条件，取得授权后再小批量复测，保留跳转限制 |
-| 1 | v1 过渡测试仍需保留 | 新服务已有测试，旧来源全部替代前仍有覆盖差异 | `src/k-spider-test/` 引用归档项目，当前覆盖见 [testing.md](../30-guides/testing.md)「测试分层」 | 逐项核对已迁移来源和断言，确认替代范围后再退出过渡门禁 |
-| 6 | 待确认事项分散在架构文档与指南 | 实现前需要逐项确认，指南项与架构项需要分别核对 | 契约 / 架构类见 [20-adr/README.md](../20-adr/README.md)「待确认」；指南类见 [30-guides/README.md](../30-guides/README.md)「指南待确认索引」 | 实现前先关闭对应模块的契约 / 架构项；指南项按索引逐项跟进 |
-| 7 | `src/k-spider-dotnet-old/` 归档仍在仓库 | 全仓检索、依赖扫描与新手阅读会命中历史代码 | 根 [README.md](../../README.md) 项目结构 | 新测试替换 v1 后评估移出仓库或保持只读归档 |
 
 ## 能力缺口（按 roadmap 推进）
 
@@ -28,6 +25,15 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 58 | 还原演练错误拒绝未配置计划的渠道 | 复现和阻断验证见 [testing.md](../30-guides/testing.md)「指定 Linux 测试机」 |
+| 59 | 换版大量积压拖延新稿，隔离记录与历史清理锁阻塞整批 | [WorkloadLiveTests.cs](../../tests/k-spider-process-tests/WorkloadLiveTests.cs) 复核轮转、单条批量重启、让锁与补偿 |
+| 60 | 告警随数量改变反复恢复，心跳无法辨别文章停滞 | [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 验证告警身份与积压年龄，展示回归见 [operations.spec.ts](../../web/tests/operations.spec.ts) |
+| 61 | 空转重复读取、正文查询重复匹配和预算统计名称有歧义 | 测量口径与结果见 [0024-workload.md](../40-specs/0024-workload.md)「验收结论」 |
+| 62 | 心跳滞后时单节点可能积累大量排队派发 | [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 覆盖百渠道、手动竞争、满载重派、备选节点和释放补偿 |
+| 63 | 忙主机占用整轮等待时间，其他主机无法回填 | [WorkloadLiveTests.cs](../../tests/k-spider-crawler-tests/WorkloadLiveTests.cs) 覆盖未释放许可和未提交行锁，核对独立主机继续处理 |
+| 1 | v1 测试去留与替代范围不清 | [legacy-tests.md](../30-guides/legacy-tests.md) 逐例记录交集和差异，独立门禁继续执行。将来退出需另行确认等价断言和旧来源范围 |
+| 6 | 待确认事项分散，已决条目与未来事项混列 | 契约入口归 [20-adr/README.md](../20-adr/README.md)「待确认」，工具与流程归 [30-guides/README.md](../30-guides/README.md)「指南待确认索引」 |
+| 7 | 旧服务归档边界不明确 | 按 [0037-workload-and-acceptance.md](../20-adr/0037-workload-and-acceptance.md) 保持只读，隔离断言见 [SolutionLayoutTests.cs](../../tests/k-spider-guards/SolutionLayoutTests.cs) |
 | 51 | 验证页携带 1200 秒等待头，换节点 61 秒后仍发出请求 | [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 的 DeniedResponseHonorsHeader 核对秒数、日期及正常页，[QueueLiveTests.cs](../../tests/k-spider-crawler-tests/QueueLiveTests.cs) 的 RestrictionPreservesLongWait 覆盖列表和详情 |
 | 52 | 许可排队期间取消或换代，旧任务仍发送一次请求 | [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 中 LostOwnerNeverSendsAfterWaiting 与 RecheckEveryPageAndDetail 检查失效、到期、分页和归还许可 |
 | 53 | 历史失败计数损坏且详情返回 404 时，记录失败报 22P02 并中断回填 | [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 检查健康详情与排队位置，[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对异常计数和恢复，[QueueLiveTests.cs](../../tests/k-spider-admin-tests/Live/QueueLiveTests.cs) 核对选点 |
@@ -96,7 +102,7 @@
 | O | HTTPS 推送在修改 `.github/workflows/` 时被拒绝 | 已将 `origin` 改为 SSH 并成功推送；PAT 不再保存在 `.git/config`，建议仍轮换该 PAT |
 | P | `src/k-spider-grpc/` 尚未创建 | 项目与测试已接入解决方案，版本边界见 [0023-schedule-v1.md](../20-adr/0023-schedule-v1.md) |
 | Q | CPM 中声明了未引用的 `Npgsql` 版本 | 已确认 admin 数据访问选型：linq2db 6.5.1 + Npgsql 9.0.3（[0011-admin-data-access-linq2db.md](../20-adr/0011-admin-data-access-linq2db.md)）；admin 已补引用，`Npgsql` 不再悬空 |
-| R | 前端构建产物尚未接入 admin 托管 | admin 已实现 `wwwroot` 静态托管、静态资源缓存与 SPA fallback；`build-web.sh` 继续复制产物。同源页面 E2E 仍随 M5 页面落地补齐 |
+| R | 前端构建产物尚未接入 admin 托管 | admin 已实现 `wwwroot` 静态托管、静态资源缓存与 SPA fallback；`build-web.sh` 继续复制产物。同源页面回归见 [real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) |
 | S | 重派/放弃 SQL 状态集合缺 `running`，死节点上的 running 任务永远无法重派或放弃，渠道互斥被永久占住 | 状态机与 [distributed.md](../10-architecture/distributed.md)「重派与取消」允许探测判死后 running → pushing / abandoned，但 `PostgresTaskRepository` 两处条件更新的 WHERE 只覆盖 pushing / push_failed / run_failed / pushed；Fake 仓储不检查状态导致单元测试掩盖漂移。已把 SQL 状态集合改为从 `AdminTaskStatus` 枚举派生（与状态机同源），Fake 镜像条件更新与 extra 合并语义；补 4 条离线回归用例（先红后绿）与 2 条 running 重派/放弃 Live 用例；Live 已于 2026-12-15 在开发库（真实 PostgreSQL）执行通过 2/2 |
 | 8 | 页面级 302 未实现：未登录访问受保护页面返回 SPA shell 而非服务端重定向 | 所有者决策用户系统暂缓、移除全部用户控制（[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)）；页面 302 差异随认证移除消解，控制台匿名可访问，规格 0001 取消。未来用户系统回归时按 [auth.md](../10-architecture/auth.md)「未登录行为」契约实现页面拦截 |
 | 9 | 渠道管理页面与规格 0003 存在验收缺口（暂停无二次确认、无分类树/分类筛选、缺 schedule 摘要） | 已补齐：列表与详情暂停均需二次确认（确认前不发请求）、分类树 + 分类筛选写入 URL、schedule 摘要列；离线 E2E 与组件测试覆盖新交互。规格 0003 于 2026-12-14 按所有者指令以当前实现正式确认，转为已实现；「暂停不隐式取消在跑任务」与 409/404 错误码一并确认 |

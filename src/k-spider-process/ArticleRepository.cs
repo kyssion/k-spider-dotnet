@@ -17,7 +17,10 @@ internal sealed class ArticleRepository(string connection)
 
     // 只锁定主键，逐条加载大字段，避免把整批原始载荷同时放进内存。
     private static readonly string Candidates = $"""
-        SELECT d.id,p.code,CASE WHEN {ArticleInputs.Current} THEN a.fail_count ELSE 0 END,d.update_time,a.id AS article_id
+        SELECT d.id,p.code,CASE WHEN {ArticleInputs.Current} THEN a.fail_count ELSE 0 END,d.update_time,a.id AS article_id,
+            CASE WHEN {ArticleInputs.Current} THEN 1
+                WHEN a.input_update_time=d.update_time AND a.source_url=d.fetch_url THEN 2 ELSE 0 END AS lane,
+            CASE WHEN {ArticleInputs.Current} THEN a.next_retry_at ELSE d.update_time END AS ready_at
         FROM data_detail d
         LEFT JOIN processed_article a ON a.detail_id=d.id
         {ArticleInputs.Join}
@@ -39,46 +42,70 @@ internal sealed class ArticleRepository(string connection)
         LIMIT @limit FOR UPDATE OF d
         """;
 
-    /// <summary>同一事务先各取份额，再把未用名额给另一类。跳过外部锁，补取时显式排除自己已经锁住的详情。</summary>
-    private static async Task<List<long>> TakeFairAsync(DataConnection db, int limit, bool retryFirst, CancellationToken ct)
+    /// <summary>一次生成轻量候选。三类各自按需跳锁，再交替取用，避免持锁的队首占用份额。</summary>
+    private static async Task<(List<long> Ids, int Next, bool Empty)> TakeFairAsync(
+        DataConnection db, int limit, CancellationToken ct)
     {
-        var selected = new List<long>(limit);
-        async Task TakeAsync(bool retry, int count)
+        var first = await db.ExecuteAsync<int>("""
+            SELECT coalesce((SELECT coalesce(next_lane,CASE WHEN retry_first THEN 0 ELSE 1 END)
+                FROM sys_article_job WHERE kind='incremental' ORDER BY update_time DESC,id DESC LIMIT 1),0)
+            """, ct);
+        // 每类至多锁一个批量。先锁详情，再核对结果与故障行，避免删除旧故障时连带阻塞整批。
+        // 仅真正没有候选才返回空标记。全部受锁时仍须统计原待办。
+        var sql = $"""
+            WITH work AS MATERIALIZED ({Incremental}), available AS (
+                SELECT picked.id,l.lane,row_number() OVER (PARTITION BY l.lane ORDER BY picked.ready_at,picked.id) AS rank
+                FROM (VALUES(0),(1),(2)) l(lane) CROSS JOIN LATERAL (
+                    WITH locked AS MATERIALIZED (
+                        SELECT w.id,w.article_id,w.ready_at FROM work w JOIN data_detail d ON d.id=w.id
+                        WHERE w.lane=l.lane ORDER BY w.ready_at,w.id FOR UPDATE OF d SKIP LOCKED
+                    )
+                    SELECT id,ready_at FROM locked q
+                    WHERE (q.article_id IS NULL OR EXISTS (
+                        SELECT FROM processed_article a WHERE a.id=q.article_id FOR NO KEY UPDATE SKIP LOCKED))
+                      AND (NOT EXISTS (SELECT FROM sys_article_fault f WHERE f.detail_id=q.id)
+                        OR EXISTS (SELECT FROM sys_article_fault f WHERE f.detail_id=q.id FOR UPDATE SKIP LOCKED))
+                    LIMIT @limit
+                ) picked
+            )
+            SELECT id,lane FROM (
+                SELECT id,lane,rank FROM available
+                UNION ALL SELECT NULL::bigint,-1,0 WHERE NOT EXISTS(SELECT FROM work)
+            ) result ORDER BY rank,(lane+3-@first)%3 LIMIT @limit
+            """;
+        var rows = await db.QueryToListAsync(r => (Id: r.IsDBNull(0) ? 0L : r.GetInt64(0), Lane: r.GetInt32(1)), sql, ct,
+            [.. ArticleInputs.Parameters(), new DataParameter("start", (long?)null), new DataParameter("finish", (long?)null),
+                new DataParameter("first", first), new DataParameter("limit", limit)]);
+        if (rows.Count == 0 || rows[0].Lane < 0)
         {
-            if (count <= 0)
-            {
-                return;
-            }
-            // 候选条件与巡检计数共享。版本不再匹配的旧失败必须作为新输入处理。
-            var lane = retry
-                ? $" AND {ArticleInputs.Current} IS TRUE ORDER BY a.next_retry_at,d.id"
-                : $" AND {ArticleInputs.Current} IS NOT TRUE ORDER BY d.update_time,d.id";
-            // 先按既有次序锁详情，再检查已有结果。外层按需读取，受锁结果不占名额。
-            // 不能在 LEFT JOIN 可空侧直接加行锁，也不能在排序前锁住全部候选文章。
-            var sql = $"""
-                WITH picked AS MATERIALIZED (
-                    {Incremental} AND d.id<>ALL(@taken::bigint[]) {lane} FOR UPDATE OF d SKIP LOCKED
-                )
-                SELECT picked.id FROM picked WHERE picked.article_id IS NULL OR EXISTS (
-                    SELECT FROM processed_article target WHERE target.id=picked.article_id
-                    FOR NO KEY UPDATE SKIP LOCKED
-                ) LIMIT @limit
-                """;
-            var rows = await db.QueryToListAsync(r => r.GetInt64(0), sql, ct,
-                [.. ArticleInputs.Parameters(), new DataParameter("start", (long?)null), new DataParameter("finish", (long?)null),
-                    new DataParameter("taken", selected.ToArray()), new DataParameter("limit", count)]);
-            selected.AddRange(rows);
+            return ([], first, rows.Count != 0);
         }
+        return (rows.Select(r => r.Id).ToList(), (rows[^1].Lane + 1) % 3, false);
+    }
 
-        var share = (limit + 1) / 2;
-        await TakeAsync(retryFirst, share);
-        var full = selected.Count == share;
-        await TakeAsync(!retryFirst, limit - selected.Count);
-        if (full)
-        {
-            await TakeAsync(retryFirst, limit - selected.Count);
-        }
-        return selected;
+    // 空队列使用本轮候选快照。其他周期在写入后复核，避免误减受锁、退避或换版项。
+    private static string Heartbeat(bool empty)
+    {
+        var remaining = empty ? "SELECT 0 AS lane, NULL::timestamptz AS ready_at WHERE false" : Incremental;
+        return $"""
+            WITH previous AS (
+                SELECT upgrade_since,last_success_at FROM sys_article_job WHERE kind='incremental'
+                ORDER BY update_time DESC,id DESC LIMIT 1
+            ), counts AS (
+                SELECT count(*) FILTER(WHERE lane=0) fresh,count(*) FILTER(WHERE lane=1) retries,
+                    count(*) FILTER(WHERE lane=2) upgrades,min(ready_at) FILTER(WHERE lane<>2) oldest
+                FROM ({remaining}) pending
+            ), summary AS (
+                SELECT counts.*,last_success_at,
+                    CASE WHEN upgrades>0 THEN coalesce(upgrade_since,statement_timestamp()) END AS since
+                FROM counts LEFT JOIN previous ON true
+            )
+            INSERT INTO sys_article_job(kind,status,last_id,succeeded,failed,pending_count,update_time,retry_first,
+                next_lane,fresh_pending,upgrade_pending,retry_pending,oldest_ready_at,upgrade_since,last_success_at)
+            SELECT 'incremental','completed',@last,@ok,@failed,fresh+retries+upgrades,statement_timestamp(),@retryFirst,
+                @next,fresh,upgrades,retries,least(oldest,since),since,
+                CASE WHEN @ok>0 THEN statement_timestamp() ELSE last_success_at END FROM summary
+            """;
     }
 
     // 等锁时间不应抵扣退避时长，用同一写入语句的时间作为结果时间和重试基准。
@@ -206,13 +233,9 @@ internal sealed class ArticleRepository(string connection)
                     new DataParameter("limit", batch.Limit), new DataParameter("start", batch.From),
                     new DataParameter("finish", batch.To),
                 ];
-                // 与批次心跳一起持久化轮转，重启不会反复让同一类获得唯一名额。
-                var retryFirst = incremental && batch.Limit % 2 == 1 && await db.ExecuteAsync<bool>("""
-                    SELECT NOT coalesce((SELECT retry_first FROM sys_article_job WHERE kind='incremental'
-                        ORDER BY update_time DESC,id DESC LIMIT 1),true)
-                    """, ct);
+                var selection = incremental ? await TakeFairAsync(db, batch.Limit, ct) : default;
                 var locked = incremental
-                    ? await TakeFairAsync(db, batch.Limit, retryFirst, ct)
+                    ? selection.Ids
                     : await db.QueryToListAsync(r => r.GetInt64(0), Candidates + OrderAndLock +
                         (batch.From.HasValue ? "" : " SKIP LOCKED"), ct, Parameters());
                 List<Input> rows = [];
@@ -296,19 +319,19 @@ internal sealed class ArticleRepository(string connection)
                 }
                 if (incremental)
                 {
-                    // 待办数与实际选取复用相同的来源、版本、退避条件，未知来源不计入积压。
+                    await db.ExecuteAsync(Heartbeat(selection.Empty), ct,
+                        [.. Parameters(), new DataParameter("retryFirst", selection.Next == 2),
+                            new DataParameter("next", selection.Next), new DataParameter("last", last),
+                            new DataParameter("ok", succeeded), new DataParameter("failed", failed)]);
+                    // 清理受锁行留到下一次心跳，不能为历史回收撤销本轮健康结果。
                     await db.ExecuteAsync("""
-                        INSERT INTO sys_article_job(kind,status,last_id,succeeded,failed,pending_count,update_time,retry_first)
-                        SELECT 'incremental','completed',@last,@ok,@failed,count(*),clock_timestamp(),@retryFirst FROM (
-                        """ + Incremental + ") AS pending", ct,
-                        [.. Parameters(), new DataParameter("retryFirst", retryFirst), new DataParameter("last", last), new DataParameter("ok", succeeded),
-                            new DataParameter("failed", failed)]);
-                    await db.ExecuteAsync("""
+                        WITH history AS (
+                            SELECT id,row_number() OVER(PARTITION BY kind ORDER BY update_time DESC,id DESC) AS rn
+                            FROM sys_article_job WHERE status='completed'
+                        )
                         DELETE FROM sys_article_job WHERE id IN (
-                            SELECT id FROM (
-                                SELECT id,row_number() OVER(PARTITION BY kind ORDER BY update_time DESC,id DESC) AS rn
-                                FROM sys_article_job WHERE status='completed'
-                            ) AS history WHERE rn>100
+                            SELECT j.id FROM sys_article_job j JOIN history h USING(id)
+                            WHERE h.rn>100 FOR UPDATE OF j SKIP LOCKED
                         )
                         """, ct);
                 }

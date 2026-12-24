@@ -11,6 +11,7 @@ SELECT 'detail', channel_id, count(*), sum(octet_length(raw)) FROM data_detail G
 SELECT 'article', status, count(*), sum(octet_length(body)) FROM processed_article GROUP BY status ORDER BY status;
 SELECT 'schedule', channel_id, last_run_at FROM sys_channel_schedule ORDER BY channel_id;
 SELECT 'job', id, kind, status, from_id, to_id, last_id, succeeded, failed, pending_count,
+    next_lane, fresh_pending, upgrade_pending, retry_pending, oldest_ready_at, upgrade_since, last_success_at,
     last_progress_at, resumed_at, skipped, storage_failures, storage_detail_id, storage_input_time, next_attempt_at, last_error, create_time, update_time
 FROM sys_article_job ORDER BY id;
 SELECT 'node', status, count(*) FROM sys_node GROUP BY status ORDER BY status;

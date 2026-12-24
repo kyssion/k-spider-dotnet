@@ -88,6 +88,8 @@ v1 曾有总览 / 新闻 / 快讯 / 分析 / 任务 / 重放页面；前端代�
 
 ## 运维功能
 
+- 节点在途上限与文章积压诊断见 [admin.md](../10-architecture/admin.md)「加工积压和节点上限」。
+
 v1 有配置 / 部署 / 监控基础；以下为目标能力，部署与运维目标见 [roadmap.md](roadmap.md)「M6」，
 节点与调度见 [distributed.md](../10-architecture/distributed.md)。
 

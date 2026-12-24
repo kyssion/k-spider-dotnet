@@ -41,8 +41,16 @@ internal sealed record DetailFaultView(long Id, long SourceId, long ChannelId, i
 internal sealed record ArticleFaultView(long Id, long DetailId, long ChannelId, int Attempts, string LastError,
     DateTime? NextAttemptAt, DateTime InputTime);
 
+/// <summary>同一已提交周期的三类可执行量。旧心跳整体缺失，不能把未知冒充已清空。</summary>
+internal sealed record IncrementalView(long FreshPending, long UpgradePending, long RetryPending,
+    DateTime? OldestReadyAt, DateTime? UpgradeSince, DateTime? LastSuccessAt);
+
 /// <summary>加工心跳缺失时待办数为空，不能把未知显示为零。</summary>
 internal sealed record OperationsView(int OnlineNodes, long? Pending, DateTime? LastCycleAt, long FailedArticles,
     long QueuedJobs, IReadOnlyList<ChannelHealth> Channels, IReadOnlyList<string> Alerts,
     long PausedJobs, long RetryingJobs, DateTime? OldestQueuedAt, long WaitingArticles, long UnsupportedDetails, long IncrementalFaults, long DetailFaults,
-    IReadOnlyList<HostWaitView> HostWaits, ReadyReplayView? OldestReadyReplay);
+    IReadOnlyList<HostWaitView> HostWaits, ReadyReplayView? OldestReadyReplay, IncrementalView? Incremental = null)
+{
+    // 仅供后台巡检识别状态变化，HTTP 仍然返回原有字符串列表。
+    internal IReadOnlyDictionary<string, string> AlertStates { get; init; } = new Dictionary<string, string>();
+}

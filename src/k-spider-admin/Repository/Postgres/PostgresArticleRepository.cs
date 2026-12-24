@@ -23,19 +23,30 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
     internal Task<PageResult<ArticleView>> ListAsync(int page, int size, long? channel, string? status, string? text,
         CancellationToken ct) => ExecuteAsync(async db =>
     {
-        // strpos 保留百分号和下划线的字面含义，关键词不能改变 SQL 或意外匹配全部记录。
-        var filter = Tables + " " + """
-            WHERE (@channel::bigint IS NULL OR d.channel_id=@channel)
-              AND (@status::text IS NULL OR a.status=@status)
-              AND (@keyword::text IS NULL OR strpos(lower(a.title),lower(@keyword))>0
-                  OR strpos(lower(a.body),lower(@keyword))>0)
+        // 先转义转义符自身，再转义两个通配符。大小写折叠沿用库的区域设置，匹配按字面进行。
+        // LIKE 允许 PostgreSQL 对稀疏命中估算选择率，并在大表上采用并行扫描。
+        var pattern = text is null ? null : "%" + text.Replace("!", "!!", StringComparison.Ordinal)
+            .Replace("%", "!%", StringComparison.Ordinal).Replace("_", "!_", StringComparison.Ordinal) + "%";
+        // 详情外键非空且强制引用完整，无渠道筛选时仅在取得当页主键后读取详情。
+        var channelFilter = channel is null ? "" : "AND EXISTS (SELECT FROM data_detail d WHERE d.id=a.detail_id AND d.channel_id=@channel)";
+        // 关键词只匹配一次，物化窄键供总数与翻页共享。无关键词允许优化器直接使用排序索引。
+        // 先取本页主键再关联解析器与渠道名，越界页仍从同一快照取得精确总数。
+        var matching = text is null ? "NOT MATERIALIZED" : "MATERIALIZED";
+        var sql = $"""
+            WITH matches AS {matching} (
+                SELECT a.id,a.update_time FROM processed_article a
+                WHERE (@status::text IS NULL OR a.status=@status) {channelFilter}
+                  AND (@keyword::text IS NULL OR lower(a.title) COLLATE "C" LIKE lower(@keyword) ESCAPE '!'
+                      OR lower(a.body) COLLATE "C" LIKE lower(@keyword) ESCAPE '!')
+            ), ids AS (SELECT id FROM matches ORDER BY update_time DESC,id DESC LIMIT @size OFFSET @skip)
+            SELECT page.*,totals.total FROM (SELECT count(*) AS total FROM matches) totals
+            LEFT JOIN (SELECT {Columns}, NULL::text {Tables} JOIN ids ON ids.id=a.id) page ON true
+            ORDER BY page.update_time DESC,page.id DESC
             """;
-        DataParameter[] Filters() => [.. ArticleInputs.Parameters(), Parameter("channel", channel), Parameter("status", status), Parameter("keyword", text)];
-        var total = await db.ExecuteAsync<long>("SELECT count(*) " + filter, ct, Filters());
-        var items = await db.QueryToListAsync(Read, "SELECT " + Columns + ", NULL::text " + filter +
-            " ORDER BY a.update_time DESC,a.id DESC LIMIT @size OFFSET @skip", ct,
-            [.. Filters(), Parameter("size", size), Parameter("skip", (page - 1L) * size)]);
-        return new PageResult<ArticleView>(items, page, size, total);
+        var rows = await db.QueryToListAsync(r => (Item: r.IsDBNull(0) ? null : Read(r), Total: r.GetInt64(14)),
+            sql, ct, [.. ArticleInputs.Parameters(), Parameter("channel", channel), Parameter("status", status),
+                Parameter("keyword", pattern), Parameter("size", size), Parameter("skip", (page - 1L) * size)]);
+        return new PageResult<ArticleView>(rows.Select(r => r.Item).OfType<ArticleView>().ToList(), page, size, rows[0].Total);
     }, ct);
 
     internal Task<ArticleView?> GetAsync(long id, CancellationToken ct) =>

@@ -86,7 +86,8 @@ public sealed class SchedulerLoop(
         // 恢复的历史任务用数据库创建时间，首次调度与后续调度都按同一个时钟比较。
         var now = new DateTimeOffset(await tasks.GetDatabaseUtcNowAsync(cancellationToken));
 
-        foreach (var channel in activeChannels)
+        // 有上限时按上次获派时间轮转，避免总是先扫描的短周期渠道占满名额。
+        foreach (var channel in activeChannels.OrderBy(c => runtimeCache.GetLastRun(c.Id)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             ChannelSchedule schedule;
@@ -176,11 +177,12 @@ public sealed class SchedulerLoop(
                 return (null, null, "validation");
             }
             var node = channel.Waiting.Length == 0 ? nodeSelector.Select(nodes, plan.Detail.Execution)
-                : NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting);
+                : NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting, nodeSelector.Capacity);
             if (node is null)
             {
                 AdminLog.SchedulerSkipped(logger, channel.Id, "no_compatible_crawler_node");
-                return (null, null, "没有匹配的在线节点，请检查适配器和允许域名");
+                return (null, null, nodes.Any(n => n.CanExecute(plan.Detail.Execution))
+                    ? "匹配节点已满，请稍后重试" : "没有匹配的在线节点，请检查适配器和允许域名");
             }
 
             // 建单后必须完成派发或记录失败，不能让客户端关闭页面中断后半段。
@@ -189,7 +191,24 @@ public sealed class SchedulerLoop(
             SysTaskRecord task;
             try
             {
-                task = await adminTasks.CreateForDispatchAsync(plan, node.NodeId, dispatchCancellation);
+                while (true)
+                {
+                    try
+                    {
+                        task = await adminTasks.CreateForDispatchAsync(plan, node.NodeId, dispatchCancellation);
+                        break;
+                    }
+                    catch (NodeFullException)
+                    {
+                        // 只有确定未建单才允许换节点，提交结果未知仍走原有恢复路径。
+                        nodes = nodes.Where(n => n.NodeId != node.NodeId).ToList();
+                        node = NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting, nodeSelector.Capacity);
+                        if (node is null)
+                        {
+                            return (null, null, "匹配节点已满，请稍后重试");
+                        }
+                    }
+                }
             }
             catch (ChannelUnavailableException)
             {
