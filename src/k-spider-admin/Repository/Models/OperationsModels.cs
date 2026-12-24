@@ -23,7 +23,8 @@ internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? Last
     long Unlisted, bool ScanCapped, long DiscoveryLimitStreak, DateTime? OldestPendingAt,
     int? CompletedPages, int? FailedPage, bool? ListComplete, string? ListStopReason,
     long? LatestTaskId, string? LatestTaskStatus, string? LatestTaskError, DateTime? LatestTaskAt,
-    long RetryingDetails, long IsolatedDetails, long InvalidRetryDetails, long? InvalidRetrySourceId)
+    long RetryingDetails, long IsolatedDetails, long InvalidRetryDetails, long? InvalidRetrySourceId,
+    long InvalidFailureCountDetails, long? InvalidFailureCountSourceId)
 {
     // 仅用于判断是否巡检，不向旧客户端增加新的调度状态口径。
     internal bool Active { get; init; }

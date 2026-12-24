@@ -20,7 +20,13 @@ public sealed partial class RoundLiveTests
     [DataRow("slider_aliyun")]
     [DataRow("slider_geetest")]
     [DataRow("sms_captcha")]
-    public async Task RestrictionPrecedesFormatAndWrite(string kind)
+    public Task RestrictionPrecedesFormatAndWrite(string kind) => CheckRestrictionAsync(kind, false);
+
+    /// <summary>列表和详情共用的验证页还要遵守比默认冷却更长的等待要求。</summary>
+    [TestMethod]
+    public Task RestrictionPreservesLongWait() => CheckRestrictionAsync("slider_geetest", true);
+
+    private async Task CheckRestrictionAsync(string kind, bool longWait)
     {
         var rule = RuleTests.Mixed with { MaxPages = 1, BatchLimit = 1, DetailPath = "body" };
         var denied = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"verify_{kind}.html"), _ct);
@@ -34,7 +40,11 @@ public sealed partial class RoundLiveTests
                     return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(RuleTests.Sina("roll_page1.json")) };
                 }
                 requests++;
-                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(denied) };
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Headers = { RetryAfter = longWait ? new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(20)) : null },
+                    Content = new ByteArrayContent(denied),
+                };
             });
             using var client = new HttpClient(handler);
             for (var pass = 0; pass < 2; pass++)
@@ -49,6 +59,11 @@ public sealed partial class RoundLiveTests
                 Assert.AreEqual(1L, await ScalarAsync<long>("SELECT count(*) FROM sys_host_cooldown WHERE cooldown_until>now()"));
                 Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
                 Assert.AreEqual(atList ? 0L : 1L, await ScalarAsync<long>("SELECT count(*) FROM data_source WHERE extra->>'fail_count'='1'"));
+                if (longWait)
+                {
+                    Assert.AreEqual(1L, await ScalarAsync<long>(
+                        "SELECT count(*) FROM sys_host_cooldown WHERE cooldown_until>now()+interval '19 minutes'"));
+                }
                 await _store.FinishAsync(task, RoundEngine.Describe(error), _ct);
             }
             await ExecuteAsync("TRUNCATE sys_host_cooldown");

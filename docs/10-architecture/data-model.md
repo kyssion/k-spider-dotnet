@@ -116,6 +116,10 @@ data_source.extra 的 wait_host 保存需要的详情域名，空字符串表示
 
 失败资源的 extra.next_retry_at 缺省沿用立即可领取的旧约定。已提供但无法解析的日期时间单独保留，禁止按到期领取。使用 [DetailInputs.cs](../../src/DetailInputs.cs) 的统一判定，保留原始字段、失败次数和排队时间，校正后按原队列条件重新判断。
 
+### 详情失败计数异常
+
+按 [0036-request-and-recovery.md](../20-adr/0036-request-and-recovery.md)，未成功资源的 extra.fail_count 缺省为零，已提供时必须是可再加一的非负十进制整数（JSON 数字或数字串，最大 2147483646）。显式 null、负数、小数、非数字和过大值保留现场，排除出历史选点和详情领取。记录失败时再次检查，防止请求期间改坏计数。仅修正计数后沿用原排队起点与其他等待条件。
+
 ## 配置
 
 - `channel.retention_days`：原始载荷保留期；

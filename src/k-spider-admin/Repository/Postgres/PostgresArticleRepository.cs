@@ -83,7 +83,7 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
         await db.ExecuteAsync<int>("""
             WITH resumed AS (
                 UPDATE sys_article_job SET status='queued',storage_failures=0,last_error=NULL,storage_detail_id=NULL,storage_input_time=NULL,
-                    next_attempt_at=NULL,update_time=clock_timestamp()
+                    next_attempt_at=NULL,resumed_at=clock_timestamp(),update_time=clock_timestamp()
                 WHERE id=@id AND kind='replay' AND status='paused' RETURNING id
             )
             SELECT CASE WHEN EXISTS(SELECT FROM resumed) THEN 1

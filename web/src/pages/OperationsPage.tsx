@@ -27,6 +27,27 @@ const listStopLabels = {
   unknown: '写入结果待核对',
 }
 
+/** 任务定位只使用已确认的编号，复核入口可附带状态。
+ * @param id 调度记录编号。
+ * @param label 可选的告警或复核文案。
+ * @returns 指向任务详情的入口。
+ */
+function taskLink(id: number | string, label = '任务 #' + id) {
+  return (
+    <Link className="panel-link" to={'/tasks?task=' + id}>
+      {label}
+    </Link>
+  )
+}
+
+/** 多个诊断字段共用绝对时间，便于核对数据库记录。
+ * @param value 服务端记录的时刻。
+ * @returns 以控制台时区显示的绝对时间。
+ */
+function absoluteTime(value: string) {
+  return <TableTime value={value} absolute />
+}
+
 /** 监控与作业独立刷新，单侧异常仍可使用另一侧排查。 */
 export default function OperationsPage() {
   const query = useOperations()
@@ -102,14 +123,11 @@ export default function OperationsPage() {
                 </Badge>
               </h2>
               <span className="text-sm text-muted-foreground">
-                最近周期加工{' '}
-                {data.lastCycleAt ? <TableTime value={data.lastCycleAt} absolute /> : '尚无记录'}
+                最近周期加工 {data.lastCycleAt ? absoluteTime(data.lastCycleAt) : '尚无记录'}
               </span>
             </div>
             {data.oldestQueuedAt && (
-              <p className="p-4 text-sm">
-                最早排队 <TableTime value={data.oldestQueuedAt} absolute />
-              </p>
+              <p className="p-4 text-sm">最早排队 {absoluteTime(data.oldestQueuedAt)}</p>
             )}
             {ready && (
               <div className="flex flex-wrap items-center gap-3 p-4 text-sm">
@@ -120,17 +138,10 @@ export default function OperationsPage() {
                 >
                   查看重放 #{ready.id}
                 </Button>
-                <span>
-                  可执行等待起点 <TableTime value={ready.readySince} absolute />
-                </span>
+                <span>可执行等待起点 {absoluteTime(ready.readySince)}</span>
                 <span>{ready.lastId ? '游标 #' + ready.lastId : '尚未推进'}</span>
                 <span>
-                  最近推进{' '}
-                  {ready.lastProgressAt ? (
-                    <TableTime value={ready.lastProgressAt} absolute />
-                  ) : (
-                    '暂无记录'
-                  )}
+                  最近推进 {ready.lastProgressAt ? absoluteTime(ready.lastProgressAt) : '暂无记录'}
                 </span>
               </div>
             )}
@@ -139,17 +150,7 @@ export default function OperationsPage() {
                 {data.alerts.map((alert) => {
                   // 只对包含明确任务号的异常生成入口，不从任意日志中提取链接。
                   const task = /^任务 #(\d+) /.exec(alert)?.[1]
-                  return (
-                    <li key={alert}>
-                      {task ? (
-                        <Link className="panel-link" to={'/tasks?task=' + task}>
-                          {alert}
-                        </Link>
-                      ) : (
-                        alert
-                      )}
-                    </li>
-                  )
+                  return <li key={alert}>{task ? taskLink(task, alert) : alert}</li>
                 })}
               </ul>
             )}
@@ -177,7 +178,7 @@ export default function OperationsPage() {
                   {reviewId ? (
                     <>
                       <Badge tone="warning">释放待核对</Badge>
-                      {leaseUntil && <TableTime value={leaseUntil} absolute />}
+                      {leaseUntil && absoluteTime(leaseUntil)}
                       <Button
                         onClick={() => {
                           resume.reset()
@@ -189,8 +190,7 @@ export default function OperationsPage() {
                     </>
                   ) : (
                     <>
-                      {reason} · 冷却至{' '}
-                      {cooldownUntil && <TableTime value={cooldownUntil} absolute />}
+                      {reason} · 冷却至 {cooldownUntil && absoluteTime(cooldownUntil)}
                     </>
                   )}
                 </div>
@@ -289,11 +289,7 @@ export default function OperationsPage() {
                 render: (job) => (
                   <div>
                     {job.lastId || '—'}
-                    {job.lastProgressAt && (
-                      <p>
-                        推进于 <TableTime value={job.lastProgressAt} absolute />
-                      </p>
-                    )}
+                    {job.lastProgressAt && <p>推进于 {absoluteTime(job.lastProgressAt)}</p>}
                   </div>
                 ),
               },
@@ -310,11 +306,7 @@ export default function OperationsPage() {
                     <div>
                       {job.lastError} × {job.storageFailures}
                       {job.storageDetailId && <p>详情 #{job.storageDetailId}</p>}
-                      {job.nextAttemptAt && (
-                        <p>
-                          下次重试 <TableTime value={job.nextAttemptAt} absolute />
-                        </p>
-                      )}
+                      {job.nextAttemptAt && <p>下次重试 {absoluteTime(job.nextAttemptAt)}</p>}
                     </div>
                   ) : (
                     '—'
@@ -406,17 +398,11 @@ export default function OperationsPage() {
                 render: (c) =>
                   c.latestTaskId ? (
                     <div className="space-y-1">
-                      <Link className="panel-link" to={'/tasks?task=' + c.latestTaskId}>
-                        任务 #{c.latestTaskId}
-                      </Link>{' '}
+                      {taskLink(c.latestTaskId)}{' '}
                       {c.latestTaskStatus && (
                         <StatusBadge kind="task" status={c.latestTaskStatus} />
                       )}
-                      {c.latestTaskAt && (
-                        <p>
-                          <TableTime value={c.latestTaskAt} absolute />
-                        </p>
-                      )}
+                      {c.latestTaskAt && <p>{absoluteTime(c.latestTaskAt)}</p>}
                       {c.latestTaskError && <p className="break-all">{c.latestTaskError}</p>}
                     </div>
                   ) : (
@@ -429,9 +415,7 @@ export default function OperationsPage() {
                 render: (c) =>
                   c.reportTaskId ? (
                     <div className="space-y-1">
-                      <Link className="panel-link" to={'/tasks?task=' + c.reportTaskId}>
-                        任务 #{c.reportTaskId}
-                      </Link>
+                      {taskLink(c.reportTaskId)}
                       {typeof c.completedPages === 'number' && (
                         <p>
                           本次已完成 {c.completedPages} 页 ·{' '}
@@ -477,16 +461,16 @@ export default function OperationsPage() {
                 render: (c) => (
                   <div>
                     {c.pendingDetails ?? '—'}
-                    {c.oldestPendingAt && (
-                      <p>
-                        最早待办 <TableTime value={c.oldestPendingAt} absolute />
-                      </p>
-                    )}
-                    {!!c.invalidRetryDetails && (
-                      <p>
-                        重试时间异常 {c.invalidRetryDetails} 条
-                        {c.invalidRetrySourceId && ' · 资源 #' + c.invalidRetrySourceId}
-                      </p>
+                    {c.oldestPendingAt && <p>最早待办 {absoluteTime(c.oldestPendingAt)}</p>}
+                    {[
+                      ['重试时间', c.invalidRetryDetails, c.invalidRetrySourceId],
+                      ['失败计数', c.invalidFailureCountDetails, c.invalidFailureCountSourceId],
+                    ].map(([name, count, id]) =>
+                      count ? (
+                        <p key={name}>
+                          {name}异常 {count} 条{id && ' · 资源 #' + id}
+                        </p>
+                      ) : null,
                     )}
                     {!!c.retryingDetails && <p>内容退避 {c.retryingDetails}</p>}
                     {!!c.isolatedDetails && <p>存储隔离 {c.isolatedDetails}</p>}
@@ -501,13 +485,7 @@ export default function OperationsPage() {
                 header: '任务复核',
                 render: (c) => {
                   const id = c.inactiveTaskId ?? c.abandonedTaskId
-                  return id ? (
-                    <Link className="panel-link" to={'/tasks?task=' + id}>
-                      {c.inactiveTaskId ? '无进展' : '已放弃'} #{id}
-                    </Link>
-                  ) : (
-                    '—'
-                  )
+                  return id ? taskLink(id, (c.inactiveTaskId ? '无进展 #' : '已放弃 #') + id) : '—'
                 },
               },
               ...(

@@ -119,9 +119,9 @@ public sealed partial class ConsoleLiveTests
             SELECT 1,1,n::text,'https://www.stats.gov.cn/','stats.zxfb.detail','raw' FROM generate_series(1,2) n;
             UPDATE data_detail SET create_time=now()-interval '3 days', update_time=now()-interval '3 days';
             INSERT INTO processed_article(detail_id,input_update_time,parser_code,parser_version,source_url,title,body,status)
-            VALUES (1,now()-interval '3 days','stats.zxfb',1,'https://www.stats.gov.cn/','标题','测试%正文','success');
+            VALUES (1,now()-interval '3 days','stats.zxfb',2,'https://www.stats.gov.cn/','标题','测试%正文','success');
             INSERT INTO processed_article(detail_id,input_update_time,parser_code,parser_version,source_url,status,fail_count,next_retry_at,last_error)
-            VALUES (2,now()-interval '3 days','stats.zxfb',1,'https://www.stats.gov.cn/','failed',1,now(),'没有正文');
+            VALUES (2,now()-interval '3 days','stats.zxfb',2,'https://www.stats.gov.cn/','failed',1,now(),'没有正文');
             INSERT INTO sys_task(node_id,task_type,task_detail,status)
             SELECT gen_random_uuid(),'channel_round','{"channel_id":1}','abandoned' FROM generate_series(1,3);
             INSERT INTO sys_article_job(kind,status,pending_count) VALUES ('incremental','completed',120);
@@ -293,6 +293,12 @@ public sealed partial class ConsoleLiveTests
                 VALUES (gen_random_uuid(),'channel_round','{"channel_id":1}','pushed',now()-interval '1 hour'),
                        (gen_random_uuid(),'channel_round','{"channel_id":2}','abandoned',now());
             """);
+        // 仅解析器换代就应显示待加工，旧结果仍可供核对，不能冒充当前产出。
+        var previous = (await client.GetFromJsonAsync<ArticleView>("/api/articles/1", ct))!;
+        Assert.AreEqual("pending", previous.InputState);
+        Assert.AreEqual("旧正文", previous.Body);
+        Assert.AreEqual(1L, (await client.GetFromJsonAsync<OperationsView>("/api/operations", ct))!.WaitingArticles);
+        await Sql("UPDATE processed_article SET parser_version=2 WHERE detail_id=1");
         Assert.AreEqual("current", (await client.GetFromJsonAsync<ArticleView>("/api/articles/1", ct))!.InputState);
         await Sql("UPDATE channel SET update_time=now(); UPDATE data_source SET update_time=now(),exec_status='failed'");
         var data = (await client.GetFromJsonAsync<OperationsView>("/api/operations", ct))!;
@@ -464,7 +470,7 @@ public sealed partial class ConsoleLiveTests
             SELECT 1,1,n::text,'https://www.stats.gov.cn/test','stats.zxfb.detail','abc',now()-interval '4 days'
             FROM generate_series(1,2) n;
             INSERT INTO sys_article_fault(detail_id,input_time,parser_code,parser_version,attempts,last_error)
-            SELECT id,update_time,'stats.zxfb',1,5,'拒写' FROM data_detail ORDER BY id;
+            SELECT id,update_time,'stats.zxfb',2,5,'拒写' FROM data_detail ORDER BY id;
             INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
             VALUES (gen_random_uuid(),'channel_round','{"channel_id":1}','running',
                 '{"discovered":16,"unique_links":14,"listed":5,"added":2,"updated":3}');

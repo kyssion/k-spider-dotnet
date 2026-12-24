@@ -146,6 +146,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0033-crawl-continuity.md](0033-crawl-continuity.md) | 采集连续性与重叠建单 | 已确认 |
 | [0034-operational-continuity.md](0034-operational-continuity.md) | 来源保护、任务冲突与积压治理 | 已确认 |
 | [0035-queue-progress.md](0035-queue-progress.md) | 来源限制、队列推进与渠道状态 | 已确认 |
+| [0036-request-and-recovery.md](0036-request-and-recovery.md) | 请求归属、局部阻塞与恢复验证 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

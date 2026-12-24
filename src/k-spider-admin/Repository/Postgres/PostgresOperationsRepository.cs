@@ -90,7 +90,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 FROM sys_article_job WHERE kind='replay'
             ), ready AS (
                 -- 不让刚完成的增量巡检或其他重放的进度掩盖停滞作业。
-                SELECT id,last_id,last_progress_at,greatest(create_time,last_progress_at,next_attempt_at) AS since
+                SELECT id,last_id,last_progress_at,greatest(create_time,last_progress_at,resumed_at,next_attempt_at) AS since
                 FROM sys_article_job WHERE kind='replay' AND status='queued'
                   AND (next_attempt_at IS NULL OR next_attempt_at<=now())
                 ORDER BY since,id LIMIT 1
@@ -138,7 +138,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             GetNullableInt32(r, 29), GetNullableInt32(r, 30), r.IsDBNull(31) ? null : r.GetBoolean(31), GetNullableString(r, 32),
             r.IsDBNull(33) ? null : r.GetInt64(33), GetNullableString(r, 34), GetNullableString(r, 35),
             r.IsDBNull(36) ? null : GetDateTime(r, 36), r.GetInt64(37), r.GetInt64(38), r.GetInt64(39),
-            r.IsDBNull(40) ? null : r.GetInt64(40))
+            r.IsDBNull(40) ? null : r.GetInt64(40), r.GetInt64(41), r.IsDBNull(42) ? null : r.GetInt64(42))
         { Active = !r.IsDBNull(7) }, $$"""
             WITH recent AS (
                 SELECT id,task_detail->>'channel_id' AS channel_id,status,create_time,update_time,left(extra->>'last_error',512) AS error,
@@ -167,11 +167,14 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 SELECT channel_id,max(update_time) AS updated,min(create_time) AS first,
                     count(*) FILTER (WHERE exec_status<>'success') AS pending,
                     min(coalesce(pending_since,create_time)) FILTER (WHERE exec_status<>'success') AS oldest_pending,
-                    count(*) FILTER (WHERE due IS FALSE) AS retrying,
+                    count(*) FILTER (WHERE due IS FALSE AND NOT bad_count) AS retrying,
+                    count(*) FILTER (WHERE bad_count) AS invalid_count,
+                    min(id) FILTER (WHERE bad_count) AS invalid_count_id,
                     count(*) FILTER (WHERE due IS NULL) AS invalid,
                     min(id) FILTER (WHERE due IS NULL) AS invalid_id,
                     count(*) FILTER (WHERE extra ? 'wait_host') AS blocked
                 FROM (SELECT s.id,s.channel_id,s.update_time,s.create_time,s.pending_since,s.exec_status,s.extra,
+                        s.exec_status<>'success' AND ({{DetailInputs.FailureCount}}) IS NULL AS bad_count,
                         {{DetailInputs.RetryDue("now()")}} AS due FROM data_source s) classified
                 GROUP BY channel_id
             ), success AS (
@@ -204,7 +207,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 CASE WHEN b.extra->>'list_stop_reason' IN ('completed','scan_limit','read_error','parse_error','write_error','unknown')
                     THEN b.extra->>'list_stop_reason' END,
                 latest.id,latest.status,latest.error,latest.create_time,coalesce(f.retrying,0),coalesce(iso.total,0),
-                coalesce(f.invalid,0),f.invalid_id
+                coalesce(f.invalid,0),f.invalid_id,coalesce(f.invalid_count,0),f.invalid_count_id
             FROM channel c LEFT JOIN freshness f ON f.channel_id=c.id LEFT JOIN expiry e ON e.channel_id=c.id
             LEFT JOIN success s ON s.channel_id=c.id LEFT JOIN rounds r ON r.channel_id=c.id::text
             LEFT JOIN sys_channel_schedule l ON l.channel_id=c.id
@@ -251,7 +254,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 ('sys_detail_fault','id:bigint source_id:bigint input_hash:bytea attempts:int last_error:text next_attempt_at:timestamptz update_time:timestamptz'),
                 ('sys_host_cooldown','host:text review_id:uuid released_token:uuid lease_token:uuid lease_until:timestamptz cooldown_until:timestamptz last_error:text'),
                 ('sys_article_fault','id:bigint detail_id:bigint input_time:timestamptz parser_code:text parser_version:int attempts:int last_error:text next_attempt_at:timestamptz create_time:timestamptz update_time:timestamptz'),
-                ('sys_article_job','id:bigint retry_first:bool last_progress_at:timestamptz kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
+                ('sys_article_job','id:bigint retry_first:bool last_progress_at:timestamptz resumed_at:timestamptz kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
             ) t(name,columns) CROSS JOIN LATERAL unnest(string_to_array(t.columns,' ')) AS spec
             WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(t.name)
                 AND a.attname=split_part(spec,':',1) AND a.atttypid=split_part(spec,':',2)::regtype

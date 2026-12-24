@@ -119,6 +119,10 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             {
                 alerts.Add($"渠道 {channel.ChannelId} 连续 {channel.DiscoveryLimitStreak} 轮达到列表保存上限，请检查保存预算与采集间隔");
             }
+            if (channel.InvalidFailureCountDetails > 0)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 有 {channel.InvalidFailureCountDetails} 条详情失败计数异常，请核对资源 #{channel.InvalidFailureCountSourceId}");
+            }
             if (channel.InvalidRetryDetails > 0)
             {
                 alerts.Add($"渠道 {channel.ChannelId} 有 {channel.InvalidRetryDetails} 条详情重试时间异常，请核对资源 #{channel.InvalidRetrySourceId}");

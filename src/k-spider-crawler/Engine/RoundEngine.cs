@@ -94,7 +94,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             index++;
             try
             {
-                var (address, raw) = await FetchDetailAsync(source, blocked, ct);
+                var (address, raw) = await FetchDetailAsync(task, source, blocked, ct);
                 if (!await repository.SaveDetailAsync(task, source, address, raw, ct))
                 {
                     isolated = true;
@@ -151,7 +151,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         var parsing = false;
         try
         {
-            await gateway.GetAsync(list.Address, ct, store: repository, inspect: page =>
+            await gateway.GetAsync(list.Address, ct, store: repository, dispatch: round.Dispatch, inspect: page =>
             {
                 parsing = true;
                 items = parser.ReadList(page);
@@ -237,7 +237,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             }
             try
             {
-                await gateway.GetAsync(page, ct, rule, repository, InspectPage);
+                await gateway.GetAsync(page, ct, rule, repository, InspectPage, round.Dispatch);
             }
             catch (Exception ex) when (skip && ex is HttpRequestException or InvalidDataException)
             {
@@ -276,7 +276,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     }
 
     /// <summary>SQL 避让只是队列优化，最终仍须按实际解析的地址执行许可与节点能力检查。</summary>
-    private async Task<byte[]> FetchAllowedAsync(Uri address, HashSet<string> blocked, Action<byte[]> inspect,
+    private async Task<byte[]> FetchAllowedAsync(Dispatch task, Uri address, HashSet<string> blocked, Action<byte[]> inspect,
         CancellationToken ct, CrawlRule? rule = null)
     {
         if (blocked.Contains(address.Host))
@@ -289,7 +289,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
         try
         {
-            return await gateway.GetAsync(address, ct, rule, repository, inspect);
+            return await gateway.GetAsync(address, ct, rule, repository, inspect, task);
         }
         catch (HttpRequestException)
         {
@@ -299,13 +299,13 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     }
 
     /// <summary>重试时按发现页和资源快照解析，保留之前的详情格式及目标域名限制。</summary>
-    private async Task<(Uri Address, byte[] Raw)> FetchDetailAsync(Resource source, HashSet<string> blocked, CancellationToken ct)
+    private async Task<(Uri Address, byte[] Raw)> FetchDetailAsync(Dispatch task, Resource source, HashSet<string> blocked, CancellationToken ct)
     {
         if (source.RuleJson is null)
         {
             var (detail, validator) = bindings.Detail(source.Detail);
             var target = detail.GetAddress(source.Raw);
-            var body = await FetchAllowedAsync(target, blocked, validator.ValidateDetail, ct);
+            var body = await FetchAllowedAsync(task, target, blocked, validator.ValidateDetail, ct);
             ct.ThrowIfCancellationRequested();
             return (target, body);
         }
@@ -313,7 +313,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             ?? throw new InvalidOperationException("资源规则无效");
         new ChannelExecution(ChannelExecution.CurrentVersion, source.Source, source.Detail, source.Mode, rule).Validate();
         var address = bindings.Rules(source.Source).Resolve(source.Raw, rule);
-        var raw = await FetchAllowedAsync(address, blocked, bytes =>
+        var raw = await FetchAllowedAsync(task, address, blocked, bytes =>
             bindings.Rules(source.Detail).Validate(bytes, rule.DetailPath), ct, rule);
         ct.ThrowIfCancellationRequested();
         return (address, raw);

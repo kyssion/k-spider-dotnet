@@ -100,7 +100,7 @@ public sealed partial class ArticleTests
             await transaction.CommitAsync();
             Assert.AreEqual((1, 0, 1L), await store.RunAsync(batch, default));
             Assert.AreEqual((0, 0, 0L), await store.RunAsync(batch, default));
-            await Sql("UPDATE processed_article SET parser_version=2 WHERE detail_id=1");
+            await Sql("UPDATE processed_article SET parser_version=1 WHERE detail_id=1");
             Assert.AreEqual((1, 0, 1L), await store.RunAsync(batch, default));
             await AddAsync(db, []);
             Assert.AreEqual((0, 1, 3L), await store.RunAsync(batch, default));

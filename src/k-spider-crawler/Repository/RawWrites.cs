@@ -259,14 +259,18 @@ internal sealed partial class RoundRepository
     /// <summary>只记录数据错误，保留原始条目和历史详情。存储异常和取消不得进入此路径。</summary>
     internal Task FailAsync(Dispatch task, Resource source, string reason, CancellationToken ct)
     {
-        const string sql = """
-            UPDATE data_source SET exec_status='failed',retry_queued_at=clock_timestamp(),update_time=now(),
-              extra=(extra-'wait_host') || jsonb_build_object(
-                'fail_count',COALESCE((extra->>'fail_count')::int,0)+1,
+        // 请求期间计数可能被外部修改。锁定当前行再判定，异常行保持可诊断，修复后仍可从原位置接管。
+        const string sql = $"""
+            WITH checked AS (
+                SELECT s.id,{DetailInputs.FailureCount} AS failures FROM data_source s
+                WHERE s.id=@source AND s.channel_id=@channel AND s.exec_status='running' FOR UPDATE
+            )
+            UPDATE data_source s SET exec_status='failed',retry_queued_at=clock_timestamp(),update_time=now(),
+              extra=(s.extra-'wait_host') || jsonb_build_object(
+                'fail_count',c.failures+1,
                 'last_error',@reason::text,
-                'next_retry_at',now()+interval '1 minute' *
-                    LEAST(60,power(2,LEAST(6,COALESCE((extra->>'fail_count')::int,0)))))
-            WHERE id=@source AND channel_id=@channel AND exec_status='running'
+                'next_retry_at',now()+interval '1 minute' * LEAST(60,power(2,LEAST(6,c.failures))))
+            FROM checked c WHERE s.id=c.id AND c.failures IS NOT NULL
             """;
         return BatchAsync(task, db => db.ExecuteAsync(sql, ct, new DataParameter("source", source.Id),
             new DataParameter("channel", source.ChannelId), new DataParameter("reason", reason)), ct);

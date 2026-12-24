@@ -54,7 +54,7 @@
 
 日常门禁通过 [test-release.sh](../../scripts/test-release.sh) 检查切换、重复安装、缺件、额外文件、内容改动和回滚。独立的 [release-rehearsal.yml](../../.github/workflows/release-rehearsal.yml) 在推送 main、手动触发和每周一于 Linux x64 运行，使用临时数据库，不发起新闻采集。远端运行结果单独记录在 [roadmap.md](../00-overview/roadmap.md)「M8 · 生产可靠性与采集完整性」。
 
-自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改与详情隔离、主机冷却、恢复编号、加工轮转标记和重放推进时间的变化均能检出，并核对恢复后的新写入。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
+自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改与详情隔离、主机冷却、恢复编号、加工轮转标记、重放推进时间和人工恢复时间的变化均能检出，并核对恢复后的新写入。恢复副本缺少主机恢复唯一索引时，数据摘要仍相同，要求管理端因该表结构错误拒绝启动。另一个完整副本模拟旧版文章，运行三个角色，必须读到新心跳中的重算数量、新重放的完成记录和当前文章。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
 
 2026-12-24 在 macOS ARM64、PostgreSQL 16.11 上通过本机演练。另在指定 Ubuntu ARM64 测试机使用 systemd 259 和独立 PostgreSQL 18 实例，按 [deploy/README.md](../../deploy/README.md) 中三个模板替换测试身份与目录，核对单元、启动、日志、管理端重启和采集重连。强制结束加工主进程后观察到一次自动重启。停写后核对备份还原，在增加来源前后的两个包间切换并回滚，检查控制台、心跳与暂停作业。临时单元未设置开机启动。跨机和证书轮换范围见 [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」。
 

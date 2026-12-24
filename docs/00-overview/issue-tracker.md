@@ -28,6 +28,13 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 51 | 验证页携带 1200 秒等待头，换节点 61 秒后仍发出请求 | [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 的 DeniedResponseHonorsHeader 核对秒数、日期及正常页，[QueueLiveTests.cs](../../tests/k-spider-crawler-tests/QueueLiveTests.cs) 的 RestrictionPreservesLongWait 覆盖列表和详情 |
+| 52 | 许可排队期间取消或换代，旧任务仍发送一次请求 | [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 中 LostOwnerNeverSendsAfterWaiting 与 RecheckEveryPageAndDetail 检查失效、到期、分页和归还许可 |
+| 53 | 历史失败计数损坏且详情返回 404 时，记录失败报 22P02 并中断回填 | [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 检查健康详情与排队位置，[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对异常计数和恢复，[QueueLiveTests.cs](../../tests/k-spider-admin-tests/Live/QueueLiveTests.cs) 核对选点 |
+| 54 | 仅锁到期重试文章的结果行，增量健康行与心跳连续回滚 | [RecoveryLiveTests.cs](../../tests/k-spider-process-tests/RecoveryLiveTests.cs) 的 LockedResultLeavesHealthyWork 与 UpgradeUsesBoundedBatches 核对让行、名额补偿和解锁后重试 |
+| 55 | 人工恢复后立即报告已经停滞一天 | [RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 检查恢复窗口、再次停滞、重复恢复和系统基线升级 |
+| 56 | 模拟还原后缺主机恢复唯一键，数据摘要相同但管理端无法启动 | [rehearse-release.sh](../../scripts/rehearse-release.sh) 覆盖缺索引拒绝和完整副本三服务重启 |
+| 57 | 混合段落包含隐藏标记，显式隐藏的正文也被当作成功 | [RecoveryLiveTests.cs](../../tests/k-spider-process-tests/RecoveryLiveTests.cs) 覆盖五类来源、备用容器和版本重算 |
 | 45 | JSON 列表收到八种 HTTP 200 验证页，两次派发共请求 16 次，无共享冷却 | [QueueLiveTests.cs](../../tests/k-spider-crawler-tests/QueueLiveTests.cs) 中 RestrictionPrecedesFormatAndWrite 核对第二次零访问，NativeRestrictionAndOrdinaryFormatError 区分内置入口与普通内容错误 |
 | 46 | 宽选择器 body 接收滑块验证页，详情与任务均记成功 | [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 覆盖限制页与正常文章提及验证的对照，写入检查见第 45 项同一用例 |
 | 47 | 详情 1 持锁，客户端命令超时，三轮增量心跳后详情 8 的独立重放仍排队 | [QueueLiveTests.cs](../../tests/k-spider-process-tests/QueueLiveTests.cs) 中 ReplayLockYieldsWithoutSkipping 验证第二个作业完成与原作业续做，CancelReplayPreservesProgress 覆盖等锁取消 |

@@ -107,6 +107,16 @@ internal sealed partial class RoundRepository(string connectionString)
         };
     }
 
+    /// <summary>主机许可可能等待很久。发出请求前重新核实派发，不能用渠道状态推断已在途任务被取消。</summary>
+    internal async Task CheckOwnerAsync(Dispatch task, CancellationToken ct)
+    {
+        const string sql = "SELECT EXISTS(SELECT 1 FROM sys_task WHERE " + Owner + " AND status='running')";
+        if (!await ExecuteAsync(db => db.ExecuteAsync<bool>(sql, ct, Identity(task)), ct))
+        {
+            throw new DispatchLostException();
+        }
+    }
+
     /// <summary>进度更新同时锁定任务行，保证取消、重派与本批数据提交之间有确定顺序。</summary>
     private Task<T> BatchAsync<T>(Dispatch task, Func<DataConnection, Task<T>> write, CancellationToken ct) =>
         ExecuteAsync(async db =>

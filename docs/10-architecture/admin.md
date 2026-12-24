@@ -138,7 +138,9 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 依据 [0034-operational-continuity.md](../20-adr/0034-operational-continuity.md)，GET /api/operations 的渠道增加 latestTaskId、latestTaskStatus、latestTaskError、latestTaskAt（最近建单时间），无任务时为空。历史产出仍由 reportTaskId 定位。retryingDetails 统计尚未到内容重试时间的失败详情，isolatedDetails 统计当前输入的存储隔离。blockedDetails 保留能力等待口径。各类等待按条件独立统计。损坏的退避时间不计入内容等待。invalidRetryDetails 统计异常条数，invalidRetrySourceId 指向其中编号最小的资源，无异常时为空，存在异常即告警。判定见 [data-model.md](data-model.md)「异常退避时间」。
 
-按 [0035-queue-progress.md](../20-adr/0035-queue-progress.md)，运行保障增加 oldestReadyReplay。取已到执行时间的排队重放中等待最久的一项，依次按 readySince 和作业号升序。返回 id、lastId、lastProgressAt 和 readySince。等待起点取创建、最近游标推进和当前退避截止三者中最晚者，推进时间未知时显示为空。没有可执行重放则对象为空。等待超过 ProcessTimeoutSeconds 时单独告警，增量心跳和其他作业的进度不抵销此信号。
+按 [0036-request-and-recovery.md](../20-adr/0036-request-and-recovery.md)，渠道另返回 invalidFailureCountDetails 和 invalidFailureCountSourceId，分别为异常计数的未成功资源条数与最小资源编号，零条时编号为空。发现即告警，与时间异常分别统计，排除出正常内容退避。规则见 [data-model.md](data-model.md)「详情失败计数异常」。
+
+按 [0035-queue-progress.md](../20-adr/0035-queue-progress.md)，运行保障增加 oldestReadyReplay。取已到执行时间的排队重放中等待最久的一项，依次按 readySince 和作业号升序。返回 id、lastId、lastProgressAt 和 readySince。按 [0036-request-and-recovery.md](../20-adr/0036-request-and-recovery.md)，等待起点取创建、最近游标推进、最近人工恢复和当前退避截止中的最晚者。人工恢复不改变游标和总排队年龄，普通更新时间不影响等待起点，推进时间未知时显示为空。没有可执行重放则对象为空。等待超过 ProcessTimeoutSeconds 时单独告警，增量心跳和其他作业的进度不抵销此信号。
 
 顶层 hostWaits 按主机列出有效冷却或到期未确认的许可，字段为 host、cooldownUntil、reason、leaseUntil 和 reviewId。仅可人工解除时返回非空恢复编号。POST /api/host-reviews/{id}/resume 使用该 UUID，成功 204，编号无效 400 validation，许可变化、尚未到期或仍在冷却返回 409 conflict。冲突任务、主机等待与超龄待办进入巡检告警。
 

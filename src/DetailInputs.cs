@@ -15,6 +15,15 @@ internal static class DetailInputs
         END
         """;
 
+    // 缺省兼容旧记录。先校验字符和有效位数，再用 bigint 判断下一次累加是否仍在 int 范围内。
+    // 无效值返回 NULL。不能直接强转，SQL 优化器可能先求值再过滤。
+    internal const string FailureCount = """
+        CASE WHEN NOT (s.extra ? 'fail_count') THEN 0
+          WHEN s.extra->>'fail_count' ~ '^[0-9]+$' AND length(ltrim(s.extra->>'fail_count','0'))<=10 THEN
+            CASE WHEN (s.extra->>'fail_count')::bigint<2147483647 THEN (s.extra->>'fail_count')::int END
+        END
+        """;
+
     // 调度与本轮避让从同一快照推导实际主机，最终地址始终由网关校验。
     internal const string TargetHost = $"""
         lower(coalesce(s.extra->'crawl'->>'detail_host',substring(s.extra->'crawl'->>'list_url' from '(?i)^https://([^/:]+)'),
@@ -26,7 +35,7 @@ internal static class DetailInputs
     // 建单偏好与实际领取共用可执行条件，主机许可仍由网关最终判断。
     internal static string Eligible(string cutoff) => $"""
         s.exec_status IN ('pending','running','failed') AND {QueueTime}<={cutoff}
-        AND {RetryDue(cutoff)}
+        AND ({FailureCount}) IS NOT NULL AND {RetryDue(cutoff)}
         AND NOT EXISTS (SELECT 1 FROM sys_detail_fault f WHERE {Current}
             AND (f.next_attempt_at IS NULL OR f.next_attempt_at>{cutoff}))
         """;

@@ -52,7 +52,7 @@ v1 源知识与夹具登记见 [TestData/README.md](../../src/k-spider-test/Test
 
 ## 数据加工
 
-周期加工和控制台重放见 [0014-operations.md](../40-specs/0014-operations.md)，故障处理与结果核对见 [0015-recovery.md](../40-specs/0015-recovery.md)，异常隔离与队列推进见 [0022-queue-progress.md](../40-specs/0022-queue-progress.md)，独立命令见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
+周期加工和控制台重放见 [0014-operations.md](../40-specs/0014-operations.md)，故障处理与结果核对见 [0015-recovery.md](../40-specs/0015-recovery.md)，异常隔离与队列推进见 [0022-queue-progress.md](../40-specs/0022-queue-progress.md)，请求保护与恢复验收见 [0023-request-and-recovery.md](../40-specs/0023-request-and-recovery.md)，独立命令见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
 
 ## 分析功能
 

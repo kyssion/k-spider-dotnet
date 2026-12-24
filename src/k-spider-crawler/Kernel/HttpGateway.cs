@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net;
+using KSpider.Crawler.Channel;
 using KSpider.Crawler.Repository;
 using KSpider.Grpc.Execution;
 
@@ -41,7 +42,7 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
 
     /// <summary>在归还主机许可前同步检查载荷，避免第二个节点错过响应内的访问限制。</summary>
     internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct, CrawlRule? rule = null,
-        RoundRepository? store = null, Action<byte[]>? inspect = null)
+        RoundRepository? store = null, Action<byte[]>? inspect = null, Dispatch? dispatch = null)
     {
         if (!CrawlRule.IsPublicUrl(address) || !_domains.Hosts.Contains(address.Host))
         {
@@ -69,6 +70,12 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
             System.Net.Http.Headers.RetryConditionHeaderValue? retry = null;
             try
             {
+                // 取消下行可能丢失。把复核放在本机与数据库两层等待之后，异常也须按原令牌归还许可。
+                if (dispatch is not null)
+                {
+                    ArgumentNullException.ThrowIfNull(store);
+                    await store.CheckOwnerAsync(dispatch, ct);
+                }
                 ct.ThrowIfCancellationRequested();
                 gate.Next = clock.GetUtcNow().AddMilliseconds(rule?.IntervalMs ?? 1000);
                 // 本机排队和冷却不计入渠道请求超时。
@@ -76,17 +83,15 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
                 request.CancelAfter(TimeSpan.FromSeconds(rule?.TimeoutSeconds ?? 30));
                 // 错误响应无需读取正文。先读头以免超大或中断的限流页遮住 Retry-After。
                 using var response = await client.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, request.Token);
+                // HTTP 200 也可能在载荷检查时被判定受限。仅主机故障会使用此等待要求。
+                retry = response.Headers.RetryAfter;
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
-                    retry = response.Headers.RetryAfter;
                     // 单篇移除不代表主机不可用。站点明确要求退避时仍服从 Retry-After。
                     if (retry is null && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
                     {
                         throw new InvalidDataException("发布页面不存在或已移除");
                     }
-                    var now = clock.GetUtcNow();
-                    var until = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.Zero);
-                    gate.Cooldown = until > now.AddMinutes(1) ? until : now.AddMinutes(1);
                     throw new HttpRequestException("来源未返回完整页面", null, response.StatusCode);
                 }
                 // 只读头模式不再自动限制正文。显式限制解压后的字节数并沿用同一个超时令牌。
@@ -106,10 +111,9 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
             catch (HttpRequestException ex)
             {
                 gate.LastFailure = SourceFailure.Describe(ex);
-                if (gate.Cooldown <= clock.GetUtcNow())
-                {
-                    gate.Cooldown = clock.GetUtcNow().AddMinutes(1);
-                }
+                var now = clock.GetUtcNow();
+                var until = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.Zero);
+                gate.Cooldown = until > now.AddMinutes(1) ? until : now.AddMinutes(1);
                 throw;
             }
             finally

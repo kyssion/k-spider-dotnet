@@ -78,6 +78,9 @@ export interface ChannelHealth {
   /** 异常时间须人工核对，不能并入正常内容退避。 */
   invalidRetryDetails?: number
   invalidRetrySourceId?: number | null
+  /** 旧响应没有失败计数诊断，样例编号只用于核对原始记录。 */
+  invalidFailureCountDetails?: number
+  invalidFailureCountSourceId?: number | null
   reportTaskId: number | null
   /** 页码只反映最新派发，旧任务或未启用逐页提交时为空。 */
   completedPages: number | null

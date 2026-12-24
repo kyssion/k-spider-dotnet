@@ -281,6 +281,8 @@ public sealed partial class ConsoleLiveTests
             }
             await CheckAsync(other, "UPDATE sys_host_cooldown SET lease_token=NULL,lease_until=NULL,last_error='来源限流',cooldown_until=now()+interval '1 hour'");
             await CheckAsync(first, "UPDATE sys_host_cooldown SET cooldown_until=now()");
+            await CheckAsync(other, """UPDATE data_source SET extra=extra||'{"fail_count":"bad"}' WHERE id=1""");
+            await CheckAsync(first, "UPDATE data_source SET extra=extra-'fail_count' WHERE id=1");
             await CheckAsync(other, "UPDATE data_source SET retry_queued_at=now() WHERE id=1");
             await CheckAsync(other, """
                 UPDATE data_source SET retry_queued_at=NULL,exec_status='failed',extra=extra||'{"next_retry_at":"invalid"}' WHERE id=1

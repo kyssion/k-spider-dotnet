@@ -108,10 +108,19 @@ ready() {
   echo '等待节点、周期心跳和文章超时' >&2
   return 1
 }
-run_role admin & admin=$!
-run_role crawler & crawler=$!
-run_role process --watch 2 --limit 10 & process=$!
-ready
+start_services() {
+  run_role admin & admin=$!
+  run_role crawler & crawler=$!
+  run_role process --watch 2 --limit 10 & process=$!
+  ready
+}
+stop_services() {
+  kill -TERM "$crawler" "$process" "$admin"
+  wait "$crawler"; crawler=''
+  wait "$process"; process=''
+  wait "$admin"; admin=''
+}
+start_services
 # 用同一批输入逐一核对重放与增量，显式排除仓储测试中的未支持条目。
 sql -c "INSERT INTO sys_article_job(kind,status,from_id,to_id)
         SELECT 'replay','queued',min(id),max(id) FROM data_detail WHERE record_key IN ('stats','csrc','ths')"
@@ -130,10 +139,7 @@ admin=''
 run_role admin & admin=$!
 ready
 echo '管理端重启后节点重新注册，文章与周期心跳可读'
-kill -TERM "$crawler" "$process" "$admin"
-wait "$crawler"; crawler=''
-wait "$process"; process=''
-wait "$admin"; admin=''
+stop_services
 
 # 停写后只向第二个全新库恢复。汇总相等还需核对原文与加工结果是否逐字节保留。
 snapshot() {
@@ -154,7 +160,7 @@ createdb -T template0 restored
 pg_restore --exit-on-error --single-transaction -d restored "$work/backup.dump"
 # 在还原库的独立副本内验证等长改写，保留原始还原结果。
 sql -d restored -f "$pkg/verify-restore.sql" > "$work/clean"
-for target in data_source processed_article sys_detail_fault sys_host_cooldown review_id retry_first last_progress_at; do
+for target in data_source processed_article sys_detail_fault sys_host_cooldown review_id retry_first last_progress_at resumed_at; do
   if [[ $target == data_source ]]; then
     mutation="UPDATE data_source SET raw=set_byte(raw,0,get_byte(raw,0)#1) WHERE id=1"
   elif [[ $target == sys_detail_fault ]]; then
@@ -163,6 +169,8 @@ for target in data_source processed_article sys_detail_fault sys_host_cooldown r
     mutation="UPDATE sys_host_cooldown SET cooldown_until=cooldown_until+interval '1 minute'"
   elif [[ $target == review_id ]]; then
     mutation="UPDATE sys_host_cooldown SET review_id=gen_random_uuid()"
+  elif [[ $target == resumed_at ]]; then
+    mutation="UPDATE sys_article_job SET resumed_at=now() WHERE kind='replay'"
   elif [[ $target == last_progress_at ]]; then
     mutation="UPDATE sys_article_job SET last_progress_at=NULL WHERE kind='replay'"
   elif [[ $target == retry_first ]]; then
@@ -207,6 +215,54 @@ SQL
 [[ $(sql -d probe_increment -c "SELECT count(*) FROM data_detail d JOIN processed_article a ON a.detail_id=d.id
   WHERE d.record_key='restore-test' AND a.status='success' AND a.input_update_time=d.update_time") == 1 ]]
 echo '恢复后新增原文并加工当前版本通过'
+
+# 数据摘要相同并不保证结构完整。只在隔离副本模拟丢失唯一键，要求管理端因对应表的启动检查退出。
+createdb -T restored probe_schema
+sql -d probe_schema -c 'DROP INDEX sys_host_review_idx'
+sql -d probe_schema -f "$pkg/verify-restore.sql" > "$work/incomplete"
+cmp "$work/clean" "$work/incomplete"
+restored_connection=$K_SPIDER_LIVE_DB
+export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=probe_schema"
+# 分开保存预期失败的日志，不能拿上一次启动记录充当证据。
+mv "$work/admin.log" "$work/admin-before-restore.log"
+(ulimit -c 0; run_role admin) & admin=$!
+for attempt in {1..60}; do
+  kill -0 "$admin" 2>/dev/null || break
+  sleep 0.25
+done
+if kill -0 "$admin" 2>/dev/null || wait "$admin" 2>"$work/rejected-exit.log"; then
+  echo '缺主机恢复唯一键时管理端未按预期拒绝启动' >&2
+  exit 1
+fi
+admin=''
+grep -q '数据库必要表、列类型或唯一约束不匹配.*sys_host_cooldown' "$work/admin.log"
+echo '还原副本缺少主机恢复唯一键时启动检查拒绝服务'
+
+# 独立副本保留原还原现场。禁止带真实调度或在途任务启动，且必须观察到本次新心跳及新重放。
+createdb -T restored probe_services
+export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=probe_services"
+[[ $(sql -d probe_services -c "SELECT NOT EXISTS(SELECT FROM channel WHERE schedule IS NOT NULL)
+  AND NOT EXISTS(SELECT FROM sys_task WHERE status IN ('pushing','pushed','running','push_failed','run_failed'))") == t ]]
+# 用旧版结果核对恢复后的增量消费，避免仅观察到备份带来的文章和历史心跳。
+previous=$(sql -d probe_services -c "SELECT max(id) FROM sys_article_job")
+sql -d probe_services -c "UPDATE processed_article SET parser_version=1 WHERE status='success'"
+start_services
+[[ $(sql -d probe_services -c "SELECT count(*) FROM sys_article_job WHERE kind='incremental'
+  AND id>$previous AND succeeded=3 AND failed=0") == 1 ]]
+job=$(sql -d probe_services -c "INSERT INTO sys_article_job(kind,status,from_id,to_id)
+  SELECT 'replay','queued',min(id),max(id) FROM data_detail WHERE record_key IN ('stats','csrc','ths') RETURNING id")
+for attempt in {1..30}; do
+  checked=$(sql -d probe_services -c "SELECT EXISTS(SELECT FROM sys_article_job WHERE id>$previous AND kind='incremental')
+    AND EXISTS(SELECT FROM sys_article_job WHERE id=$job AND status='completed' AND succeeded=3
+      AND failed=0 AND skipped=0 AND last_progress_at IS NOT NULL)")
+  [[ $checked == t ]] && break
+  sleep 0.5
+done
+[[ $checked == t ]] || { echo '恢复副本未产生新加工心跳或未完成重放' >&2; exit 1; }
+ready
+stop_services
+export K_SPIDER_LIVE_DB=$restored_connection
+echo '恢复副本三服务启动、节点注册、新心跳与重放通过'
 
 # 只有显式授权的人工演练才连接外站。仍用本次创建的库，不读取部署环境的连接串或域名覆盖。
 if [[ ${2:-} == --news ]]; then

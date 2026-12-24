@@ -17,7 +17,7 @@ internal sealed class ArticleRepository(string connection)
 
     // 只锁定主键，逐条加载大字段，避免把整批原始载荷同时放进内存。
     private static readonly string Candidates = $"""
-        SELECT d.id,p.code,CASE WHEN {ArticleInputs.Current} THEN a.fail_count ELSE 0 END,d.update_time
+        SELECT d.id,p.code,CASE WHEN {ArticleInputs.Current} THEN a.fail_count ELSE 0 END,d.update_time,a.id AS article_id
         FROM data_detail d
         LEFT JOIN processed_article a ON a.detail_id=d.id
         {ArticleInputs.Join}
@@ -53,8 +53,18 @@ internal sealed class ArticleRepository(string connection)
             var lane = retry
                 ? $" AND {ArticleInputs.Current} IS TRUE ORDER BY a.next_retry_at,d.id"
                 : $" AND {ArticleInputs.Current} IS NOT TRUE ORDER BY d.update_time,d.id";
-            var rows = await db.QueryToListAsync(r => r.GetInt64(0), Incremental +
-                " AND d.id<>ALL(@taken::bigint[])" + lane + " LIMIT @limit FOR UPDATE OF d SKIP LOCKED", ct,
+            // 先按既有次序锁详情，再检查已有结果。外层按需读取，受锁结果不占名额。
+            // 不能在 LEFT JOIN 可空侧直接加行锁，也不能在排序前锁住全部候选文章。
+            var sql = $"""
+                WITH picked AS MATERIALIZED (
+                    {Incremental} AND d.id<>ALL(@taken::bigint[]) {lane} FOR UPDATE OF d SKIP LOCKED
+                )
+                SELECT picked.id FROM picked WHERE picked.article_id IS NULL OR EXISTS (
+                    SELECT FROM processed_article target WHERE target.id=picked.article_id
+                    FOR NO KEY UPDATE SKIP LOCKED
+                ) LIMIT @limit
+                """;
+            var rows = await db.QueryToListAsync(r => r.GetInt64(0), sql, ct,
                 [.. ArticleInputs.Parameters(), new DataParameter("start", (long?)null), new DataParameter("finish", (long?)null),
                     new DataParameter("taken", selected.ToArray()), new DataParameter("limit", count)]);
             selected.AddRange(rows);
