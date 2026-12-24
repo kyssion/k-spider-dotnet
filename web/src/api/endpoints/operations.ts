@@ -71,6 +71,9 @@ export interface ChannelHealth {
   completedPages: number | null
   failedPage: number | null
   listComplete: boolean | null
+  /** 旧报告没有停止原因。提交结果未知时不能推断失败页。 */
+  listStopReason?:
+    'completed' | 'scan_limit' | 'read_error' | 'parse_error' | 'write_error' | 'unknown' | null
   discovered: number
   uniqueLinks: number
   listed: number

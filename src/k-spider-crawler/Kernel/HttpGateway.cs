@@ -39,7 +39,9 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
         MaxResponseContentBufferSize = MaxBytes,
     };
 
-    internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct, CrawlRule? rule = null, RoundRepository? store = null)
+    /// <summary>在归还主机许可前同步检查载荷，避免第二个节点错过响应内的访问限制。</summary>
+    internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct, CrawlRule? rule = null,
+        RoundRepository? store = null, Action<byte[]>? inspect = null)
     {
         if (!CrawlRule.IsPublicUrl(address) || !_domains.Hosts.Contains(address.Host))
         {
@@ -72,7 +74,8 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
                 // 本机排队和冷却不计入渠道请求超时。
                 using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
                 request.CancelAfter(TimeSpan.FromSeconds(rule?.TimeoutSeconds ?? 30));
-                using var response = await client.GetAsync(address, request.Token);
+                // 错误响应无需读取正文。先读头以免超大或中断的限流页遮住 Retry-After。
+                using var response = await client.GetAsync(address, HttpCompletionOption.ResponseHeadersRead, request.Token);
                 if (response.StatusCode != HttpStatusCode.OK)
                 {
                     retry = response.Headers.RetryAfter;
@@ -86,7 +89,12 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
                     gate.Cooldown = until > now.AddMinutes(1) ? until : now.AddMinutes(1);
                     throw new HttpRequestException("来源未返回完整页面", null, response.StatusCode);
                 }
-                return await response.Content.ReadAsByteArrayAsync(ct);
+                // 只读头模式不再自动限制正文。显式限制解压后的字节数并沿用同一个超时令牌。
+                await response.Content.LoadIntoBufferAsync(Math.Min(client.MaxResponseContentBufferSize, MaxBytes), request.Token);
+                var raw = await response.Content.ReadAsByteArrayAsync(request.Token);
+                request.Token.ThrowIfCancellationRequested();
+                inspect?.Invoke(raw);
+                return raw;
             }
             catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
             {

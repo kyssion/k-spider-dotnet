@@ -87,7 +87,9 @@ internal sealed partial class RoundRepository
                     'unlisted',coalesce((extra->>'unlisted')::bigint,0)+@unlisted,
                     'discovery_limit_hit',coalesce(extra->>'discovery_limit_hit'='true',false) OR @hit,
                     'scan_capped',coalesce(extra->>'scan_capped'='true',false) OR @capped)
-                    || CASE WHEN @page>0 THEN jsonb_build_object('completed_pages',@page,'list_complete',@complete)
+                    || CASE WHEN @page>0 THEN jsonb_build_object('completed_pages',@page,
+                         'list_complete',@complete AND NOT @capped,'list_stop_reason',
+                         CASE WHEN @capped THEN 'scan_limit' WHEN @complete THEN 'completed' END)
                         ELSE jsonb_build_object() END
                 WHERE id=@id
                 """, ct, new DataParameter("id", round.Dispatch.Id), new DataParameter("seen", discovered ?? rows.Count),
@@ -100,11 +102,14 @@ internal sealed partial class RoundRepository
     }
 
     /// <summary>包括首屏失败，保留此前已提交的计数并记录本代的中断位置。</summary>
-    internal Task RecordFailedPageAsync(Dispatch task, int page, CancellationToken ct) =>
+    internal Task RecordFailedPageAsync(Dispatch task, int page, CancellationToken ct, string reason = "read_error") =>
         BatchAsync(task, db => db.ExecuteAsync("""
-            UPDATE sys_task SET extra=extra || jsonb_build_object(
-                'completed_pages',@page-1,'failed_page',@page,'list_complete',false) WHERE id=@id
-            """, ct, new DataParameter("page", page), new DataParameter("id", task.Id)), ct);
+            UPDATE sys_task SET extra=(extra-'failed_page') || jsonb_strip_nulls(jsonb_build_object(
+                'completed_pages',coalesce((extra->>'completed_pages')::int,0),
+                'failed_page',CASE WHEN @reason<>'unknown' THEN @page END,
+                'list_complete',false,'list_stop_reason',@reason::text))
+            WHERE id=@id AND coalesce((extra->>'completed_pages')::int,0)<@page
+            """, ct, new DataParameter("page", page), new DataParameter("id", task.Id), new DataParameter("reason", reason)), ct);
 
     private static string Conflict(string mode, string overwrite) => mode switch
     {
@@ -116,12 +121,17 @@ internal sealed partial class RoundRepository
 
     /// <summary>渠道同一时刻只有一个任务。中断留下的 running 行由下一次持有派发权的轮次接管。</summary>
     internal Task<Resource?> TakeAsync(ChannelRound round, CancellationToken ct, Resource? after = null,
-        string[]? hosts = null, string[]? adapters = null)
+        string[]? hosts = null, string[]? adapters = null, string[]? blockedHosts = null)
     {
         const string sql = $"""
             UPDATE data_source SET exec_status='running',update_time=now()
             WHERE id=(
               SELECT s.id FROM data_source s WHERE s.channel_id=@channel AND s.exec_status<>'success'
+              -- 与规则解析器相同，未指定详情主机时沿用发现页。过滤只用于本次避让，网关仍逐条校验。
+              AND (cardinality(@blocked::text[])=0 OR lower(coalesce(
+                  extra->'crawl'->>'detail_host',substring(extra->'crawl'->>'list_url' from '(?i)^https://([^/:]+)'),
+                  CASE WHEN adapter='stats.zxfb.list' THEN '{ChannelExecution.StatsHost}' ELSE '' END
+              ))<>ALL(@blocked::text[]))
               AND NOT EXISTS (SELECT 1 FROM sys_detail_fault f WHERE {DetailInputs.Current}
                 AND (f.next_attempt_at IS NULL OR f.next_attempt_at>coalesce(@cutoff::timestamptz,statement_timestamp())))
               AND (coalesce(retry_queued_at,pending_since,create_time),id) >
@@ -146,7 +156,8 @@ internal sealed partial class RoundRepository
                 sql, ct, new DataParameter("channel", round.ChannelId), new DataParameter("afterId", after?.Id ?? 0L),
                 new DataParameter("after", after?.QueuedAt.ToString("O", CultureInfo.InvariantCulture)),
                 new DataParameter("cutoff", after?.Cutoff.ToString("O", CultureInfo.InvariantCulture)),
-                new DataParameter("hosts", hosts ?? []), new DataParameter("adapters", adapters ?? []));
+                new DataParameter("hosts", hosts ?? []), new DataParameter("adapters", adapters ?? []),
+                new DataParameter("blocked", blockedHosts ?? []));
             return rows.SingleOrDefault();
         }, ct);
     }

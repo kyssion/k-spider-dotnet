@@ -148,6 +148,23 @@ public sealed class ReleaseTests
         Assert.AreEqual("来源请求超时", RoundEngine.Describe(new HttpRequestException(unsafeText, new TaskCanceledException())));
     }
 
+    /// <summary>先读响应头后仍要限制成功正文，超限内容不得送入解析器。</summary>
+    [TestMethod]
+    public async Task OversizedSuccessNeverReachesParser()
+    {
+        using var handler = new ResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(new byte[8 * 1024 * 1024 + 1]),
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, new Clock());
+        var inspected = false;
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            gateway.GetAsync(ReleaseList.Home, CancellationToken.None, inspect: _ => inspected = true));
+        Assert.IsFalse(inspected);
+        Assert.AreEqual(1, handler.Calls);
+    }
+
     private sealed class Clock : TimeProvider
     {
         internal DateTimeOffset Now { get; set; } = DateTimeOffset.UnixEpoch;

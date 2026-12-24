@@ -527,6 +527,15 @@ public sealed class ConsoleLiveTests
         Assert.AreEqual(0, channel.CompletedPages);
         Assert.AreEqual(1, channel.FailedPage);
         Assert.IsFalse(channel.ListComplete);
+        Assert.IsNull(channel.ListStopReason);
+        // 旧报告保留原字段。无法确认结果时不得投影成已失败的页码。
+        command.CommandText = """
+            UPDATE sys_task SET extra='{"list_complete":false,"completed_pages":0,"list_stop_reason":"unknown"}'
+            """;
+        await command.ExecuteNonQueryAsync(ct);
+        var uncertain = (await client.GetFromJsonAsync<OperationsView>("/api/operations", ct))!.Channels.Single();
+        Assert.AreEqual("unknown", uncertain.ListStopReason);
+        Assert.IsNull(uncertain.FailedPage);
         var rows = await client.GetFromJsonAsync<DetailFaultView[]>("/api/detail-faults?after=1", ct);
         Assert.IsNotNull(rows);
         Assert.HasCount(2, rows);
@@ -549,6 +558,82 @@ public sealed class ConsoleLiveTests
         Assert.AreEqual(3L, (await client.GetFromJsonAsync<DetailFaultView[]>("/api/detail-faults", ct))!.Single().Id);
         command.CommandText = "SELECT extra->>'fail_count' FROM data_source WHERE id=1";
         Assert.AreEqual("2", await command.ExecuteScalarAsync(ct));
+    });
+
+    /// <summary>两个独立管理端共享同一库，节点下行用已有测试替身接收。</summary>
+    [TestMethod]
+    public Task OverlappingAdminsRespectTaskAndProgress() => WithConsoleAsync(async (client, db, services, ct) =>
+    {
+        WebApplication BuildIndependentAdmin()
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.Logging.ClearProviders();
+            builder.Configuration["Database:ConnectionString"] = db.ConnectionString;
+            builder.Services.AddAdminServices(builder.Configuration);
+            builder.Services.RemoveAll<IHostedService>();
+            var nodes = new TestSupport.FakeNodeDirectory();
+            nodes.Add(new NodeSnapshot(Guid.NewGuid(), "crawler", 0, DateTimeOffset.UtcNow,
+                new HashSet<string> { "stats.zxfb.list", "stats.zxfb.detail" }, 1,
+                new HashSet<string> { "www.stats.gov.cn" }));
+            builder.Services.AddSingleton<INodeDirectory>(nodes);
+            builder.Services.AddSingleton<INodeDispatcher>(new TestSupport.FakeNodeDispatcher());
+            return builder.Build();
+        }
+        await using var a = BuildIndependentAdmin();
+        await using var b = BuildIndependentAdmin();
+        var left = a.Services.GetRequiredService<SchedulerLoop>();
+        var right = b.Services.GetRequiredService<SchedulerLoop>();
+        // 第三个管理端只在任务结束后参与竞争，排除非终态检查和竞争后缓存刷新的影响。
+        await using var delayed = BuildIndependentAdmin();
+        var stale = delayed.Services.GetRequiredService<SchedulerLoop>();
+        await Task.WhenAll(left.ScanAsync(ct), right.ScanAsync(ct), stale.ScanAsync(ct));
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO channel_category(name,path) VALUES ('调度','guard');
+            INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter,schedule)
+            VALUES (1,'调度','stats.zxfb.list','stats.zxfb.detail','{"enabled":true,"interval_seconds":600}');
+            """, db);
+        await command.ExecuteNonQueryAsync(ct);
+        command.CommandText = "SELECT count(*) FROM sys_task WHERE task_detail->>'channel_id'='1'";
+        await left.ScanAsync(ct);
+        await left.ScanAsync(ct);
+        Assert.AreEqual(1L, await command.ExecuteScalarAsync(ct));
+        await right.ScanAsync(ct);
+        Assert.AreEqual(1L, await command.ExecuteScalarAsync(ct));
+
+        // 任务快速完成后仍要保护同一周期，不能只看非终态映射。
+        async Task FinishAsync()
+        {
+            await using var finish = new NpgsqlCommand("UPDATE sys_task SET status='success' WHERE status='pushed'", db);
+            await finish.ExecuteNonQueryAsync(ct);
+        }
+        await FinishAsync();
+        await stale.ScanAsync(ct);
+        Assert.AreEqual(1L, await command.ExecuteScalarAsync(ct));
+        await right.ScanAsync(ct);
+        Assert.AreEqual(1L, await command.ExecuteScalarAsync(ct));
+        var manual = await right.RunChannelAsync(1, ct);
+        Assert.IsNotNull(manual.TaskId);
+        Assert.IsNull((await left.RunChannelAsync(1, ct)).TaskId);
+        await FinishAsync();
+        await left.ScanAsync(ct);
+        Assert.AreEqual(2L, await command.ExecuteScalarAsync(ct));
+        // 两个管理端对已到期的日历计划并发建单，锁后的新快照只能放行一次。
+        // 选取 UTC 两小时前的整点，避免测试跨分或跨日时恰好进入下一次调度。
+        await using var reset = new NpgsqlCommand("""
+            UPDATE sys_task SET create_time=now()-interval '4 hours';
+            UPDATE sys_channel_schedule SET last_run_at=now()-interval '4 hours';
+            UPDATE channel SET schedule=jsonb_build_object('enabled',true,'timezone','UTC',
+                'cron',to_char((now()-interval '2 hours') AT TIME ZONE 'UTC','"0 "FMHH24" * * *"')),
+                update_time=now()-interval '4 hours';
+            """, db);
+        await reset.ExecuteNonQueryAsync(ct);
+        await using var c = BuildIndependentAdmin();
+        await using var d = BuildIndependentAdmin();
+        await Task.WhenAll(c.Services.GetRequiredService<SchedulerLoop>().ScanAsync(ct),
+            d.Services.GetRequiredService<SchedulerLoop>().ScanAsync(ct));
+        Assert.AreEqual(3L, await command.ExecuteScalarAsync(ct));
+        command.CommandText = "SELECT count(*) FROM sys_task WHERE status='pushed'";
+        Assert.AreEqual(1L, await command.ExecuteScalarAsync(ct));
     });
 
     // 禁用调度循环，测试只观察显式写入的快照。销毁 Web 宿主后再回收本次创建的 schema。

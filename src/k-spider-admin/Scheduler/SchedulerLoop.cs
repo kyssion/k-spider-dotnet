@@ -168,7 +168,7 @@ public sealed class SchedulerLoop(
             TaskPlan plan;
             try
             {
-                plan = planner.CreateListRound(channel);
+                plan = planner.CreateListRound(channel) with { Scheduled = schedule is not null };
             }
             catch (Exception ex) when (ex is JsonException or FormatException)
             {
@@ -194,7 +194,9 @@ public sealed class SchedulerLoop(
             catch (ChannelUnavailableException)
             {
                 AdminLog.SchedulerSkipped(logger, channel.Id, "channel_unavailable");
-                return (null, null, "渠道已变化，请刷新后重试");
+                // 另一管理端可能已推进进度。下次进入时先恢复缓存，避免反复用旧时间竞争。
+                _uncertain[channel.Id] = 0;
+                return (null, null, "渠道状态或调度进度已变化，或已有未结束任务，请刷新后核对");
             }
             catch (KDbException error) when (error.MayHaveCommitted)
             {

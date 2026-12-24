@@ -7,7 +7,11 @@ namespace KSpider.Crawler.Repository;
 /// <summary>目录同步失败属于存储故障，不消耗采集重试次数。</summary>
 /// <param name="message">不含连接参数的错误说明。</param>
 /// <param name="innerException">底层错误，仅供内部诊断。</param>
-public sealed class KDbException(string message, Exception innerException) : Exception(message, innerException);
+public sealed class KDbException(string message, Exception innerException) : Exception(message, innerException)
+{
+    /// <summary>只有提交前发生错误且回滚已确认，才能把写入失败归到某一页。</summary>
+    internal bool RolledBack { get; init; }
+}
 
 /// <summary>单次发布已验证的代码清单，返回实际新增或更新的条数。</summary>
 public interface IAdapterCatalog

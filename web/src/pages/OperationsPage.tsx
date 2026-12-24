@@ -16,6 +16,16 @@ import { Badge } from '../components/ui/Badge'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { ErrorState } from '../components/feedback/ErrorState'
 
+// 旧报告按原有页码和完成标记展示，未知提交需要先核对入库结果。
+const listStopLabels = {
+  completed: '列表完成',
+  scan_limit: '扫描触顶',
+  read_error: '读取失败',
+  parse_error: '解析失败',
+  write_error: '写入已回滚',
+  unknown: '写入结果待核对',
+}
+
 /** 监控与作业独立刷新，单侧异常仍可使用另一侧排查。 */
 export default function OperationsPage() {
   const query = useOperations()
@@ -326,7 +336,12 @@ export default function OperationsPage() {
                         <p>
                           本次已完成 {c.completedPages} 页 ·{' '}
                           {typeof c.failedPage === 'number' ? (
-                            <Badge tone="warning">第 {c.failedPage} 页失败</Badge>
+                            <Badge tone="warning">
+                              第 {c.failedPage} 页
+                              {c.listStopReason ? listStopLabels[c.listStopReason] : '失败'}
+                            </Badge>
+                          ) : c.listStopReason ? (
+                            listStopLabels[c.listStopReason]
                           ) : c.listComplete ? (
                             '列表完成'
                           ) : (

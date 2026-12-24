@@ -28,6 +28,12 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 33 | 超大限流响应丢失等待期限。429 要求等待 1200 秒，响应体超过 8 MiB 后仅记录 60 秒 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 OversizedRateLimitPreservesHeadersAcrossNodes 核对另一节点的请求次数与期限 |
+| 34 | 已识别的验证页未进入共享冷却。三个网关顺序读取同一 200 验证页，发送三次且共享冷却为零 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 ChallengePublishesCooldownBeforeNextNode 核对三次派发仅首次发送详情请求 |
+| 35 | 历史冷却主机占住队首。三轮后待办增至四条，健康主机详情请求为零 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 ColdHistoryYieldsWithoutLosingPosition 分别构造 1 条和 40 条积压，核对其他主机产出和到期回填 |
+| 36 | 重复中间页被当作终页。三页规则只请求两页，第三页另有 50 个新键 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 DuplicateMiddlePageAndRejectedWriteHaveDistinctReports 核对完整三页的去重与写入计数 |
+| 37 | 存储拒写缺少失败页。第二页约束拒写后保留首页，failed_page 缺失 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 DuplicateMiddlePageAndRejectedWriteHaveDistinctReports 核对回滚原因、失败页与已提交结果 |
+| 38 | 管理端重叠建单。两个调度器初始化后先后扫描，得到两个 pushed 任务 | [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 中 OverlappingAdminsRespectTaskAndProgress 覆盖短任务、手动触发和并发调度 |
 | 30 | 详情首行持续拒写，重派两次后仍有 6 条资源、0 条详情 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 DetailRejectionYieldsAndPausesPerInput 验证后续条目提交、暂停和恢复 |
 | 31 | 新浪登记响应首页有 50 个不同链接，第二页 503 后未保存任何资源 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 FailedPagePreservesSavedLinksAcrossRedispatch 验证滚动前已保存链接可在重派后补齐 |
 | 32 | 详情返回 429 后换节点提前请求，冷却期内未发出的请求消耗内容重试次数 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 SharedCooldownDoesNotChargeUnsentDetails 核对请求次数与失败归属 |

@@ -97,7 +97,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             r.GetInt64(16), r.GetInt64(17), IsStale(GetNullableString(r, 7), summary.Now, GetDateTime(r, 18), staleHours),
             r.IsDBNull(19) ? null : r.GetInt64(19), r.GetInt64(20), r.GetInt64(21), r.GetInt64(22), r.GetInt64(23), r.GetInt64(24),
             r.GetInt64(25), r.GetBoolean(26), r.GetInt64(27), r.IsDBNull(28) ? null : GetDateTime(r, 28),
-            GetNullableInt32(r, 29), GetNullableInt32(r, 30), r.IsDBNull(31) ? null : r.GetBoolean(31)), """
+            GetNullableInt32(r, 29), GetNullableInt32(r, 30), r.IsDBNull(31) ? null : r.GetBoolean(31), GetNullableString(r, 32)), """
             WITH recent AS (
                 SELECT id,task_detail->>'channel_id' AS channel_id,status,create_time,update_time,
                     row_number() OVER(PARTITION BY task_detail->>'channel_id' ORDER BY create_time DESC,id DESC) AS rn
@@ -113,7 +113,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             ), ranked_reports AS (
                 SELECT task_detail->>'channel_id' AS channel_id,id,extra,
                     row_number() OVER(PARTITION BY task_detail->>'channel_id' ORDER BY create_time DESC,id DESC) AS rn
-                FROM sys_task WHERE (extra ? 'discovered' OR extra ? 'failed_page') AND task_type='channel_round'
+                FROM sys_task WHERE (extra ? 'discovered' OR extra ? 'failed_page' OR extra ? 'list_stop_reason') AND task_type='channel_round'
             ), reports AS (
                 -- 首次未触顶的报告截断连续次数。旧报告没有标志，不能算作触顶。
                 SELECT channel_id,id,extra,rn,coalesce(
@@ -152,7 +152,9 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 coalesce(b.extra->>'scan_capped'='true',false),coalesce(b.streak,0),f.oldest_pending,
                 CASE WHEN b.extra->>'completed_pages' ~ '^[0-9]{1,9}$' THEN (b.extra->>'completed_pages')::int END,
                 CASE WHEN b.extra->>'failed_page' ~ '^[0-9]{1,9}$' THEN (b.extra->>'failed_page')::int END,
-                CASE WHEN jsonb_typeof(b.extra->'list_complete')='boolean' THEN (b.extra->>'list_complete')::boolean END
+                CASE WHEN jsonb_typeof(b.extra->'list_complete')='boolean' THEN (b.extra->>'list_complete')::boolean END,
+                CASE WHEN b.extra->>'list_stop_reason' IN ('completed','scan_limit','read_error','parse_error','write_error','unknown')
+                    THEN b.extra->>'list_stop_reason' END
             FROM channel c LEFT JOIN freshness f ON f.channel_id=c.id LEFT JOIN expiry e ON e.channel_id=c.id
             LEFT JOIN success s ON s.channel_id=c.id LEFT JOIN rounds r ON r.channel_id=c.id::text
             LEFT JOIN sys_channel_schedule l ON l.channel_id=c.id

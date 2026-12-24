@@ -19,7 +19,7 @@ namespace KSpider.Crawler.Tests;
 /// <summary>真实 PostgreSQL + 仓库响应，避免测试依赖实时站点或污染用户渠道。</summary>
 [TestClass]
 [TestCategory("Live")]
-public sealed class RoundLiveTests : IAsyncDisposable
+public sealed partial class RoundLiveTests : IAsyncDisposable
 {
     private readonly string _schema = $"m3_{Guid.NewGuid():N}";
     private readonly CancellationToken _ct = CancellationToken.None;
@@ -269,7 +269,7 @@ public sealed class RoundLiveTests : IAsyncDisposable
         Assert.AreEqual(3L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
         Assert.AreEqual(1L, await ScalarAsync<long>("SELECT source_id FROM data_detail"));
         Assert.IsTrue(await ScalarAsync<bool>("""
-            SELECT extra @> '{"completed_pages":1,"failed_page":2,"list_complete":false,"listed":3}' FROM sys_task
+            SELECT extra @> '{"completed_pages":1,"failed_page":2,"list_complete":false,"listed":3,"list_stop_reason":"read_error"}' FROM sys_task
             """));
         await ExecuteAsync("""
             UPDATE sys_task SET status='pushed',extra=extra || '{"dispatch_token":"next"}';
@@ -280,6 +280,7 @@ public sealed class RoundLiveTests : IAsyncDisposable
         var replacement = task with { Token = "next" };
         Assert.IsTrue(await _store.ClaimAsync(replacement, _ct));
         await Assert.ThrowsExactlyAsync<DispatchLostException>(() => _store.RecordFailedPageAsync(task, 1, _ct));
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT NOT (extra ? 'list_stop_reason') FROM sys_task"));
         using var second = new HttpGateway(client, TimeProvider.System, domains);
         await new RoundEngine(new ChannelBindings(_registry), second, new RoundRepository(_connectionString)).RunAsync(replacement, _ct);
         Assert.AreEqual(rule.Page(1), requests[0]);

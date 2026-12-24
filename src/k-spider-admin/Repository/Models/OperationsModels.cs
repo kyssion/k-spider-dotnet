@@ -18,7 +18,7 @@ internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? Last
     long PendingDetails, long BlockedDetails, bool NoNewData, long? ReportTaskId, long Discovered, long UniqueLinks,
     long Listed, long Added, long Updated,
     long Unlisted, bool ScanCapped, long DiscoveryLimitStreak, DateTime? OldestPendingAt,
-    int? CompletedPages, int? FailedPage, bool? ListComplete);
+    int? CompletedPages, int? FailedPage, bool? ListComplete, string? ListStopReason);
 
 /// <summary>恢复编号仅对当前资源输入有效，不暴露原始字节和地址。</summary>
 internal sealed record DetailFaultView(long Id, long SourceId, long ChannelId, int Attempts, string LastError,

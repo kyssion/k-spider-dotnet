@@ -31,7 +31,7 @@ internal sealed partial class RoundRepository(string connectionString)
             await using var db = new DataConnection(_options);
             return await action(db);
         }
-        catch (Exception ex) when (ex is not (DispatchLostException or OperationCanceledException))
+        catch (Exception ex) when (ex is not (DispatchLostException or OperationCanceledException or KDbException))
         {
             throw new KDbException("渠道轮次数据库操作失败", ex);
         }
@@ -40,7 +40,7 @@ internal sealed partial class RoundRepository(string connectionString)
     /// <summary>下行流可能先于 admin 的 pushed 更新到达。只对同一代的 pushing 短暂等待。</summary>
     internal async Task<bool> ClaimAsync(Dispatch task, CancellationToken ct)
     {
-        const string claim = "UPDATE sys_task SET status='running',extra=extra-'completed_pages'-'failed_page'-'list_complete',update_time=now() WHERE " + Owner + " AND status='pushed'";
+        const string claim = "UPDATE sys_task SET status='running',extra=extra-'completed_pages'-'failed_page'-'list_complete'-'list_stop_reason',update_time=now() WHERE " + Owner + " AND status='pushed'";
         const string state = "SELECT status FROM sys_task WHERE " + Owner;
         for (var attempt = 0; attempt < 50; attempt++)
         {
@@ -112,6 +112,7 @@ internal sealed partial class RoundRepository(string connectionString)
         ExecuteAsync(async db =>
         {
             await using var transaction = await db.BeginTransactionAsync(ct);
+            var committing = false;
             try
             {
                 const string touch = "UPDATE sys_task SET update_time=now() WHERE " + Owner + " AND status='running'";
@@ -120,12 +121,17 @@ internal sealed partial class RoundRepository(string connectionString)
                     throw new DispatchLostException();
                 }
                 var result = await write(db);
+                committing = true;
                 await transaction.CommitAsync(ct);
                 return result;
             }
-            catch
+            catch (Exception ex)
             {
                 await transaction.RollbackAsync(CancellationToken.None);
+                if (!committing && ex is not (DispatchLostException or OperationCanceledException))
+                {
+                    throw new KDbException("渠道批次已回滚", ex) { RolledBack = true };
+                }
                 throw;
             }
         }, ct);

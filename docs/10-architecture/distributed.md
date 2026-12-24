@@ -82,19 +82,19 @@ WHERE id=@task
 
 ### 派发
 
-admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任务执行配置」选节点→ 落 `sys_task`（`pushing` + 新 token）→ 流上 `task_dispatch` → 成功置 `pushed`，失败置 `push_failed`。同一渠道同一时刻只派发一个任务（admin 内存互斥 + 重启后从非终态恢复互斥映射）；同源站跨渠道的 QPS 叠加由 crawler 的 host 级限流兜底。
-
-调度首次建单在同一条 SQL 中锁定并复核渠道仍为 active，防止配置删除、退役或暂停成功后按旧快照建单。已建任务的处理规则不变。
+admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任务执行配置」选节点 → 落 `sys_task`（`pushing` + 新 token）→ 流上 `task_dispatch` → 成功置 `pushed`，失败置 `push_failed`。同一渠道同一时刻只派发一个任务（建单复核见本文「调度进度」）；同源站跨渠道的 QPS 叠加由 crawler 的 host 级限流兜底。
 
 ### 调度进度
 
 按 [0024-scheduling-recovery.md](../20-adr/0024-scheduling-recovery.md)，`sys_channel_schedule` 每个渠道一行，记录最近建单的数据库时间，随建单在同一语句中单调推进。取消、重试、终态清理均不回退。删除渠道才移除对应进度。升级时从可识别的现存任务回填，启动时兼读历史并取较新时间。升级前已清除的历史无法还原，切换前先核对长周期渠道。
 
+依据 [0033-crawl-continuity.md](../20-adr/0033-crawl-continuity.md)，进程内互斥和启动恢复仅作预检。首次建单在 PostgreSQL 读已提交事务中锁定渠道行，复核启用状态和配置版本。取得锁后用新语句检查同渠道非终态任务。自动建单还以最新持久进度和数据库时间复核原间隔或日历计划，防止其他管理端的任务已结束而本地缓存落后。手动建单免周期检查，仍互斥并推进同一进度。提交后才下行。重派不新建任务。继续用 task_detail 的渠道号，不增加列。保护范围为同库同 schema 的建单，节点目录、探测与取消路由仍在各自进程内。
+
 `sys_article_job` 存储批次进度、跳过数、连续存储故障次数、失败详情及输入时间、脱敏错误与下次重试时间，属于独立加工进程，生命周期见 [process.md](process.md)「周期与重放作业」，不参与采集互斥或节点重派。
 
 ### 时间基准
 
-[0020-database-clock.md](../20-adr/0020-database-clock.md) 规定渠道到期判断、无活动超时和终态任务及离线节点的保留期以 PostgreSQL 当前时间为准。每轮读取一次，清理批次共用截止时间。调度启动恢复和运行中建单都取任务实际创建时间。读取失败时不得回退到宿主机时间。进程内心跳与探测间隔仍由本地计时。
+[0020-database-clock.md](../20-adr/0020-database-clock.md) 规定渠道到期判断、无活动超时和终态任务及离线节点的保留期以 PostgreSQL 当前时间为准。扫描预检每轮读取一次，建单在取得渠道锁后重新取时，清理批次共用截止时间。调度启动恢复和运行中建单都取任务实际创建时间。读取失败时不得回退到宿主机时间。进程内心跳与探测间隔仍由本地计时。
 
 ### 对账
 
@@ -190,7 +190,7 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 sys_host_cooldown 以小写主机名为键，同库节点使用数据库时间。仅在请求前后执行短语句，按令牌占用主机，失联占用最多保留 60 秒。主机错误至少等待一分钟，Retry-After 的日期或秒数更长时取更晚期限。历史详情与列表经过同一检查。只记录脱敏原因，不保存 URL 或凭据。
 
-sys_task.extra 的 completed_pages、failed_page 和 list_complete 描述最新派发的追新列表进度，接单时重置，已提交页面与产出同事务推进。部分结果不能代表未扫描的数量。
+sys_task.extra 的 completed_pages、failed_page、list_complete 和 list_stop_reason 描述最新派发的追新列表进度，接单时重置，已提交页面与产出同事务推进。部分结果不能代表未扫描的数量。
 
 ## 配置
 
@@ -208,7 +208,6 @@ sys_task.extra 的 completed_pages、failed_page 和 list_complete 描述最新�
 
 | 事项 | 说明 |
 |---|---|
-| 同渠道互斥持久化 | `channel_id` 在 `task_detail` JSONB 中；恢复映射需解析 JSONB，是否提升为独立列并加索引（实现时定） |
 | 生产环境对账参数 | 根据实测负载调优，默认值见 [admin.md](admin.md)「配置」 |
 
 ## 相关文档

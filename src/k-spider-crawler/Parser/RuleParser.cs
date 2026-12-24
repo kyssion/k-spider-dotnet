@@ -53,7 +53,7 @@ internal class HtmlRuleParser : RuleParser
             if (title is "请输入验证码" or "手机验证" or "访问受限" or "安全验证" or "Just a moment..." ||
                 document.DocumentNode.SelectSingleNode("//meta[@name='aliyun_waf_aa']|//script[contains(@src,'/cdn-cgi/challenge-platform/')]") != null)
             {
-                throw SourceFailure.Reject("来源返回验证或访问限制页面");
+                throw SourceFailure.Restricted("来源返回验证或访问限制页面");
             }
             return document.DocumentNode;
         }
@@ -194,7 +194,7 @@ internal sealed class JsonRuleParser : RuleParser
         if (page.Host == "feed.mix.sina.com.cn" && At(doc.RootElement, "$.result.status.code") is var code &&
             (code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out var status) || status != 0))
         {
-            throw SourceFailure.Reject("新浪列表业务状态异常");
+            throw SourceFailure.Restricted("新浪列表业务状态异常");
         }
         var array = At(doc.RootElement, rule.ItemPath);
         if (array.ValueKind != JsonValueKind.Array)

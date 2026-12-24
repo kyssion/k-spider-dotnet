@@ -38,7 +38,11 @@ public sealed record SysTaskInsert(
     string Status,
     string ExtraJson,
     long? RequiredChannelId = null,
-    DateTime? RequiredChannelUpdateTime = null);
+    DateTime? RequiredChannelUpdateTime = null)
+{
+    /// <summary>自动建单须复核计划，手动建单只复核渠道与在途任务。</summary>
+    internal bool Scheduled { get; init; }
+}
 
 /// <summary>
 ///     任务查询条件。

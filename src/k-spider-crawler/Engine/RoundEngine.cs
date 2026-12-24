@@ -41,26 +41,32 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     {
         var task = round.Dispatch;
         ExceptionDispatchInfo? listFailure = null;
-        string? blockedHost = null;
-        if (round.Crawl is { } rule)
+        // 只在本次派发内避让不可用主机，跨轮仍由数据库许可判定等待期限。
+        var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ExceptionDispatchInfo? hostFailure = null;
+        string? listHost = null;
+        try
         {
-            try
+            if (round.Crawl is { } rule)
             {
+                listHost = rule.Page(1).Host;
                 await DiscoverAsync(round, rule, ct);
             }
-            catch (Exception ex) when (round.Mode == "skip" && ex is HttpRequestException or InvalidDataException)
+            else
             {
-                // 列表失败仍可补齐其他主机的合规待办，不能以成功回填遮蔽列表中断。
-                listFailure = ExceptionDispatchInfo.Capture(ex);
-                blockedHost = rule.Page(1).Host;
+                var (list, parser) = bindings.List(round);
+                listHost = list.Address.Host;
+                IReadOnlyList<Listing> items = [];
+                await gateway.GetAsync(list.Address, ct, store: repository, inspect: page => items = parser.ReadList(page));
+                ct.ThrowIfCancellationRequested();
+                await repository.SaveListAsync(round, list.KeyPrefix, items, ct);
             }
         }
-        else
+        catch (Exception ex) when (round.Mode == "skip" && listHost is not null && ex is HttpRequestException or InvalidDataException)
         {
-            var (list, parser) = bindings.List(round);
-            var page = await gateway.GetAsync(list.Address, ct, store: repository);
-            ct.ThrowIfCancellationRequested();
-            await repository.SaveListAsync(round, list.KeyPrefix, parser.ReadList(page), ct);
+            // 内置列表和规则列表切换后都可能遗留异域待办，成功回填不能遮蔽本次列表中断。
+            listFailure = ExceptionDispatchInfo.Capture(ex);
+            blocked.Add(listHost);
         }
 
         // 存量待办也参与回填，避免列表滚动后丢失上轮中断的资源。
@@ -73,7 +79,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         for (var index = 0; index < round.Limit && deferred < 32;)
         {
             ct.ThrowIfCancellationRequested();
-            var source = await repository.TakeAsync(round, ct, after, hosts, bindings.Codes);
+            var source = await repository.TakeAsync(round, ct, after, hosts, bindings.Codes, [.. blocked]);
             if (source is null)
             {
                 break;
@@ -90,7 +96,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             index++;
             try
             {
-                var (address, raw) = await FetchDetailAsync(source, blockedHost, ct);
+                var (address, raw) = await FetchDetailAsync(source, blocked, ct);
                 if (!await repository.SaveDetailAsync(task, source, address, raw, ct))
                 {
                     isolated = true;
@@ -99,10 +105,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             catch (HttpRequestException ex) when (SourceFailure.WasDeferred(ex))
             {
                 await repository.ReturnPendingAsync(task, source, ct);
-                if (listFailure is null)
-                {
-                    throw;
-                }
+                hostFailure ??= ExceptionDispatchInfo.Capture(ex);
                 index--;
                 deferred++;
             }
@@ -126,12 +129,13 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             }
             catch (HttpRequestException ex)
             {
-                // 主机级错误需要立即停止，不为同批未发出的请求记失败。
+                // 本次请求已经发送，只计罚本条。后续仍可推进其他主机，批末保留原始失败原因。
                 await repository.FailAsync(task, source, Describe(ex), ct);
-                throw;
+                hostFailure ??= ExceptionDispatchInfo.Capture(ex);
             }
         }
         listFailure?.Throw();
+        hostFailure?.Throw();
         if (isolated)
         {
             throw new DetailWriteException();
@@ -158,10 +162,12 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         for (var number = 1; number <= rule.MaxPages; number++)
         {
             var page = rule.Page(number);
-            var before = seen.Count;
-            try
+            var before = discovered;
+            var parsing = false;
+            // 在网关许可内完成惰性枚举，限制页和异常业务状态必须先公布冷却再允许其他节点请求。
+            void InspectPage(byte[] raw)
             {
-                var raw = await gateway.GetAsync(page, ct, rule, repository);
+                parsing = true;
                 bytes += raw.Length;
                 if (bytes > 32 * 1024 * 1024)
                 {
@@ -192,19 +198,33 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
                     throw new InvalidDataException("列表未发现允许的资源");
                 }
             }
+            try
+            {
+                await gateway.GetAsync(page, ct, rule, repository, InspectPage);
+            }
             catch (Exception ex) when (skip && ex is HttpRequestException or InvalidDataException)
             {
-                await repository.RecordFailedPageAsync(round.Dispatch, number, ct);
+                await repository.RecordFailedPageAsync(round.Dispatch, number, ct, parsing ? "parse_error" : "read_error");
                 throw;
             }
 
             var capped = seen.Count == ChannelRound.ScanLimit;
-            var complete = number == rule.MaxPages || seen.Count == before || capped;
+            // 全部重复的页面仍有合规条目，不能据此推断后续为空。
+            var complete = number == rule.MaxPages || discovered == before || capped;
             if (skip)
             {
                 // 名额耗尽后仍核对后页未保存的新键，数据库已有行和跨页重复项不占名额。
-                remaining -= await repository.SaveListAsync(round, prefix, rows, ct, discovered,
-                    new PageProgress(number, remaining, capped, complete));
+                try
+                {
+                    remaining -= await repository.SaveListAsync(round, prefix, rows, ct, discovered,
+                        new PageProgress(number, remaining, capped, complete));
+                }
+                catch (KDbException ex) when (!ct.IsCancellationRequested)
+                {
+                    // 用新事务复核当前代次及已提交页。提交结果不明确时不猜测失败位置，也不重复提交该页。
+                    await repository.RecordFailedPageAsync(round.Dispatch, number, ct, ex.RolledBack ? "write_error" : "unknown");
+                    throw;
+                }
                 rows.Clear();
                 discovered = 0;
             }
@@ -227,35 +247,47 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         internal string Host { get; } = host;
     }
 
-    private Task<byte[]> FetchAllowedAsync(Uri address, string? blockedHost, CancellationToken ct, CrawlRule? rule = null)
+    /// <summary>SQL 避让只是队列优化，最终仍须按实际解析的地址执行许可与节点能力检查。</summary>
+    private async Task<byte[]> FetchAllowedAsync(Uri address, HashSet<string> blocked, Action<byte[]> inspect,
+        CancellationToken ct, CrawlRule? rule = null)
     {
-        if (address.Host.Equals(blockedHost, StringComparison.OrdinalIgnoreCase))
+        if (blocked.Contains(address.Host))
         {
-            throw SourceFailure.Defer("本轮列表主机不可用");
+            throw SourceFailure.Defer("本轮主机不可用");
         }
-        return gateway.Hosts.Contains(address.Host)
-            ? gateway.GetAsync(address, ct, rule, repository) : throw new MissingHostException(address.Host);
+        if (!gateway.Hosts.Contains(address.Host))
+        {
+            throw new MissingHostException(address.Host);
+        }
+        try
+        {
+            return await gateway.GetAsync(address, ct, rule, repository, inspect);
+        }
+        catch (HttpRequestException)
+        {
+            blocked.Add(address.Host);
+            throw;
+        }
     }
 
     /// <summary>重试时按发现页和资源快照解析，保留之前的详情格式及目标域名限制。</summary>
-    private async Task<(Uri Address, byte[] Raw)> FetchDetailAsync(Resource source, string? blockedHost, CancellationToken ct)
+    private async Task<(Uri Address, byte[] Raw)> FetchDetailAsync(Resource source, HashSet<string> blocked, CancellationToken ct)
     {
         if (source.RuleJson is null)
         {
             var (detail, validator) = bindings.Detail(source.Detail);
             var target = detail.GetAddress(source.Raw);
-            var body = await FetchAllowedAsync(target, blockedHost, ct);
+            var body = await FetchAllowedAsync(target, blocked, validator.ValidateDetail, ct);
             ct.ThrowIfCancellationRequested();
-            validator.ValidateDetail(body);
             return (target, body);
         }
         var rule = JsonSerializer.Deserialize<CrawlRule>(source.RuleJson, ChannelExecution.Json)
             ?? throw new InvalidOperationException("资源规则无效");
         new ChannelExecution(ChannelExecution.CurrentVersion, source.Source, source.Detail, source.Mode, rule).Validate();
         var address = bindings.Rules(source.Source).Resolve(source.Raw, rule);
-        var raw = await FetchAllowedAsync(address, blockedHost, ct, rule);
+        var raw = await FetchAllowedAsync(address, blocked, bytes =>
+            bindings.Rules(source.Detail).Validate(bytes, rule.DetailPath), ct, rule);
         ct.ThrowIfCancellationRequested();
-        bindings.Rules(source.Detail).Validate(raw, rule.DetailPath);
         return (address, raw);
     }
 

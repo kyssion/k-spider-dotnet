@@ -37,7 +37,7 @@ k-spider-admin/
 - `Hosting` 依赖所有模块；`Common` 不依赖业务模块。
 - `Scheduler`、`Reconciliation`、`Grpc` 通过 `Tasks/Abstractions` 访问节点与探测能力，对账还复用调度模块的选点与渠道互斥。
 - API 只调用 `Tasks`、`Scheduler` 与查询服务；所有数据库访问收敛在 `Repository`。
-- 后台循环和仓储按单例注册，数据库连接按操作创建。调度缓存、互斥映射和在线连接保留在进程内。
+- 后台循环和仓储按单例注册，数据库连接按操作创建。调度缓存、互斥映射和在线连接保留在进程内。跨进程建单复核见 [distributed.md](distributed.md)「调度进度」。
 - 任务状态迁移只允许经过 `Tasks/AdminTaskService`；端点、对账与 gRPC 不直接拼状态更新。
 
 节点连接注册表是**在线判定事实源**，`sys_node` 是镜像；`sys_task` 是任务状态事实源。节点直写 `running` /
@@ -139,7 +139,7 @@ GET /api/operations 补充 incrementalFaults（当前增量拒写数）。各渠
 
 报告任务增加 unlisted（skip 受保存预算限制而未写入的新键数，排除已知键）、scanCapped（扫描达到一万条去重上限）。以最近有报告的任务倒序计算 discoveryLimitStreak，skip 新键数达到当轮保存上限即记一次，未触顶或旧报告中断连续计数，历史清理后仅统计保留部分。oldestPendingAt 为尚未成功资源的最早待办起点，含退避和能力等待，清空后为 null。未保存或扫描触顶提示立即核对，连续触顶达 FailureThreshold 时提示检查保存预算与采集间隔。触顶不等于实际丢失。
 
-GET /api/operations 增加 detailFaults（当前详情拒写总数）和渠道最近报告的 completedPages、failedPage、listComplete。首屏失败也生成报告。completedPages 为本次派发已提交的页数，failedPage 为中断页码，listComplete 表示本次列表扫描是否按规则结束。没有页进度的任务这三项均为空。页数不代表已保存链接数，任务累计口径见 [distributed.md](distributed.md)「采集故障与主机冷却」。
+GET /api/operations 增加 detailFaults（当前详情拒写总数）和渠道最近报告的 completedPages、failedPage、listComplete。首屏失败也生成报告。completedPages 为本次派发已提交的页数，failedPage 为中断页码，listComplete 表示本次列表扫描是否按规则结束。没有页进度的任务这三项均为空。listStopReason 兼容旧报告，缺省为 null。completed 表示达到规则终点，scan_limit 表示达到扫描上限，read_error、parse_error、write_error 分别表示读取失败、解析拒绝和确认回滚的写入失败。unknown 表示写入结果未经确认，不推断失败页。新报告仅 completed 时 listComplete 为真。页数不代表已保存链接数，任务累计口径见 [distributed.md](distributed.md)「采集故障与主机冷却」。
 
 GET /api/detail-faults 按操作编号升序返回当前版本的详情拒写，after 缺省 0，每次最多 100 条。字段为 id、sourceId、channelId、attempts、lastError、nextAttemptAt、updatedAt。nextAttemptAt 为空表示暂停。POST /api/detail-faults/{id}/resume 仅恢复当前暂停版本，成功 204，参数错误 400，过期、已恢复或未暂停返回 409。恢复后由后续采集回填，不直接触发请求。
 
@@ -179,7 +179,6 @@ GET /api/article-faults 按编号升序，after 为上一页末编号，缺省 0
 
 ## 待确认事项
 
-- 同渠道互斥持久化：继续解析 `task_detail` JSONB，还是把 `channel_id` 提升为独立列并加索引；
 - 生产主机与网络拓扑。进程管理见 [dev-workflow.md](../30-guides/dev-workflow.md)「Linux 托管与版本回滚」。
 
 ## 相关文档

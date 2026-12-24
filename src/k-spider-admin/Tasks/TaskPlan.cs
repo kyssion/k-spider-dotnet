@@ -11,6 +11,9 @@ namespace KSpider.Admin.Tasks;
 /// <param name="ChannelUpdatedAt">仅首次建单复核，重派不重新读取渠道。</param>
 public sealed record TaskPlan(long ChannelId, string TaskType, TaskDetail Detail, DateTime? ChannelUpdatedAt = null)
 {
+    /// <summary>仅用于管理端建单锁内复核周期，不随执行快照派发。</summary>
+    internal bool Scheduled { get; init; }
+
     /// <summary>
     ///     把任务包内容序列化为 JSONB 字符串。
     /// </summary>

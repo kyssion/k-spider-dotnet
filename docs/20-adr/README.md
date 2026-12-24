@@ -91,7 +91,6 @@ ADR 就是为了把「权衡过程」固化下来。
 | `channel.extra` 键表 | [crawler.md](../10-architecture/crawler.md) |
 | crawler 抓取配置键 | [crawler.md](../10-architecture/crawler.md) |
 | 反爬策略细节 | [crawler.md](../10-architecture/crawler.md) |
-| 同渠道互斥持久化 | [distributed.md](../10-architecture/distributed.md) |
 | 生产环境对账参数 | [distributed.md](../10-architecture/distributed.md) |
 | 认证账号 PATCH 端点拆分 | [auth.md](../10-architecture/auth.md) |
 | 权限模型 | [auth.md](../10-architecture/auth.md) |
@@ -144,6 +143,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0030-release-gates.md](0030-release-gates.md) | 联网审计与主分支发布演练 | 已确认 |
 | [0031-discovery-queue.md](0031-discovery-queue.md) | 分离列表保存和详情回填预算 | 已确认 |
 | [0032-crawl-recovery.md](0032-crawl-recovery.md) | 持续采集故障恢复 | 已确认 |
+| [0033-crawl-continuity.md](0033-crawl-continuity.md) | 采集连续性与重叠建单 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

@@ -89,6 +89,8 @@
 
 使用 [dev-workflow.md](dev-workflow.md)「常用命令」中的 crawler 联调命令。专用库须初始化业务表并允许创建 schema。目录测试清理自建编码，渠道轮次测试在随机 schema 加载基线并于测试结束时删除。发现保存、积压回填和扫描边界用例见 [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md)。HTTP 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 已登记的同篇列表和发布稿响应，外站联调另见 [getting-started.md](getting-started.md)「采集国家统计局最新发布」。
 
+[0020-crawl-continuity.md](../40-specs/0020-crawl-continuity.md) 的复现涉及两个测试项目。分别运行 crawler 与 admin 的 PostgreSQL Live 用例，浏览器展示另由离线 Playwright 覆盖。HTTP 状态和超限响应由本地处理器注入，约束与延迟触发器只建在测试专用 schema 中。无需访问新闻外站。
+
 ### process PostgreSQL Live
 
 [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 在随机 schema 中依次加载业务和系统基线，验证晚提交、版本变化、退避、跨进程重放恢复、并发取单、拒写隔离、暂停与批内回滚。使用具备建 schema 权限的独立库，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。

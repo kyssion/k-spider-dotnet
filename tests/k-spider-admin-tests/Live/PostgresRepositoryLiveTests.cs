@@ -330,8 +330,20 @@ public sealed class PostgresRepositoryLiveTests
             Assert.IsTrue(await channels.UpdateStatusAsync(channel.Value, "paused", ct));
             Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "paused", ct, manual: true));
             Assert.IsTrue(await channels.UpdateStatusAsync(channel.Value, "active", ct));
-            var other = await tasks.InsertAsync(insert with { Status = "running" }, ct);
-            ids.Add(other.Id);
+            await Assert.ThrowsExactlyAsync<ChannelUnavailableException>(() =>
+                tasks.InsertAsync(insert with { Status = "running" }, ct));
+            // 新版禁止重复建单。直接模拟升级前已存在的冲突，重派仍须保护同渠道在途任务。
+            await using var legacy = new NpgsqlConnection(connectionString);
+            await legacy.OpenAsync(ct);
+            await using var seed = new NpgsqlCommand("""
+                INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+                SELECT node_id,task_type,task_detail,'running',extra FROM sys_task WHERE id=@failed RETURNING id
+                """, legacy);
+            seed.Parameters.AddWithValue("failed", failed.Id);
+            var otherId = (long)(await seed.ExecuteScalarAsync(ct))!;
+            ids.Add(otherId);
+            var other = await tasks.GetAsync(otherId, ct);
+            Assert.IsNotNull(other);
             Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "busy", ct, manual: true));
             Assert.IsTrue(await tasks.TryCancelAsync(other.Id, "释放测试渠道", ct));
 

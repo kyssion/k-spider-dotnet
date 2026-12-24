@@ -385,6 +385,41 @@ test('查看轮次覆盖并确认恢复增量拒写', async ({ page }) => {
   expect(resumed).toBe(true)
 })
 
+test('区分列表结束、扫描上限、确定失败与待核对的写入', async ({ page }) => {
+  const reasons = ['completed', 'scan_limit', 'read_error', 'parse_error', 'write_error', 'unknown']
+  await page.route('**/api/operations', (r) =>
+    r.fulfill({
+      json: {
+        ...metrics,
+        channels: reasons.map((listStopReason, i) => ({
+          ...metrics.channels[0],
+          channelId: i + 1,
+          reportTaskId: i + 1,
+          completedPages: 1,
+          failedPage: listStopReason.endsWith('_error') ? 2 : null,
+          listStopReason,
+          listComplete: i < 2,
+        })),
+      },
+    }),
+  )
+  await page.route('**/api/article-jobs/history?**', (r) =>
+    r.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }),
+  )
+  await page.goto('/operations')
+  for (const label of [
+    '列表完成',
+    '扫描触顶',
+    '第 2 页读取失败',
+    '第 2 页解析失败',
+    '第 2 页写入已回滚',
+    '写入结果待核对',
+  ]) {
+    await expect(page.getByText(label)).toBeVisible()
+  }
+  await expect(page.getByText('第 2 页失败')).toHaveCount(0)
+})
+
 test('列表失败页与详情隔离分别展示，恢复时按隔离编号确认', async ({ page }) => {
   let resumed = false
   await page.route('**/api/operations', (r) =>
