@@ -144,6 +144,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0031-discovery-queue.md](0031-discovery-queue.md) | 分离列表保存和详情回填预算 | 已确认 |
 | [0032-crawl-recovery.md](0032-crawl-recovery.md) | 持续采集故障恢复 | 已确认 |
 | [0033-crawl-continuity.md](0033-crawl-continuity.md) | 采集连续性与重叠建单 | 已确认 |
+| [0034-operational-continuity.md](0034-operational-continuity.md) | 来源保护、任务冲突与积压治理 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

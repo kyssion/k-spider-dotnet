@@ -39,19 +39,52 @@ internal sealed class ArticleRepository(string connection)
         LIMIT @limit FOR UPDATE OF d
         """;
 
+    /// <summary>同一事务先各取份额，再把未用名额给另一类。跳过外部锁，补取时显式排除自己已经锁住的详情。</summary>
+    private static async Task<List<long>> TakeFairAsync(DataConnection db, int limit, bool retryFirst, CancellationToken ct)
+    {
+        var selected = new List<long>(limit);
+        async Task TakeAsync(bool retry, int count)
+        {
+            if (count <= 0)
+            {
+                return;
+            }
+            // 候选条件与巡检计数共享。版本不再匹配的旧失败必须作为新输入处理。
+            var lane = retry
+                ? $" AND {ArticleInputs.Current} IS TRUE ORDER BY a.next_retry_at,d.id"
+                : $" AND {ArticleInputs.Current} IS NOT TRUE ORDER BY d.update_time,d.id";
+            var rows = await db.QueryToListAsync(r => r.GetInt64(0), Incremental +
+                " AND d.id<>ALL(@taken::bigint[])" + lane + " LIMIT @limit FOR UPDATE OF d SKIP LOCKED", ct,
+                [.. ArticleInputs.Parameters(), new DataParameter("start", (long?)null), new DataParameter("finish", (long?)null),
+                    new DataParameter("taken", selected.ToArray()), new DataParameter("limit", count)]);
+            selected.AddRange(rows);
+        }
+
+        var share = (limit + 1) / 2;
+        await TakeAsync(retryFirst, share);
+        var full = selected.Count == share;
+        await TakeAsync(!retryFirst, limit - selected.Count);
+        if (full)
+        {
+            await TakeAsync(retryFirst, limit - selected.Count);
+        }
+        return selected;
+    }
+
+    // 等锁时间不应抵扣退避时长，用同一写入语句的时间作为结果时间和重试基准。
     private const string Save = """
         INSERT INTO processed_article
-            (detail_id,input_update_time,parser_code,parser_version,source_url,title,body,status,fail_count,next_retry_at,last_error)
+            (detail_id,input_update_time,parser_code,parser_version,source_url,title,body,status,fail_count,next_retry_at,last_error,update_time)
         SELECT id,update_time,@code,@version,fetch_url,@title::text,@body::text,
             CASE WHEN @count=0 THEN 'success' ELSE 'failed' END,@count,
-            CASE WHEN @count>0 THEN now()+interval '1 minute'*least(60,power(2,least(6,@count-1))) END,
-            CASE WHEN @count>0 THEN '标题或正文无效' END
+            CASE WHEN @count>0 THEN statement_timestamp()+interval '1 minute'*least(60,power(2,least(6,@count-1))) END,
+            CASE WHEN @count>0 THEN '标题或正文无效' END,statement_timestamp()
         FROM data_detail WHERE id=@id
         ON CONFLICT (detail_id) DO UPDATE SET
             input_update_time=excluded.input_update_time, parser_code=excluded.parser_code,
             parser_version=excluded.parser_version, source_url=excluded.source_url,
             title=excluded.title,body=excluded.body,status=excluded.status,fail_count=excluded.fail_count,
-            next_retry_at=excluded.next_retry_at,last_error=excluded.last_error,update_time=now()
+            next_retry_at=excluded.next_retry_at,last_error=excluded.last_error,update_time=excluded.update_time
         """;
 
     // 详情行已经 FOR UPDATE。新版本先移除旧记录，保证旧的人工恢复请求不能作用于新故障。
@@ -148,8 +181,28 @@ internal sealed class ArticleRepository(string connection)
                     new DataParameter("limit", batch.Limit), new DataParameter("start", batch.From),
                     new DataParameter("finish", batch.To),
                 ];
-                var rows = await db.QueryToListAsync(r => new Input(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt32(2), r.GetDateTime(3)),
-                    (incremental ? Incremental : Candidates) + OrderAndLock + (batch.From.HasValue ? "" : " SKIP LOCKED"), ct, Parameters());
+                // 与批次心跳一起持久化轮转，重启不会反复让同一类获得唯一名额。
+                var retryFirst = incremental && batch.Limit % 2 == 1 && await db.ExecuteAsync<bool>("""
+                    SELECT NOT coalesce((SELECT retry_first FROM sys_article_job WHERE kind='incremental'
+                        ORDER BY update_time DESC,id DESC LIMIT 1),true)
+                    """, ct);
+                var locked = incremental
+                    ? await TakeFairAsync(db, batch.Limit, retryFirst, ct)
+                    : await db.QueryToListAsync(r => r.GetInt64(0), Candidates + OrderAndLock +
+                        (batch.From.HasValue ? "" : " SKIP LOCKED"), ct, Parameters());
+                List<Input> rows = [];
+                if (locked.Count > 0)
+                {
+                    // 详情锁不刷新联表快照。重放可能等锁，跳锁增量也可能恰逢另一事务提交。
+                    // 重新核对同版失败次数与增量资格，只处理本批已锁定的行，保留原选取顺序。
+                    var current = await db.QueryToListAsync(r => new Input(r.GetInt64(0),
+                        r.IsDBNull(1) ? null : r.GetString(1), r.GetInt32(2), r.GetDateTime(3)),
+                        (incremental ? Incremental : Candidates) + " AND d.id=ANY(@locked::bigint[])", ct,
+                        [.. ArticleInputs.Parameters(), new DataParameter("start", batch.From),
+                            new DataParameter("finish", batch.To), new DataParameter("locked", locked.ToArray())]);
+                    var byId = current.ToDictionary(row => row.Id);
+                    rows.AddRange(locked.Where(byId.ContainsKey).Select(id => byId[id]));
+                }
                 var failed = 0;
                 var skipped = 0;
                 foreach (var row in rows)
@@ -219,10 +272,10 @@ internal sealed class ArticleRepository(string connection)
                 {
                     // 待办数与实际选取复用相同的来源、版本、退避条件，未知来源不计入积压。
                     await db.ExecuteAsync("""
-                        INSERT INTO sys_article_job(kind,status,last_id,succeeded,failed,pending_count,update_time)
-                        SELECT 'incremental','completed',@last,@ok,@failed,count(*),clock_timestamp() FROM (
+                        INSERT INTO sys_article_job(kind,status,last_id,succeeded,failed,pending_count,update_time,retry_first)
+                        SELECT 'incremental','completed',@last,@ok,@failed,count(*),clock_timestamp(),@retryFirst FROM (
                         """ + Incremental + ") AS pending", ct,
-                        [.. Parameters(), new DataParameter("last", last), new DataParameter("ok", succeeded),
+                        [.. Parameters(), new DataParameter("retryFirst", retryFirst), new DataParameter("last", last), new DataParameter("ok", succeeded),
                             new DataParameter("failed", failed)]);
                     await db.ExecuteAsync("""
                         DELETE FROM sys_article_job WHERE id IN (

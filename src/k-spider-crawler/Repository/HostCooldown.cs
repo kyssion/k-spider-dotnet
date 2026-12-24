@@ -12,8 +12,8 @@ internal sealed partial class RoundRepository
             INSERT INTO sys_host_cooldown AS h(host,lease_token,lease_until)
             VALUES (@host,@token,clock_timestamp()+interval '60 seconds')
             ON CONFLICT (host) DO UPDATE SET lease_token=@token,lease_until=clock_timestamp()+interval '60 seconds',
-                cooldown_until=NULL,last_error=NULL
-            WHERE (h.lease_until IS NULL OR h.lease_until<=clock_timestamp())
+                cooldown_until=NULL,last_error=NULL,review_id=gen_random_uuid(),released_token=NULL
+            WHERE h.lease_token IS NULL
               AND (h.cooldown_until IS NULL OR h.cooldown_until<=clock_timestamp())
             """;
         var token = Guid.NewGuid();
@@ -27,17 +27,28 @@ internal sealed partial class RoundRepository
                 // 极慢的数据库往返可能耗尽许可，必须给最长 30 秒的 HTTP 请求留足时间。
                 if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= TimeSpan.FromSeconds(25))
                 {
+                    // 尚未发送请求，明确交还许可，避免一次慢查询永久占用来源。
+                    await ReleaseHostAsync(host, token, null, null, null);
                     throw SourceFailure.Defer("主机请求许可确认超时");
                 }
                 return token;
             }
             var blocked = await ExecuteAsync(db => db.QueryToListAsync(r => (Seconds: r.GetInt64(0), Reason: r.GetString(1)), """
-                SELECT ceil(extract(epoch FROM cooldown_until-clock_timestamp()))::bigint,last_error
-                FROM sys_host_cooldown WHERE host=@host AND cooldown_until>clock_timestamp()
+                SELECT ceil(extract(epoch FROM cooldown_until-statement_timestamp()))::bigint,last_error
+                FROM sys_host_cooldown WHERE host=@host AND cooldown_until>statement_timestamp()
+                UNION ALL
+                SELECT 0::bigint,'主机许可释放未确认，请在运行保障核对'
+                FROM sys_host_cooldown WHERE host=@host AND lease_until<=statement_timestamp()
+                  AND (cooldown_until IS NULL OR cooldown_until<=statement_timestamp())
                 """, ct, new DataParameter("host", host)), ct);
             if (blocked.Count > 0)
             {
                 var (seconds, reason) = blocked.Single();
+                // 失联的请求可能已收到长时间限流，过期只能进入人工核对，不能重新占用。
+                if (seconds == 0)
+                {
+                    throw SourceFailure.Defer(reason);
+                }
                 throw SourceFailure.Defer($"来源冷却中，剩余约 {seconds} 秒。上次失败原因：{reason}");
             }
             await Task.Delay(200, ct);
@@ -45,17 +56,43 @@ internal sealed partial class RoundRepository
     }
 
     /// <summary>释放和发布冷却原子完成。收到限流后即便任务已取消，也要向其他节点传递等待期限。</summary>
-    internal Task ReleaseHostAsync(string host, Guid token, string? error, TimeSpan? delay, DateTimeOffset? date) =>
-        ExecuteAsync(async db =>
+    internal async Task ReleaseHostAsync(string host, Guid token, string? error, TimeSpan? delay, DateTimeOffset? date)
+    {
+        // 独立于轮次取消做有界补记。每次用新连接重试原令牌，绝不重新发送 HTTP。
+        for (var attempt = 0; ; attempt++)
         {
-            var updated = await db.ExecuteAsync("""
-                UPDATE sys_host_cooldown SET lease_token=NULL,lease_until=NULL,last_error=@error::text,
-                  cooldown_until=CASE WHEN @error::text IS NOT NULL THEN greatest(
-                    clock_timestamp()+make_interval(secs=>greatest(60,@seconds)),@date::timestamptz) END
-                WHERE host=@host AND lease_token=@token
-                """, CancellationToken.None, new DataParameter("host", host), new DataParameter("token", token),
-                new DataParameter("error", error), new DataParameter("seconds", delay?.TotalSeconds ?? 0),
-                new DataParameter("date", date?.ToString("O", System.Globalization.CultureInfo.InvariantCulture)));
-            return updated == 1 ? updated : throw new InvalidOperationException("主机请求许可已失效");
-        }, CancellationToken.None);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try
+            {
+                var released = await ExecuteAsync(db => db.ExecuteAsync<bool>("""
+                    WITH applied AS (
+                        UPDATE sys_host_cooldown SET lease_token=NULL,lease_until=NULL,
+                            released_token=@token,last_error=@error::text,
+                            cooldown_until=CASE WHEN @error::text IS NOT NULL THEN greatest(
+                                clock_timestamp()+make_interval(secs=>greatest(60,@seconds)),@date::timestamptz) END
+                        WHERE host=@host AND lease_token=@token RETURNING 1
+                    )
+                    SELECT EXISTS(SELECT FROM applied) OR EXISTS(
+                        SELECT FROM sys_host_cooldown WHERE host=@host AND released_token=@token AND lease_token IS NULL)
+                    """, timeout.Token, new DataParameter("host", host), new DataParameter("token", token),
+                    new DataParameter("error", error), new DataParameter("seconds", delay?.TotalSeconds ?? 0),
+                    new DataParameter("date", date?.ToString("O", System.Globalization.CultureInfo.InvariantCulture))), timeout.Token);
+                if (released)
+                {
+                    return;
+                }
+                break;
+            }
+            catch (Exception ex) when (ex is KDbException or OperationCanceledException)
+            {
+                if (attempt >= 2)
+                {
+                    throw new KDbException("主机许可释放未确认", ex);
+                }
+                await Task.Delay(100 << attempt, CancellationToken.None);
+            }
+        }
+        // 人工已处理或许可已换代，旧节点不可覆盖更晚的冷却。
+        throw new KDbException("主机请求许可已失效", new InvalidOperationException("许可已变化"));
+    }
 }

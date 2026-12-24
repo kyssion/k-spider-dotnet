@@ -4,7 +4,7 @@ using Npgsql;
 namespace KSpider.Process.Tests;
 
 [TestClass]
-public sealed class ArticleTests
+public sealed partial class ArticleTests
 {
     private static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", name + "_detail.html"));

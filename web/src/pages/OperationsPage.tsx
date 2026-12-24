@@ -2,10 +2,11 @@ import { useState } from 'react'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
 import { Dialog } from '../components/ui/Dialog'
+import { StatusBadge } from '../components/data/StatusBadge'
 import type { ArticleJob } from '../api/endpoints/operations'
 import { Pagination } from '../components/data/Pagination'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useOperations, useArticleJobs, useResumeJob } from '../features/operations/queries'
+import { useOperations, useArticleJobs, useResumeOperation } from '../features/operations/queries'
 import { FaultPanel } from '../features/operations/FaultPanel'
 import { ReplayPanel } from '../features/operations/ReplayPanel'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -38,8 +39,10 @@ export default function OperationsPage() {
     page: Number(params.get('page') || 1),
   }
   const jobs = useArticleJobs(filters)
-  const resume = useResumeJob()
-  const [selected, setSelected] = useState<ArticleJob>()
+  const resume = useResumeOperation()
+  // 选中时冻结恢复编号，自动刷新不得把确认操作转移到新许可。
+  const [selected, setSelected] = useState<ArticleJob | { host: string; id: string }>()
+  const review = selected && 'host' in selected
   // 保留原文预填编号，筛选不清空提交结果。切换条件时从第一页开始。
   const filter = (values: Record<string, string>) =>
     setParams(initial ? { ...values, detail: initial } : values)
@@ -140,6 +143,35 @@ export default function OperationsPage() {
               </div>
             )}
           </Card>
+          {!!data.hostWaits?.length && (
+            <Card>
+              <TableToolbar icon="clock" label="主机等待" />
+              {data.hostWaits.map(({ host, reviewId, cooldownUntil, leaseUntil, reason }) => (
+                <div key={host} className="flex flex-wrap items-center gap-3 p-4 text-sm">
+                  <strong className="break-all">{host}</strong>
+                  {reviewId ? (
+                    <>
+                      <Badge tone="warning">释放待核对</Badge>
+                      {leaseUntil && <TableTime value={leaseUntil} absolute />}
+                      <Button
+                        onClick={() => {
+                          resume.reset()
+                          setSelected({ host, id: reviewId })
+                        }}
+                      >
+                        核对主机
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      {reason} · 冷却至{' '}
+                      {cooldownUntil && <TableTime value={cooldownUntil} absolute />}
+                    </>
+                  )}
+                </div>
+              ))}
+            </Card>
+          )}
         </>
       )}
       <ReplayPanel key={initial} initial={initial} onQueued={(id) => filter({ id: String(id) })} />
@@ -276,24 +308,31 @@ export default function OperationsPage() {
       {selected && (
         <Dialog
           open
-          title="恢复重放"
+          title={review ? '解除主机等待' : '恢复重放'}
           busy={resume.isPending}
           onClose={() => setSelected(undefined)}
           footer={
             <Button
+              disabled={review && resume.isError}
               loading={resume.isPending}
               onClick={() =>
                 resume.mutate(selected.id, { onSuccess: () => setSelected(undefined) })
               }
             >
-              确认恢复
+              {review ? '已核对，确认解除' : '确认恢复'}
             </Button>
           }
         >
-          <p>
-            请先排除存储故障。作业 #{selected.id} 将从详情 #
-            {Math.max(selected.fromId ?? 1, selected.lastId + 1)} 继续。
-          </p>
+          {review ? (
+            <p className="break-all">
+              确认 {selected.host} 的原请求已结束，且来源要求的等待时间已过。无法确认时请关闭。
+            </p>
+          ) : (
+            <p>
+              请先排除存储故障。作业 #{selected.id} 将从详情 #
+              {Math.max(selected.fromId ?? 1, selected.lastId + 1)} 继续。
+            </p>
+          )}
           {resume.error && <p role="alert">{resume.error.message}</p>}
         </Dialog>
       )}
@@ -322,6 +361,29 @@ export default function OperationsPage() {
                     {c.noNewData && !c.stale && <Badge tone="warning">长期无新增</Badge>}
                   </div>
                 ),
+              },
+              {
+                key: 'latest',
+                header: '最近任务',
+                render: (c) =>
+                  c.latestTaskId ? (
+                    <div className="space-y-1">
+                      <Link className="panel-link" to={'/tasks?task=' + c.latestTaskId}>
+                        任务 #{c.latestTaskId}
+                      </Link>{' '}
+                      {c.latestTaskStatus && (
+                        <StatusBadge kind="task" status={c.latestTaskStatus} />
+                      )}
+                      {c.latestTaskAt && (
+                        <p>
+                          <TableTime value={c.latestTaskAt} absolute />
+                        </p>
+                      )}
+                      {c.latestTaskError && <p className="break-all">{c.latestTaskError}</p>}
+                    </div>
+                  ) : (
+                    '—'
+                  ),
               },
               {
                 key: 'production',
@@ -382,6 +444,8 @@ export default function OperationsPage() {
                         最早待办 <TableTime value={c.oldestPendingAt} absolute />
                       </p>
                     )}
+                    {!!c.retryingDetails && <p>内容退避 {c.retryingDetails}</p>}
+                    {!!c.isolatedDetails && <p>存储隔离 {c.isolatedDetails}</p>}
                     {c.blockedDetails > 0 && (
                       <Badge tone="warning">等待兼容节点 {c.blockedDetails}</Badge>
                     )}

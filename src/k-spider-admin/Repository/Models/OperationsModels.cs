@@ -18,7 +18,16 @@ internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? Last
     long PendingDetails, long BlockedDetails, bool NoNewData, long? ReportTaskId, long Discovered, long UniqueLinks,
     long Listed, long Added, long Updated,
     long Unlisted, bool ScanCapped, long DiscoveryLimitStreak, DateTime? OldestPendingAt,
-    int? CompletedPages, int? FailedPage, bool? ListComplete, string? ListStopReason);
+    int? CompletedPages, int? FailedPage, bool? ListComplete, string? ListStopReason,
+    long? LatestTaskId, string? LatestTaskStatus, string? LatestTaskError, DateTime? LatestTaskAt,
+    long RetryingDetails, long IsolatedDetails)
+{
+    // 仅用于判断是否巡检，不向旧客户端增加新的调度状态口径。
+    internal bool Active { get; init; }
+}
+
+/// <summary>只有核对条件满足才提供恢复编号，采集许可始终留在数据库内。</summary>
+internal sealed record HostWaitView(string Host, DateTime? CooldownUntil, string? Reason, DateTime? LeaseUntil, Guid? ReviewId);
 
 /// <summary>恢复编号仅对当前资源输入有效，不暴露原始字节和地址。</summary>
 internal sealed record DetailFaultView(long Id, long SourceId, long ChannelId, int Attempts, string LastError,
@@ -31,4 +40,5 @@ internal sealed record ArticleFaultView(long Id, long DetailId, long ChannelId, 
 /// <summary>加工心跳缺失时待办数为空，不能把未知显示为零。</summary>
 internal sealed record OperationsView(int OnlineNodes, long? Pending, DateTime? LastCycleAt, long FailedArticles,
     long QueuedJobs, IReadOnlyList<ChannelHealth> Channels, IReadOnlyList<string> Alerts,
-    long PausedJobs, long RetryingJobs, DateTime? OldestQueuedAt, long WaitingArticles, long UnsupportedDetails, long IncrementalFaults, long DetailFaults);
+    long PausedJobs, long RetryingJobs, DateTime? OldestQueuedAt, long WaitingArticles, long UnsupportedDetails, long IncrementalFaults, long DetailFaults,
+    IReadOnlyList<HostWaitView> HostWaits);

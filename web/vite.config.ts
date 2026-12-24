@@ -12,6 +12,8 @@ export default defineConfig({
         onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (
+            // 仅原文浏览页使用的刷新状态查询随数据页面加载，避免额外的微小分包。
+            id.includes('/react-query/build/modern/useIsFetching.') ||
             /\/src\/(pages\/(Articles|Operations|RawData)Page|(api\/endpoints|features)\/(operations|raw-data)\b)/.test(
               id,
             )

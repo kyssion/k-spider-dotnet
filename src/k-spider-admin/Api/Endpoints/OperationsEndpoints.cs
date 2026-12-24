@@ -64,6 +64,16 @@ internal static class OperationsEndpoints
             return await query.ResumeDetailAsync(id, ct) == 1 ? Results.NoContent()
                 : Results.Conflict(new ApiError("conflict", "详情隔离记录已变化或未暂停，请刷新后核对"));
         });
+        // 使用字符串绑定，以便编号格式错误时也能返回统一的校验错误。
+        group.MapPost("/host-reviews/{id}/resume", async Task<IResult> (string id, OperationsQuery query, CancellationToken ct) =>
+        {
+            if (!Guid.TryParse(id, out var review) || review == Guid.Empty)
+            {
+                return Results.BadRequest(new ApiError("validation"));
+            }
+            return await query.ResumeHostAsync(review, ct) == 1 ? Results.NoContent()
+                : Results.Conflict(new ApiError("conflict", "许可已变化、未到期或仍在冷却，请刷新后核对"));
+        });
         group.MapGet("/operations", (OperationsQuery query, CancellationToken ct) => query.ReadAsync(ct));
     }
 }

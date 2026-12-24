@@ -15,6 +15,7 @@ internal sealed class MonitoringOptions
     [Range(1, 86400)] public int IntervalSeconds { get; set; } = 60;
     [Range(1, 604800)] public int ProcessTimeoutSeconds { get; set; } = 300;
     [Range(1, 87600)] public int SourceStaleHours { get; set; } = 24;
+    [Range(1, 87600)] public int DetailBacklogHours { get; set; } = 24;
     [Range(1, int.MaxValue)] public int BacklogThreshold { get; set; } = 100;
     [Range(1, 100)] public int FailureThreshold { get; set; } = 3;
 }
@@ -28,6 +29,9 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
 
     /// <summary>仅恢复与界面编号匹配且仍处于暂停的故障。</summary>
     internal Task<int> ResumeDetailAsync(long id, CancellationToken ct) => store.ResumeDetailAsync(id, ct);
+
+    /// <summary>操作员核实来源等待要求后仅解除本次过期许可。</summary>
+    internal Task<int> ResumeHostAsync(Guid id, CancellationToken ct) => store.ResumeHostAsync(id, ct);
 
     internal async Task<OperationsView> ReadAsync(CancellationToken ct, bool preview = true)
     {
@@ -75,8 +79,21 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
         {
             alerts.Add($"任务 #{id} 快照或派发信息异常，请核实后取消");
         }
+        foreach (var (channelId, ids) in metrics.Conflicts)
+        {
+            alerts.Add($"渠道 {channelId} 在途任务冲突 #{string.Join("、#", ids)}，请核对后取消多余任务");
+        }
+        foreach (var wait in metrics.HostWaits)
+        {
+            alerts.Add(wait.ReviewId.HasValue ? $"主机 {wait.Host} 许可释放未确认，请核对" : $"主机 {wait.Host} 冷却中");
+        }
         foreach (var channel in metrics.Channels)
         {
+            // 按最早排队时间独立告警，最新产出不能掩盖历史积压。
+            if (channel.Active && channel.OldestPendingAt <= metrics.Now.AddHours(-options.Value.DetailBacklogHours))
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 详情积压已达 {options.Value.DetailBacklogHours} 小时");
+            }
             if (channel.Stale)
             {
                 alerts.Add($"渠道 {channel.ChannelId} 数据长时间未更新");
@@ -116,7 +133,7 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             }
         }
         return new OperationsView(online, metrics.Pending, metrics.LastCycleAt, metrics.Failed, metrics.Queued,
-            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported, metrics.Faults, metrics.DetailFaults);
+            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported, metrics.Faults, metrics.DetailFaults, metrics.HostWaits);
     }
 }
 

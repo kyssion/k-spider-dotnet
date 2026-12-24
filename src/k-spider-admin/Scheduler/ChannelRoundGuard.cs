@@ -7,7 +7,7 @@ using Microsoft.Extensions.Logging;
 namespace KSpider.Admin.Scheduler;
 
 /// <summary>
-///     同渠道互斥：admin 单实例，内存即可；启动时从非终态任务恢复。
+///     同渠道互斥的进程内预检，启动时从非终态任务恢复。建单和重派还须在数据库锁内复核。
 /// </summary>
 /// <remarks>
 ///     互斥生命周期从任务创建开始，一直持有到 success / abandoned / cancelled 终态。

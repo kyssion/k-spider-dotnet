@@ -154,13 +154,17 @@ createdb -T template0 restored
 pg_restore --exit-on-error --single-transaction -d restored "$work/backup.dump"
 # 在还原库的独立副本内验证等长改写，保留原始还原结果。
 sql -d restored -f "$pkg/verify-restore.sql" > "$work/clean"
-for target in data_source processed_article sys_detail_fault sys_host_cooldown; do
+for target in data_source processed_article sys_detail_fault sys_host_cooldown review_id retry_first; do
   if [[ $target == data_source ]]; then
     mutation="UPDATE data_source SET raw=set_byte(raw,0,get_byte(raw,0)#1) WHERE id=1"
   elif [[ $target == sys_detail_fault ]]; then
     mutation="UPDATE sys_detail_fault SET input_hash=sha256('changed'::bytea)"
   elif [[ $target == sys_host_cooldown ]]; then
     mutation="UPDATE sys_host_cooldown SET cooldown_until=cooldown_until+interval '1 minute'"
+  elif [[ $target == review_id ]]; then
+    mutation="UPDATE sys_host_cooldown SET review_id=gen_random_uuid()"
+  elif [[ $target == retry_first ]]; then
+    mutation="UPDATE sys_article_job SET retry_first=NOT retry_first WHERE kind='incremental'"
   else
     mutation="UPDATE processed_article SET body=repeat('x',octet_length(body)) WHERE id=(SELECT min(id) FROM processed_article)"
   fi
@@ -175,6 +179,7 @@ for target in data_source processed_article sys_detail_fault sys_host_cooldown; 
 done
 echo '列表和文章的等长改写均被检出'
 echo '详情隔离与主机冷却改写均被检出'
+echo '主机恢复编号与加工轮转标记改写均被检出'
 snapshot restored > "$work/after"
 cmp "$work/before" "$work/after"
 export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=restored"

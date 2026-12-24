@@ -24,7 +24,7 @@ namespace KSpider.Admin.Tests.Live;
 /// <summary>在临时 schema 上通过真实 HTTP 请求验收控制台，不读取开发库业务表。</summary>
 [TestClass]
 [TestCategory("Live")]
-public sealed class ConsoleLiveTests
+public sealed partial class ConsoleLiveTests
 {
     private static readonly string[] InvalidJobFilters = ["id=0", "page=-1", "pageSize=101", "kind=other", "status=active"];
     private static readonly string[] TaskStatuses = ["pushing", "pushed", "running", "success", "cancelled", "push_failed", "run_failed", "abandoned"];
@@ -146,7 +146,10 @@ public sealed class ConsoleLiveTests
         Assert.AreEqual(120L, data!.Pending);
         Assert.AreEqual(1L, data.FailedArticles);
         Assert.AreEqual(1L, data.QueuedJobs);
-        Assert.AreEqual(5, data.Alerts.Count);
+        Assert.AreEqual(7, data.Alerts.Count);
+        Assert.Contains("渠道 1 详情积压已达 24 小时", data.Alerts);
+        Assert.Contains("渠道 2 详情积压已达 24 小时", data.Alerts);
+        Assert.AreEqual(5, data.Alerts.Count(a => !a.Contains("详情积压", StringComparison.Ordinal)));
         var channel = data.Channels.Single(c => c.ChannelId == 1);
         Assert.IsTrue(channel.Stale);
         Assert.IsTrue(channel.RepeatedFailure);
@@ -522,6 +525,7 @@ public sealed class ConsoleLiveTests
         var ops = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
         Assert.IsNotNull(ops);
         Assert.AreEqual(3L, ops.DetailFaults);
+        Assert.AreEqual(3L, ops.Channels.Single().IsolatedDetails);
         Assert.IsTrue(ops.Alerts.Any(a => a.Contains("详情写入受阻 3", StringComparison.Ordinal)));
         var channel = ops.Channels.Single();
         Assert.AreEqual(0, channel.CompletedPages);
@@ -637,7 +641,8 @@ public sealed class ConsoleLiveTests
     });
 
     // 禁用调度循环，测试只观察显式写入的快照。销毁 Web 宿主后再回收本次创建的 schema。
-    private static async Task WithConsoleAsync(Func<HttpClient, NpgsqlConnection, IServiceProvider, CancellationToken, Task> verify)
+    private static async Task WithConsoleAsync(Func<HttpClient, NpgsqlConnection, IServiceProvider, CancellationToken, Task> verify,
+        Action<IServiceCollection>? configure = null)
     {
         var source = Environment.GetEnvironmentVariable("K_SPIDER_LIVE_DB");
         if (string.IsNullOrWhiteSpace(source))
@@ -665,6 +670,7 @@ public sealed class ConsoleLiveTests
             builder.Configuration["Database:ConnectionString"] = db.ConnectionString;
             builder.Services.AddAdminServices(builder.Configuration);
             builder.Services.RemoveAll<IHostedService>();
+            configure?.Invoke(builder.Services);
             builder.WebHost.ConfigureKestrel(o => o.Listen(IPAddress.Loopback, 0));
             await using var app = builder.Build();
             app.UseAdminPipeline().MapAdminEndpoints().MapSpaFallback();

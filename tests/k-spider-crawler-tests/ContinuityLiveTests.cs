@@ -283,4 +283,83 @@ public sealed partial class RoundLiveTests
         Assert.AreEqual(saved, await ScalarAsync<int>("SELECT (extra->>'listed')::int FROM sys_task"));
         Assert.AreEqual(saved, await ScalarAsync<int>("SELECT (extra->>'unique_links')::int FROM sys_task"));
     }
+
+    /// <summary>数据库拒绝冷却写入时，到期后仍只拦住该主机，其他节点不能再发请求。</summary>
+    [TestMethod]
+    public async Task UnconfirmedRateLimitRequiresReviewAfterExpiry()
+    {
+        using var handler = new ReleaseTests.ResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+        {
+            Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(20)) },
+        });
+        using var client = new HttpClient(handler);
+        using var first = new HttpGateway(client, TimeProvider.System);
+        using var second = new HttpGateway(client, TimeProvider.System);
+        await ExecuteAsync("ALTER TABLE sys_host_cooldown ADD CONSTRAINT refuse_wait CHECK (cooldown_until IS NULL)");
+        await Assert.ThrowsExactlyAsync<KDbException>(() => first.GetAsync(ReleaseList.Home, _ct, store: _store));
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT lease_until>now() AND cooldown_until IS NULL FROM sys_host_cooldown"));
+        await ExecuteAsync("""
+            ALTER TABLE sys_host_cooldown DROP CONSTRAINT refuse_wait;
+            UPDATE sys_host_cooldown SET lease_until=now()-interval '1 second'
+            """);
+        var node = new RoundRepository(_connectionString);
+        var waiting = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => second.GetAsync(ReleaseList.Home, _ct, store: node));
+        Assert.IsTrue(SourceFailure.WasDeferred(waiting));
+        StringAssert.Contains(waiting.Message, "核对");
+        Assert.AreEqual(1, handler.Calls);
+        var other = await node.AcquireHostAsync("other.example", _ct);
+        await node.ReleaseHostAsync("other.example", other, null, null, null);
+    }
+
+    /// <summary>序列不随拒写回滚，能够核对补记上限以及同一许可应答丢失时的幂等性。</summary>
+    [TestMethod]
+    public async Task TransientReleaseRetriesPreserveConfirmedDeadline()
+    {
+        var host = ReleaseList.Home.Host;
+        var token = await _store.AcquireHostAsync(host, _ct);
+        await ExecuteAsync("""
+            CREATE SEQUENCE release_attempt;
+            CREATE FUNCTION reject_twice() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF nextval('release_attempt')<3 THEN RAISE EXCEPTION '模拟短暂拒写'; END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER retry_release BEFORE UPDATE ON sys_host_cooldown FOR EACH ROW EXECUTE FUNCTION reject_twice()
+            """);
+        Task Publish() => _store.ReleaseHostAsync(host, token, "来源响应 HTTP 429", TimeSpan.FromMinutes(20), null);
+        await Publish();
+        var deadline = await ScalarAsync<DateTime>("SELECT cooldown_until FROM sys_host_cooldown");
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT cooldown_until>now()+interval '19 minutes' AND lease_token IS NULL FROM sys_host_cooldown"));
+        await Publish();
+        Assert.AreEqual(deadline, await ScalarAsync<DateTime>("SELECT cooldown_until FROM sys_host_cooldown"));
+        Assert.AreEqual(3L, await ScalarAsync<long>("SELECT last_value FROM release_attempt"));
+    }
+
+    /// <summary>内置单页列表即使一页未保存，也要给本次任务留下可追查的失败位置。</summary>
+    [TestMethod]
+    [DataRow("skip", "read_error")]
+    [DataRow("skip", "parse_error")]
+    [DataRow("overwrite", "read_error")]
+    [DataRow("overwrite", "parse_error")]
+    [DataRow("append", "read_error")]
+    [DataRow("append", "parse_error")]
+    public async Task NativeFirstPageFailureRecordsProgress(string mode, string reason)
+    {
+        var task = await DispatchAsync(mode);
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        using var handler = new ReleaseTests.ResponseHandler(_ => reason == "read_error"
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ReleaseTests.Fixture("detail")) });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        Exception failure = reason == "read_error"
+            ? await Assert.ThrowsExactlyAsync<HttpRequestException>(() => engine.RunAsync(task, _ct))
+            : await Assert.ThrowsExactlyAsync<InvalidDataException>(() => engine.RunAsync(task, _ct));
+        await _store.FinishAsync(task, RoundEngine.Describe(failure), _ct);
+        Assert.AreEqual(reason, await ScalarAsync<string>("SELECT extra->>'list_stop_reason' FROM sys_task"));
+        Assert.IsTrue(await ScalarAsync<bool>("""
+            SELECT status='run_failed' AND extra @> '{"failed_page":1,"completed_pages":0,"list_complete":false}' FROM sys_task
+            """));
+    }
 }

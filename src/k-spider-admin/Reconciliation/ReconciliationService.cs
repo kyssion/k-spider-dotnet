@@ -209,6 +209,14 @@ public sealed class ReconciliationService(
             return;
         }
 
+        // 先清理可能滞留的旧占用。冲突时在改变代次之前退出，尚未恢复的占用仍由仓储锁后复核。
+        if (roundGuard.TryGetActiveTaskId(detail.ChannelId, out var holder) && holder != task.Id &&
+            await roundGuard.IsStillRunningAsync(detail.ChannelId, tasks, cancellationToken))
+        {
+            AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, $"同渠道已有任务 #{holder}");
+            return;
+        }
+
         var result = await adminTasks.TryRedispatchAsync(
             task,
             selected.NodeId,

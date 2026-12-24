@@ -9,7 +9,24 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
 {
     internal sealed record Metrics(DateTime Now, DateTime? LastCycleAt, long? Pending, long Failed, long Queued,
         long Paused, long Retrying, DateTime? OldestQueuedAt, long Waiting, long Unsupported,
-        IReadOnlyList<ChannelHealth> Channels, long Faults, IReadOnlyList<long> InvalidTasks, long DetailFaults);
+        IReadOnlyList<ChannelHealth> Channels, long Faults, IReadOnlyList<long> InvalidTasks, long DetailFaults)
+    {
+        internal IReadOnlyList<HostWaitView> HostWaits { get; init; } = [];
+        internal IReadOnlyList<(long Channel, long[] Ids)> Conflicts { get; init; } = [];
+    }
+
+    // 查询与写入共用同一保护条件。若排队期间有迟到的补记或已经换代，UPDATE 会按最新行重新核对。
+    private const string Reviewable = """
+        lease_token IS NOT NULL AND lease_until<=statement_timestamp()
+        AND (cooldown_until IS NULL OR cooldown_until<=statement_timestamp())
+        """;
+
+    /// <summary>仅解除核对过的占用。旧编号不能解除下一次请求，也不能缩短已知等待期限。</summary>
+    internal Task<int> ResumeHostAsync(Guid id, CancellationToken ct) =>
+        ExecuteAsync(db => db.ExecuteAsync($"""
+            UPDATE sys_host_cooldown SET lease_token=NULL,lease_until=NULL,released_token=NULL,review_id=gen_random_uuid()
+            WHERE review_id=@id AND {Reviewable}
+            """, ct, Parameter("id", id)), ct);
 
     private const string CurrentFaults = "FROM sys_detail_fault f JOIN data_source s ON " + DetailInputs.Current;
 
@@ -87,6 +104,17 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             Tasks.TaskDetail.ReadDispatchIdentity(t.Extra) is null || t.Node == Guid.Empty ||
             t.Type != Tasks.TaskTypes.ChannelRound).Select(t => t.Id).ToArray();
 
+        // 复用对账快照，避免告警与无效任务检查观察到不同代次。
+        var conflicts = active.GroupBy(t => Tasks.TaskDetail.ChannelOf(t.Detail))
+            .Where(g => g.Key > 0 && g.Count() > 1).Select(g => (g.Key, g.Select(t => t.Id).ToArray())).ToArray();
+        var waits = await db.QueryToListAsync(r => new HostWaitView(r.GetString(0),
+            r.IsDBNull(1) ? null : GetDateTime(r, 1), GetNullableString(r, 2),
+            r.IsDBNull(3) ? null : GetDateTime(r, 3), r.IsDBNull(4) ? null : r.GetGuid(4)), $"""
+            SELECT host,cooldown_until,last_error,lease_until,CASE WHEN {Reviewable} THEN review_id END
+            FROM sys_host_cooldown WHERE cooldown_until>statement_timestamp() OR lease_until<=statement_timestamp()
+            ORDER BY host
+            """, ct);
+
         // 先分别聚合资源和成功详情。资源重试仅是尝试，覆盖原文只刷新成功时间。
         var channels = await db.QueryToListAsync(r => new ChannelHealth(r.GetInt64(0), r.GetString(1),
             r.IsDBNull(2) ? null : GetDateTime(r, 2), GetNullableInt32(r, 3), r.GetInt64(4), r.GetInt64(5),
@@ -97,9 +125,12 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             r.GetInt64(16), r.GetInt64(17), IsStale(GetNullableString(r, 7), summary.Now, GetDateTime(r, 18), staleHours),
             r.IsDBNull(19) ? null : r.GetInt64(19), r.GetInt64(20), r.GetInt64(21), r.GetInt64(22), r.GetInt64(23), r.GetInt64(24),
             r.GetInt64(25), r.GetBoolean(26), r.GetInt64(27), r.IsDBNull(28) ? null : GetDateTime(r, 28),
-            GetNullableInt32(r, 29), GetNullableInt32(r, 30), r.IsDBNull(31) ? null : r.GetBoolean(31), GetNullableString(r, 32)), """
+            GetNullableInt32(r, 29), GetNullableInt32(r, 30), r.IsDBNull(31) ? null : r.GetBoolean(31), GetNullableString(r, 32),
+            r.IsDBNull(33) ? null : r.GetInt64(33), GetNullableString(r, 34), GetNullableString(r, 35),
+            r.IsDBNull(36) ? null : GetDateTime(r, 36), r.GetInt64(37), r.GetInt64(38))
+        { Active = !r.IsDBNull(7) }, $$"""
             WITH recent AS (
-                SELECT id,task_detail->>'channel_id' AS channel_id,status,create_time,update_time,
+                SELECT id,task_detail->>'channel_id' AS channel_id,status,create_time,update_time,left(extra->>'last_error',512) AS error,
                     row_number() OVER(PARTITION BY task_detail->>'channel_id' ORDER BY create_time DESC,id DESC) AS rn
                 FROM sys_task
             ), rounds AS (
@@ -125,6 +156,10 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 SELECT channel_id,max(update_time) AS updated,min(create_time) AS first,
                     count(*) FILTER (WHERE exec_status<>'success') AS pending,
                     min(coalesce(pending_since,create_time)) FILTER (WHERE exec_status<>'success') AS oldest_pending,
+                    -- 旧记录可能携带无效日期。静默跳过格式错误，不能让一条损坏的退避时间中断全部巡检。
+                    count(*) FILTER (WHERE exec_status='failed' AND jsonb_path_exists_tz(
+                        to_jsonb(replace(extra->>'next_retry_at','Z','+00:00')), '$ ? (@.datetime() > $now.datetime())',
+                        jsonb_build_object('now',now()),true)) AS retrying,
                     count(*) FILTER (WHERE extra ? 'wait_host') AS blocked FROM data_source GROUP BY channel_id
             ), success AS (
                 SELECT channel_id,max(update_time) AS written,max(create_time) AS added
@@ -154,14 +189,17 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 CASE WHEN b.extra->>'failed_page' ~ '^[0-9]{1,9}$' THEN (b.extra->>'failed_page')::int END,
                 CASE WHEN jsonb_typeof(b.extra->'list_complete')='boolean' THEN (b.extra->>'list_complete')::boolean END,
                 CASE WHEN b.extra->>'list_stop_reason' IN ('completed','scan_limit','read_error','parse_error','write_error','unknown')
-                    THEN b.extra->>'list_stop_reason' END
+                    THEN b.extra->>'list_stop_reason' END,
+                latest.id,latest.status,latest.error,latest.create_time,coalesce(f.retrying,0),coalesce(iso.total,0)
             FROM channel c LEFT JOIN freshness f ON f.channel_id=c.id LEFT JOIN expiry e ON e.channel_id=c.id
             LEFT JOIN success s ON s.channel_id=c.id LEFT JOIN rounds r ON r.channel_id=c.id::text
             LEFT JOIN sys_channel_schedule l ON l.channel_id=c.id
+            LEFT JOIN recent latest ON latest.channel_id=c.id::text AND latest.rn=1
+            LEFT JOIN (SELECT s.channel_id,count(*) AS total {{CurrentFaults}} GROUP BY s.channel_id) iso ON iso.channel_id=c.id
             LEFT JOIN reports b ON b.channel_id=c.id::text AND b.rn=1 ORDER BY c.id
             """, ct, Parameter("threshold", failureThreshold), Parameter("inactive", inactivitySeconds),
             Parameter("preview", preview));
-        return summary with { Channels = channels, InvalidTasks = invalid };
+        return summary with { Channels = channels, InvalidTasks = invalid, HostWaits = waits, Conflicts = conflicts };
     }, ct);
 
     /// <summary>禁止在表或关键列缺失、冲突键不可用于 upsert 时启动，检查本身不改动结构。</summary>
@@ -176,7 +214,8 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 ('processed_article','detail_id'),('sys_node','node_id'),('sys_task','id'),
                 ('sys_channel_schedule','channel_id'),('sys_article_job','id'),
                 ('sys_article_fault','id'),('sys_article_fault','detail_id'),
-                ('sys_detail_fault','id'),('sys_detail_fault','source_id'),('sys_host_cooldown','host'))
+                ('sys_detail_fault','id'),('sys_detail_fault','source_id'),('sys_host_cooldown','host'),
+                ('sys_host_cooldown','review_id'))
             SELECT name FROM required r WHERE NOT EXISTS (
                 SELECT 1 FROM pg_index i WHERE i.indrelid=to_regclass(r.name)
                   AND i.indisunique AND i.indisvalid AND i.indimmediate AND i.indpred IS NULL AND i.indexprs IS NULL
@@ -196,9 +235,9 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 ('sys_task','id:bigint node_id:uuid task_type:text task_detail:jsonb status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
                 ('sys_channel_schedule','channel_id:bigint last_run_at:timestamptz'),
                 ('sys_detail_fault','id:bigint source_id:bigint input_hash:bytea attempts:int last_error:text next_attempt_at:timestamptz update_time:timestamptz'),
-                ('sys_host_cooldown','host:text lease_token:uuid lease_until:timestamptz cooldown_until:timestamptz last_error:text'),
+                ('sys_host_cooldown','host:text review_id:uuid released_token:uuid lease_token:uuid lease_until:timestamptz cooldown_until:timestamptz last_error:text'),
                 ('sys_article_fault','id:bigint detail_id:bigint input_time:timestamptz parser_code:text parser_version:int attempts:int last_error:text next_attempt_at:timestamptz create_time:timestamptz update_time:timestamptz'),
-                ('sys_article_job','id:bigint kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
+                ('sys_article_job','id:bigint retry_first:bool kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
             ) t(name,columns) CROSS JOIN LATERAL unnest(string_to_array(t.columns,' ')) AS spec
             WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(t.name)
                 AND a.attname=split_part(spec,':',1) AND a.atttypid=split_part(spec,':',2)::regtype

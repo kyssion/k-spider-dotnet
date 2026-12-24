@@ -66,6 +66,13 @@ export interface ChannelHealth {
   pendingDetails: number
   blockedDetails: number
   noNewData: boolean
+  /** 旧服务没有本次建单与分类统计，不能沿用上一轮报告的状态。 */
+  latestTaskId?: number | null
+  latestTaskStatus?: string | null
+  latestTaskAt?: string | null
+  latestTaskError?: string | null
+  retryingDetails?: number
+  isolatedDetails?: number
   reportTaskId: number | null
   /** 页码只反映最新派发，旧任务或未启用逐页提交时为空。 */
   completedPages: number | null
@@ -86,6 +93,25 @@ export interface ChannelHealth {
   updated: number
 }
 
+/** 主机保护独立于渠道。只有允许人工复核时才提供恢复编号。 */
+export interface HostWait {
+  host: string
+  cooldownUntil: string | null
+  leaseUntil: string | null
+  reason: string | null
+  reviewId: string | null
+}
+
+/** 核对后只解除对应的过期占用，禁止用主机名代替编号。
+ * @param id 运行保障返回的本次恢复编号。
+ * @returns 操作完成信号。
+ */
+export function resumeHost(id: string) {
+  return apiRequest<void>('/api/host-reviews/' + encodeURIComponent(id) + '/resume', {
+    method: 'POST',
+  })
+}
+
 /** 没有心跳时待办为空，页面不能将其解释为零。 */
 export interface Operations {
   onlineNodes: number
@@ -100,6 +126,7 @@ export interface Operations {
   unsupportedDetails: number
   incrementalFaults: number
   detailFaults: number
+  hostWaits?: HostWait[]
   channels: ChannelHealth[]
   alerts: string[]
 }

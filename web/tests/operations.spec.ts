@@ -481,3 +481,89 @@ test('列表失败页与详情隔离分别展示，恢复时按隔离编号确�
   await expect(page.getByText('详情写入隔离')).toHaveCount(0)
   expect(resumed).toBe(true)
 })
+
+test('区分最近尝试、历史报告与主机等待，冲突后重新核对许可', async ({ page }) => {
+  const ids = ['32cac01c-daeb-43f9-9c89-549132099751', '69cf8115-f16c-4a08-9112-075370bc291d']
+  const posted: string[] = []
+  await page.route('**/api/article-jobs/history?**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 10 } }),
+  )
+  await page.route('**/api/operations', (route) =>
+    route.fulfill({
+      json: {
+        ...metrics,
+        alerts: ['渠道 2 详情积压已达 24 小时'],
+        hostWaits: [
+          { host: 'cool.example', cooldownUntil: updatedAt, reason: '来源响应 HTTP 429' },
+          ...(posted.length < 2
+            ? [{ host: 'review.example', leaseUntil: updatedAt, reviewId: ids[posted.length] }]
+            : []),
+        ],
+        channels: [
+          {
+            ...metrics.channels[0],
+            latestTaskId: 13,
+            latestTaskStatus: 'run_failed',
+            latestTaskError: '来源响应 HTTP 503',
+            latestTaskAt: updatedAt,
+            reportTaskId: 12,
+            completedPages: 1,
+            listComplete: true,
+            discovered: 1,
+            uniqueLinks: 1,
+            listed: 1,
+            added: 1,
+            updated: 0,
+            pendingDetails: 8,
+            blockedDetails: 1,
+            retryingDetails: 2,
+            isolatedDetails: 3,
+          },
+        ],
+      },
+    }),
+  )
+  await page.route('**/api/host-reviews/*/resume', (route) => {
+    const request = route.request()
+    posted.push(request.method() + ' ' + new URL(request.url()).pathname)
+    return posted.length === 1
+      ? route.fulfill({ status: 409, json: { error: 'conflict', message: '许可已变化' } })
+      : route.fulfill({ status: 204 })
+  })
+  await page.goto('/operations')
+  for (const label of [
+    '运行失败',
+    '来源响应 HTTP 503',
+    '列表完成',
+    '内容退避 2',
+    '存储隔离 3',
+    '等待兼容节点 1',
+    '详情积压已达 24 小时',
+    '冷却至',
+  ]) {
+    await expect(page.getByText(label)).toBeVisible()
+  }
+  for (const id of [12, 13]) {
+    await expect(page.getByRole('link', { name: '任务 #' + id })).toHaveAttribute(
+      'href',
+      '/tasks?task=' + id,
+    )
+  }
+  const review = page.getByRole('button', { name: '核对主机' })
+  const confirm = page.getByRole('button', { name: '已核对，确认解除' })
+  await expect(review).toHaveCount(1)
+  await review.click()
+  await expect(page.getByRole('dialog')).toContainText('review.example')
+  await page.keyboard.press('Escape')
+  expect(posted).toEqual([])
+  await review.click()
+  await confirm.click()
+  await expect(page.getByRole('alert')).toContainText('许可已变化')
+  await expect(confirm).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await review.click()
+  await confirm.click()
+  await expect(review).toHaveCount(0)
+  await expect(page.getByText('cool.example')).toBeVisible()
+  expect(posted).toEqual(ids.map((id) => 'POST /api/host-reviews/' + id + '/resume'))
+})

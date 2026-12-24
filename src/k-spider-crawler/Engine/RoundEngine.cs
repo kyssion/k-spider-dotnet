@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Runtime.ExceptionServices;
 using KSpider.Grpc.Execution;
+using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Parser;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Kernel;
@@ -56,10 +57,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             {
                 var (list, parser) = bindings.List(round);
                 listHost = list.Address.Host;
-                IReadOnlyList<Listing> items = [];
-                await gateway.GetAsync(list.Address, ct, store: repository, inspect: page => items = parser.ReadList(page));
-                ct.ThrowIfCancellationRequested();
-                await repository.SaveListAsync(round, list.KeyPrefix, items, ct);
+                await DiscoverNativeAsync(round, list, parser, ct);
             }
         }
         catch (Exception ex) when (round.Mode == "skip" && listHost is not null && ex is HttpRequestException or InvalidDataException)
@@ -146,6 +144,45 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
     }
 
+    /// <summary>内置列表只有一页。与分页入口共用提交和失败报告，首屏异常也要留下本次尝试。</summary>
+    private async Task DiscoverNativeAsync(ChannelRound round, IListEndpoint list, IListParser parser, CancellationToken ct)
+    {
+        IReadOnlyList<Listing> items = [];
+        var parsing = false;
+        try
+        {
+            await gateway.GetAsync(list.Address, ct, store: repository, inspect: page =>
+            {
+                parsing = true;
+                items = parser.ReadList(page);
+            });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        {
+            await repository.RecordFailedPageAsync(round.Dispatch, 1, ct, parsing ? "parse_error" : "read_error");
+            throw;
+        }
+        ct.ThrowIfCancellationRequested();
+        // 三种模式沿用原来的单页窗口，只有追新模式可以在列表受阻后继续回填。
+        var progress = new PageProgress(1, round.Limit, items.Count >= ChannelRound.ScanLimit, true);
+        await CommitPageAsync(round, list.KeyPrefix, items, items.Count, progress, ct);
+    }
+
+    /// <summary>用新事务复核代次与已提交页。提交结果未知时不推断失败位置或重复提交。</summary>
+    private async Task<int> CommitPageAsync(ChannelRound round, string prefix, IReadOnlyList<Listing> items,
+        int discovered, PageProgress progress, CancellationToken ct)
+    {
+        try
+        {
+            return await repository.SaveListAsync(round, prefix, items, ct, discovered, progress);
+        }
+        catch (KDbException ex) when (!ct.IsCancellationRequested)
+        {
+            await repository.RecordFailedPageAsync(round.Dispatch, progress.Number, ct, ex.RolledBack ? "write_error" : "unknown");
+            throw;
+        }
+    }
+
     /// <summary>追新逐页提交，去重和预算覆盖整个派发。覆盖与追加保持原来的整批窗口。</summary>
     private async Task DiscoverAsync(ChannelRound round, CrawlRule rule, CancellationToken ct)
     {
@@ -214,17 +251,8 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             if (skip)
             {
                 // 名额耗尽后仍核对后页未保存的新键，数据库已有行和跨页重复项不占名额。
-                try
-                {
-                    remaining -= await repository.SaveListAsync(round, prefix, rows, ct, discovered,
-                        new PageProgress(number, remaining, capped, complete));
-                }
-                catch (KDbException ex) when (!ct.IsCancellationRequested)
-                {
-                    // 用新事务复核当前代次及已提交页。提交结果不明确时不猜测失败位置，也不重复提交该页。
-                    await repository.RecordFailedPageAsync(round.Dispatch, number, ct, ex.RolledBack ? "write_error" : "unknown");
-                    throw;
-                }
+                remaining -= await CommitPageAsync(round, prefix, rows, discovered,
+                    new PageProgress(number, remaining, capped, complete), ct);
                 rows.Clear();
                 discovered = 0;
             }

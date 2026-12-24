@@ -302,6 +302,10 @@ public sealed partial class RoundLiveTests : IAsyncDisposable
         var host = ReleaseList.Home.Host;
         var stale = await _store.AcquireHostAsync(host, _ct);
         await ExecuteAsync("UPDATE sys_host_cooldown SET lease_until=now()-interval '1 second'");
+        var expired = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => _store.AcquireHostAsync(host, _ct));
+        Assert.IsTrue(SourceFailure.WasDeferred(expired));
+        // 只模拟管理员核对后的结果。恢复编号和时间保护由控制台集成测试验证。
+        await ExecuteAsync("UPDATE sys_host_cooldown SET lease_token=NULL,lease_until=NULL WHERE lease_until<=now()");
         var current = await _store.AcquireHostAsync(host, _ct);
         await Assert.ThrowsExactlyAsync<KDbException>(() => _store.ReleaseHostAsync(host, stale, null, null, null));
         Assert.AreEqual(current, await ScalarAsync<Guid>("SELECT lease_token FROM sys_host_cooldown"));

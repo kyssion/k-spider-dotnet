@@ -345,6 +345,8 @@ public sealed class PostgresRepositoryLiveTests
             var other = await tasks.GetAsync(otherId, ct);
             Assert.IsNotNull(other);
             Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "busy", ct, manual: true));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(failed, node, "auto", ct));
+            Assert.AreEqual(failed.ExtraJson, (await tasks.GetAsync(failed.Id, ct))!.ExtraJson);
             Assert.IsTrue(await tasks.TryCancelAsync(other.Id, "释放测试渠道", ct));
 
             var claims = await Task.WhenAll(

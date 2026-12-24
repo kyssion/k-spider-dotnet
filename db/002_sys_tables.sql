@@ -132,6 +132,9 @@ ALTER TABLE sys_article_job
     DROP CONSTRAINT IF EXISTS sys_article_job_status_check,
     ADD CONSTRAINT sys_article_job_status_check CHECK(status IN ('queued','completed','paused'));
 ALTER TABLE sys_article_job ALTER COLUMN skipped SET DEFAULT 0;
+ALTER TABLE sys_article_job ADD COLUMN IF NOT EXISTS retry_first boolean NOT NULL DEFAULT false;
+COMMENT ON COLUMN sys_article_job.retry_first IS '周期加工本批优先重试，用于奇数名额的轮转';
+
 COMMENT ON TABLE sys_article_job IS '周期增量和管理端重放的批次结果与进度';
 COMMENT ON COLUMN sys_article_job.id IS '作业编号';
 COMMENT ON COLUMN sys_article_job.kind IS '增量或区间重放';
@@ -209,9 +212,17 @@ CREATE TABLE IF NOT EXISTS sys_host_cooldown (
     CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
     CHECK ((cooldown_until IS NULL) = (last_error IS NULL))
 );
+-- 恢复标识不携带采集令牌。旧库保留所有等待期限和在途许可，升级时只补齐编号。
+ALTER TABLE sys_host_cooldown
+    ADD COLUMN IF NOT EXISTS review_id uuid NOT NULL DEFAULT gen_random_uuid(),
+    ADD COLUMN IF NOT EXISTS released_token uuid;
+CREATE UNIQUE INDEX IF NOT EXISTS sys_host_review_idx ON sys_host_cooldown(review_id);
+COMMENT ON COLUMN sys_host_cooldown.review_id IS '每次领取刷新，只允许核对对应的过期许可';
+COMMENT ON COLUMN sys_host_cooldown.released_token IS '最近一次已确认释放的令牌，仅用于内部幂等补记';
+
 COMMENT ON TABLE sys_host_cooldown IS '同库采集节点共享的主机请求许可与冷却';
 COMMENT ON COLUMN sys_host_cooldown.host IS '规范化的小写主机名';
 COMMENT ON COLUMN sys_host_cooldown.lease_token IS '仅允许当前请求释放许可';
-COMMENT ON COLUMN sys_host_cooldown.lease_until IS '失联后可重新占用的数据库时间';
+COMMENT ON COLUMN sys_host_cooldown.lease_until IS '释放未确认时最早允许人工核对的数据库时间';
 COMMENT ON COLUMN sys_host_cooldown.cooldown_until IS '主机允许再次请求的最早时间';
 COMMENT ON COLUMN sys_host_cooldown.last_error IS '触发冷却的脱敏原因';

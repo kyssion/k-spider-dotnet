@@ -28,6 +28,12 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 39 | 冷却写入被拒后另一节点在第 60 秒再次请求。429 要求等待 1200 秒，拒写后只剩许可 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 UnconfirmedRateLimitRequiresReviewAfterExpiry 核对到期后零新增请求，TransientReleaseRetriesPreserveConfirmedDeadline 核对补记次数和期限 |
+| 40 | 历史冲突重派先改写代次再检查互斥。同渠道 running 与 run_failed 分别在互斥恢复前后对账 | [ContinuityLiveTests.cs](../../tests/k-spider-admin-tests/Live/ContinuityLiveTests.cs) 中 ConflictingRoundsPreserveAttemptUntilCancelled 核对启动前后两种状态，取消多余任务后只下行一次 |
+| 41 | 旧稿重试占满加工批次。每批 100 条，12100 条旧失败和一条新稿，模拟 125 轮仍无新结果 | [ContinuityLiveTests.cs](../../tests/k-spider-process-tests/ContinuityLiveTests.cs) 中 BothQueuesAdvanceUnderPressure 逐轮核对两类处理量，FairCycleSharesAndBorrowsSlots 验证单条轮转和借用 |
+| 42 | 并发重放失败漏计。两条重放同时等待同一详情，作业失败合计 2，文章仅 1 | [ContinuityLiveTests.cs](../../tests/k-spider-process-tests/ContinuityLiveTests.cs) 中 ConcurrentReplayCountsEveryFailure 核对排队和独立重放的同版计数、退避及换版重置 |
+| 43 | 内置首屏失败被旧报告遮蔽。内置列表 503 后仅有前次完成报告 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 NativeFirstPageFailureRecordsProgress 核对三种写入模式下的读取与解析失败，历史报告对照见 [operations.spec.ts](../../web/tests/operations.spec.ts) |
+| 44 | 长期待办缺少年龄告警。仍有新增时 1000 条待办积压 15 天 | [ContinuityLiveTests.cs](../../tests/k-spider-admin-tests/Live/ContinuityLiveTests.cs) 中 RecentSuccessDoesNotMaskBacklog 核对默认和自定义阈值、暂停渠道及分类统计 |
 | 33 | 超大限流响应丢失等待期限。429 要求等待 1200 秒，响应体超过 8 MiB 后仅记录 60 秒 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 OversizedRateLimitPreservesHeadersAcrossNodes 核对另一节点的请求次数与期限 |
 | 34 | 已识别的验证页未进入共享冷却。三个网关顺序读取同一 200 验证页，发送三次且共享冷却为零 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 ChallengePublishesCooldownBeforeNextNode 核对三次派发仅首次发送详情请求 |
 | 35 | 历史冷却主机占住队首。三轮后待办增至四条，健康主机详情请求为零 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 ColdHistoryYieldsWithoutLosingPosition 分别构造 1 条和 40 条积压，核对其他主机产出和到期回填 |

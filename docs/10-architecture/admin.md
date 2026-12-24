@@ -100,6 +100,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 | `/api/overview` | 已实现 | 渠道/任务/节点统计与最近失败；DTO 见 [0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) |
 | `/api/raw-data/*` | 已实现 | 只读分页；列表不含 raw，详情返回 base64；DTO 见 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
 | `/api/articles`、`/api/article-jobs`、`/api/operations` | 已实现 | 见本文「文章与运行保障」 |
+| `/api/host-reviews`、`/api/detail-faults`、`/api/article-faults` | 已实现 | 见本文「持续运行接口」 |
 
 ### 手动重试接口
 
@@ -135,6 +136,10 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 ### 持续运行接口
 
+依据 [0034-operational-continuity.md](../20-adr/0034-operational-continuity.md)，GET /api/operations 的渠道增加 latestTaskId、latestTaskStatus、latestTaskError、latestTaskAt（最近建单时间），无任务时为空。历史产出仍由 reportTaskId 定位。retryingDetails 统计尚未到内容重试时间的失败详情，isolatedDetails 统计当前输入的存储隔离。blockedDetails 保留能力等待口径。各类等待按条件独立统计。损坏的退避时间不计入内容等待。
+
+顶层 hostWaits 按主机列出有效冷却或到期未确认的许可，字段为 host、cooldownUntil、reason、leaseUntil 和 reviewId。仅可人工解除时返回非空恢复编号。POST /api/host-reviews/{id}/resume 使用该 UUID，成功 204，编号无效 400 validation，许可变化、尚未到期或仍在冷却返回 409 conflict。冲突任务、主机等待与超龄待办进入巡检告警。
+
 GET /api/operations 补充 incrementalFaults（当前增量拒写数）。各渠道增加 pendingDetails、blockedDetails、noNewData、reportTaskId 与最近有统计任务的 discovered（扫描条目）、uniqueLinks（轮内去重后链接）、listed（列表写入）、added（新增详情）、updated（覆盖详情）。统计按任务累计实际工作量，含重新派发。没有统计时报告编号为空。持续无新增按渠道计划与成功宽限计算，以最后新增为基准。异常任务告警标明编号和处置建议。
 
 报告任务增加 unlisted（skip 受保存预算限制而未写入的新键数，排除已知键）、scanCapped（扫描达到一万条去重上限）。以最近有报告的任务倒序计算 discoveryLimitStreak，skip 新键数达到当轮保存上限即记一次，未触顶或旧报告中断连续计数，历史清理后仅统计保留部分。oldestPendingAt 为尚未成功资源的最早待办起点，含退避和能力等待，清空后为 null。未保存或扫描触顶提示立即核对，连续触顶达 FailureThreshold 时提示检查保存预算与采集间隔。触顶不等于实际丢失。
@@ -147,7 +152,7 @@ GET /api/article-faults 按编号升序，after 为上一页末编号，缺省 0
 
 ## 配置
 
-`Admin:Monitoring` 下的 `IntervalSeconds`（默认 60）控制巡检间隔。`ProcessTimeoutSeconds`（300）判定加工心跳超时及最久排队告警，须长于加工周期。`SourceStaleHours`（24）为成功详情的宽限时间。启用的渠道在成功基准之后至少有一次计划已超过宽限才标记过期。无成功时取渠道创建与最早资源的较早时间。编辑、失败、无新增且无详情写入均不刷新基准。`BacklogThreshold`（100）触发待办告警。`FailureThreshold`（3）判定最近连续失败轮次。无节点、当前解析失败、重放故障或暂停、无活动和最近一轮放弃也提示。日志只写告警变化及恢复。
+`Admin:Monitoring` 下的 `IntervalSeconds`（默认 60）控制巡检间隔。`ProcessTimeoutSeconds`（300）判定加工心跳超时及最久排队告警，须长于加工周期。`SourceStaleHours`（24）为成功详情的宽限时间。启用的渠道在成功基准之后至少有一次计划已超过宽限才标记过期。无成功时取渠道创建与最早资源的较早时间。编辑、失败、无新增且无详情写入均不刷新基准。`BacklogThreshold`（100）触发加工待办告警。`DetailBacklogHours`（默认 24，范围 1 至 87600 小时）判定启用渠道的详情积压。最早待办达到该时长即告警，最近新增不影响判断。`FailureThreshold`（3）判定最近连续失败轮次。无节点、当前解析失败、重放故障或暂停、无活动和最近一轮放弃也提示。日志只写告警变化及恢复。
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |

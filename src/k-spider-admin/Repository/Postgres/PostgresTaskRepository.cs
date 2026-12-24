@@ -349,16 +349,15 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         bool manual = false)
     {
         // 旧任务的轮次窗口、配置和业务重试信息都不能因手动点击而改变。
+        var channelId = TaskDetail.ChannelOf(expected.TaskDetailJson);
+        if (channelId <= 0)
+        {
+            return Task.FromResult(false);
+        }
         var eligible = manual ? $"""
             status IN ({ManualRetryStatuses}) AND task_type='channel_round'
             AND task_detail->>'round_type'='list'
-            AND EXISTS (
-                SELECT 1 FROM channel c
-                WHERE c.id=(sys_task.task_detail->>'channel_id')::bigint AND c.status='active' FOR SHARE)
-            AND NOT EXISTS (
-                SELECT 1 FROM sys_task other
-                WHERE other.id<>sys_task.id AND other.status IN ({NonTerminalStatuses})
-                  AND other.task_detail->>'channel_id'=sys_task.task_detail->>'channel_id')
+            AND EXISTS (SELECT 1 FROM channel c WHERE c.id=@channel AND c.status='active')
             """ : $"status IN ({NonTerminalStatuses})";
         var sql = $"""
             UPDATE sys_task
@@ -370,10 +369,33 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                         CASE WHEN @manual::boolean THEN jsonb_build_object()
                              ELSE jsonb_build_object('fail_count', COALESCE((extra->>'fail_count')::int, 0) + 1) END
             WHERE {SameAttempt} AND {eligible} AND {Deadline}>clock_timestamp()
+                AND task_detail->>'channel_id'=@channel::text
+                AND NOT EXISTS (
+                    SELECT 1 FROM sys_task other WHERE other.id<>sys_task.id
+                      AND other.status IN ({NonTerminalStatuses})
+                      AND other.task_detail->>'channel_id'=@channel::text)
             """;
 
-        return ExecuteAffectedAsync(sql, cancellationToken,
-            [.. Observed(expected), Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual)]);
+        // 先与新建任务锁定同一渠道。锁后独立语句读取新快照，不能提前轮换代次或递增次数。
+        return ExecuteAsync(async db =>
+        {
+            await using var transaction = await db.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken);
+            try
+            {
+                await db.ExecuteAsync("SET LOCAL lock_timeout='2s'", cancellationToken);
+                await db.ExecuteAsync("SELECT id FROM channel WHERE id=@channel FOR UPDATE", cancellationToken,
+                    Parameter("channel", channelId));
+                var changed = await db.ExecuteAsync(sql, cancellationToken, [.. Observed(expected),
+                    Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual), Parameter("channel", channelId)]);
+                await transaction.CommitAsync(cancellationToken);
+                return changed == 1;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }, cancellationToken);
     }
 
     public Task<bool> TryAbandonAsync(SysTaskRecord expected, string reason, CancellationToken cancellationToken)

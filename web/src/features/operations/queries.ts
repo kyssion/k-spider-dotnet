@@ -12,6 +12,7 @@ import {
   listArticleJobs,
   replayArticles,
   resumeArticleJob,
+  resumeHost,
   type JobFilters,
   type ArticleFilters,
 } from '../../api/endpoints/operations'
@@ -67,9 +68,19 @@ export function useReplay() {
   return useJobMutation(replayArticles)
 }
 
-/** 恢复原作业，冲突时提示重新核对。 */
-export function useResumeJob() {
-  return useJobMutation(resumeArticleJob)
+/** 作业用数值编号，主机核对用独立 UUID。冲突或回执丢失时重新读取状态，不重发写请求。 */
+export function useResumeOperation() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (id: number | string) =>
+      typeof id === 'number' ? resumeArticleJob(id) : resumeHost(id),
+    retry: false,
+    onSettled: (_, __, id) =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: queryKeys.operations }),
+        typeof id === 'number' && client.invalidateQueries({ queryKey: queryKeys.articles.jobs }),
+      ]),
+  })
 }
 
 /** 用运行保障公共前缀失效缓存，恢复后同步刷新计数和列表。
