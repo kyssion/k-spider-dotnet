@@ -92,6 +92,7 @@ public sealed class ReleaseTests
         var mapped = IPAddress.Parse("198.18.0.10");
         var denied = Assert.ThrowsExactly<HttpRequestException>(() => domains.SelectTargets([mapped]));
         var inner = new HttpRequestException(HttpRequestError.ConnectionError, "https://example.org/?key=sensitive", denied);
+        Assert.IsTrue(SourceFailure.WasDeferred(inner));
         var clock = new Clock();
         using var handler = new ResponseHandler(_ => throw inner);
         using var client = new HttpClient(handler);

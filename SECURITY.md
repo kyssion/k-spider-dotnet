@@ -32,7 +32,7 @@
 | admin 无用户控制，API 与页面全匿名 | 用户系统已按 [0014-remove-user-system-for-now.md](docs/20-adr/0014-remove-user-system-for-now.md) 暂缓移除；可达端口者即可读数据与执行暂停/取消。仅允许回环绑定，反向代理或端口转发仍可能扩大访问范围，不得暴露到不可信网络；未来设计见 [auth.md](docs/10-architecture/auth.md) |
 | 审计日志无操作者身份 | 用户系统移除期间，渠道启停/任务取消日志不携带操作者；回归后恢复 |
 | 节点共享部署令牌 | 无法单独吊销某一节点，泄露时需轮换整个部署的令牌。传输约束见 [distributed.md](docs/10-architecture/distributed.md)「监听端点」，操作见 [dev-workflow.md](docs/30-guides/dev-workflow.md)「远程节点接入」 |
-| 本地离线构建不做依赖审计 | 后端 NuGet 审计随 restore / build 输出；前端 `pnpm audit` 只在 CI 联网执行 |
+| 本地默认校验不请求前端审计服务 | 后端 NuGet 审计随 restore / build 输出。前端联网验证入口见 [dev-workflow.md](docs/30-guides/dev-workflow.md)「常用命令」，审计范围见 [testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」 |
 | v1 归档代码 | 不作现行依据，不承诺安全修复 |
 
 ## 安全相关权威文档

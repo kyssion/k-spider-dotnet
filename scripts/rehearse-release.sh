@@ -94,10 +94,10 @@ ready() {
         return path==="/api/health" ? res.text() : res.json()
       }
       Promise.all([get("/api/health"),get("/api/operations"),get("/api/articles"),get("/api/nodes"),
-        get("/api/raw-data/sources"),get("/api/article-faults"),get("/api/article-jobs/history")])
+        get("/api/raw-data/sources"),get("/api/detail-faults"),get("/api/article-faults"),get("/api/article-jobs/history")])
         .then(([,ops,articles])=>{
           const current=articles.items.filter(a=>a.inputState==="current" && a.status==="success")
-          if(ops.onlineNodes!==1 || !ops.lastCycleAt || current.length!==3 ||
+          if(ops.onlineNodes!==1 || ops.detailFaults!==0 || !ops.lastCycleAt || current.length!==3 ||
              !current.some(a=>a.title.includes("吴清主席")) || !current.some(a=>a.title.includes("四箭齐发")))
             process.exitCode=1
         }).catch(()=>process.exitCode=1)'; then
@@ -141,15 +141,26 @@ snapshot() {
   sql -d "$1" -c "SELECT id,encode(raw,'base64') FROM data_detail ORDER BY id;
                   SELECT detail_id,title,body FROM processed_article ORDER BY detail_id;"
 }
+# 停写后的隔离库中补入非空运行状态，防止只验证空表。演练不向该主机发送请求。
+sql -1 -f - <<'SQL'
+INSERT INTO sys_host_cooldown(host,cooldown_until,last_error)
+VALUES ('example.invalid',now()+interval '1 hour','来源响应 HTTP 429');
+INSERT INTO sys_detail_fault(source_id,input_hash,attempts,last_error)
+VALUES (1,sha256('expired'::bytea),5,'过期输入拒写');
+SQL
 snapshot postgres > "$work/before"
 pg_dump -Fc -Z0 -f "$work/backup.dump" postgres
 createdb -T template0 restored
 pg_restore --exit-on-error --single-transaction -d restored "$work/backup.dump"
 # 在还原库的独立副本内验证等长改写，保留原始还原结果。
 sql -d restored -f "$pkg/verify-restore.sql" > "$work/clean"
-for target in data_source processed_article; do
+for target in data_source processed_article sys_detail_fault sys_host_cooldown; do
   if [[ $target == data_source ]]; then
     mutation="UPDATE data_source SET raw=set_byte(raw,0,get_byte(raw,0)#1) WHERE id=1"
+  elif [[ $target == sys_detail_fault ]]; then
+    mutation="UPDATE sys_detail_fault SET input_hash=sha256('changed'::bytea)"
+  elif [[ $target == sys_host_cooldown ]]; then
+    mutation="UPDATE sys_host_cooldown SET cooldown_until=cooldown_until+interval '1 minute'"
   else
     mutation="UPDATE processed_article SET body=repeat('x',octet_length(body)) WHERE id=(SELECT min(id) FROM processed_article)"
   fi
@@ -163,6 +174,7 @@ for target in data_source processed_article; do
   fi
 done
 echo '列表和文章的等长改写均被检出'
+echo '详情隔离与主机冷却改写均被检出'
 snapshot restored > "$work/after"
 cmp "$work/before" "$work/after"
 export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=restored"

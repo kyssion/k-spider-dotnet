@@ -67,6 +67,10 @@ export interface ChannelHealth {
   blockedDetails: number
   noNewData: boolean
   reportTaskId: number | null
+  /** 页码只反映最新派发，旧任务或未启用逐页提交时为空。 */
+  completedPages: number | null
+  failedPage: number | null
+  listComplete: boolean | null
   discovered: number
   uniqueLinks: number
   listed: number
@@ -92,6 +96,7 @@ export interface Operations {
   waitingArticles: number
   unsupportedDetails: number
   incrementalFaults: number
+  detailFaults: number
   channels: ChannelHealth[]
   alerts: string[]
 }
@@ -188,4 +193,31 @@ export function listArticleFaults(after: number) {
  */
 export function resumeArticleFault(id: number) {
   return apiRequest<void>('/api/article-faults/' + id + '/resume', { method: 'POST' })
+}
+
+/** 当前资源输入的详情拒写，操作编号在输入改变后失效。 */
+export interface DetailFault {
+  id: number
+  sourceId: number
+  channelId: number
+  attempts: number
+  lastError: string
+  nextAttemptAt: string | null
+  updatedAt: string
+}
+
+/** 按隔离编号查询详情写入故障。
+ * @param after 前一页最后的隔离编号。
+ * @returns 当前版本仍在退避或暂停的记录。
+ */
+export function listDetailFaults(after: number) {
+  return apiRequest<DetailFault[]>('/api/detail-faults' + buildQuery({ after }))
+}
+
+/** 清除当前输入的暂停状态，等待后续轮次回填。
+ * @param id 当前隔离编号。
+ * @returns 恢复确认。
+ */
+export function resumeDetailFault(id: number) {
+  return apiRequest<void>('/api/detail-faults/' + id + '/resume', { method: 'POST' })
 }

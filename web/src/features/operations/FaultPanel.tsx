@@ -1,41 +1,51 @@
 import { useState } from 'react'
-import type { ArticleFault } from '../../api/endpoints/operations'
+import type { ArticleFault, DetailFault } from '../../api/endpoints/operations'
 import { DataTable, TableTime, TableToolbar } from '../../components/data/DataTable'
 import { ErrorState } from '../../components/feedback/ErrorState'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Dialog } from '../../components/ui/Dialog'
-import { useArticleFaults, useResumeFault } from './queries'
+import { useFaults, useResumeFault } from './queries'
 
-/** 将存储拒写和内容解析失败分开处理，暂停操作始终指向打开对话框时的版本。 */
-export function FaultPanel() {
+/** 将存储拒写和内容解析失败分开处理，暂停操作始终指向打开对话框时的版本。
+ * @param props 指定隔离阶段，列表、游标和恢复请求独立维护。
+ * @param props.kind 详情采集或增量加工。
+ * @returns 当前阶段的故障及人工恢复入口。
+ */
+export function FaultPanel(props: { kind: 'article' | 'detail' }) {
+  const label = props.kind === 'detail' ? '详情' : '增量'
   const [history, setHistory] = useState<number[]>([0])
-  const [selected, setSelected] = useState<ArticleFault>()
-  const query = useArticleFaults(history.at(-1) ?? 0)
-  const resume = useResumeFault()
+  const [selected, setSelected] = useState<ArticleFault | DetailFault>()
+  const query = useFaults(props.kind, history.at(-1) ?? 0)
+  const resume = useResumeFault(props.kind)
   const rows = query.data ?? []
   return (
     <Card>
-      <TableToolbar icon="layers" label="增量写入隔离" />
+      <TableToolbar icon="layers" label={label + '写入隔离'} />
       {query.isError ? (
         <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />
       ) : (
         <DataTable
-          ariaLabel="增量写入隔离"
+          ariaLabel={label + '写入隔离'}
           rows={rows}
           rowKey={(row) => row.id}
           emptyTitle={query.isPending ? '正在核对输入' : '本页暂无待处理记录'}
           columns={[
             {
               key: 'detail',
-              header: '原文',
+              header: props.kind === 'detail' ? '资源' : '原文',
               slot: 'title',
-              render: (row) => '渠道 #' + row.channelId + ' · 详情 #' + row.detailId,
+              render: (row) =>
+                '渠道 #' +
+                row.channelId +
+                ('sourceId' in row ? ' · 资源 #' + row.sourceId : ' · 详情 #' + row.detailId),
             },
             {
               key: 'version',
-              header: '输入版本',
-              render: (row) => <TableTime value={row.inputTime} absolute />,
+              header: props.kind === 'detail' ? '最近拒写' : '输入版本',
+              render: (row) => (
+                <TableTime value={'updatedAt' in row ? row.updatedAt : row.inputTime} absolute />
+              ),
             },
             {
               key: 'error',
@@ -57,7 +67,7 @@ export function FaultPanel() {
                       setSelected(row)
                     }}
                   >
-                    恢复增量 #{row.id}
+                    恢复{label} #{row.id}
                   </Button>
                 ),
             },
@@ -80,7 +90,7 @@ export function FaultPanel() {
       {selected && (
         <Dialog
           open
-          title="恢复增量写入"
+          title={'恢复' + label + '写入'}
           busy={resume.isPending}
           onClose={() => setSelected(undefined)}
           footer={
@@ -93,13 +103,15 @@ export function FaultPanel() {
                 })
               }
             >
-              确认恢复增量
+              确认恢复{label}
             </Button>
           }
         >
           <p>
-            请确认已排除存储故障。详情 #{selected.detailId}{' '}
-            将重新进入增量选择，仍受同版本重放隔离约束。
+            请确认已排除存储故障。
+            {'sourceId' in selected
+              ? '资源 #' + selected.sourceId + ' 将在后续采集轮次重新参与回填。'
+              : '详情 #' + selected.detailId + ' 将重新进入增量选择，仍受同版本重放隔离约束。'}
           </p>
           {resume.error && <p role="alert">{resume.error.message}</p>}
         </Dialog>

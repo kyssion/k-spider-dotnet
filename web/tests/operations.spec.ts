@@ -384,3 +384,65 @@ test('查看轮次覆盖并确认恢复增量拒写', async ({ page }) => {
   await expect(page.getByText('增量写入隔离')).toHaveCount(0)
   expect(resumed).toBe(true)
 })
+
+test('列表失败页与详情隔离分别展示，恢复时按隔离编号确认', async ({ page }) => {
+  let resumed = false
+  await page.route('**/api/operations', (r) =>
+    r.fulfill({
+      json: {
+        ...metrics,
+        detailFaults: resumed ? 0 : 1,
+        channels: [
+          {
+            ...metrics.channels[0],
+            reportTaskId: 44,
+            completedPages: 1,
+            failedPage: 2,
+            listComplete: false,
+            discovered: 50,
+            uniqueLinks: 50,
+            listed: 50,
+            unlisted: 0,
+            added: 1,
+            updated: 0,
+          },
+        ],
+      },
+    }),
+  )
+  await page.route('**/api/article-jobs/history?**', (r) =>
+    r.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 10 } }),
+  )
+  await page.route('**/api/detail-faults?**', (r) =>
+    r.fulfill({
+      json: resumed
+        ? []
+        : [
+            {
+              id: 9,
+              channelId: 2,
+              sourceId: 23,
+              attempts: 5,
+              lastError: '详情存储失败',
+              updatedAt,
+              nextAttemptAt: null,
+            },
+          ],
+    }),
+  )
+  await page.route('**/api/detail-faults/9/resume', (r) => {
+    expect(r.request().method()).toBe('POST')
+    resumed = true
+    return r.fulfill({ status: 204 })
+  })
+  await page.goto('/operations')
+  await expect(page.getByText('本次已完成 1 页', { exact: false })).toBeVisible()
+  await expect(page.getByText('第 2 页失败')).toBeVisible()
+  await expect(page.getByText('渠道 #2 · 资源 #23')).toBeVisible()
+  await page.getByRole('button', { name: '恢复详情 #9' }).click()
+  await expect(page.getByText(/后续采集轮次重新参与回填/)).toBeVisible()
+  expect(resumed).toBe(false)
+  await page.getByRole('button', { name: '确认恢复详情' }).click()
+  await expect(page.getByText('详情写入隔离')).toHaveCount(0)
+  expect(resumed).toBe(true)
+})

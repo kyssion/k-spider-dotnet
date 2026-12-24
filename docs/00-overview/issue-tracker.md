@@ -28,6 +28,9 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 30 | 详情首行持续拒写，重派两次后仍有 6 条资源、0 条详情 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 DetailRejectionYieldsAndPausesPerInput 验证后续条目提交、暂停和恢复 |
+| 31 | 新浪登记响应首页有 50 个不同链接，第二页 503 后未保存任何资源 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 FailedPagePreservesSavedLinksAcrossRedispatch 验证滚动前已保存链接可在重派后补齐 |
+| 32 | 详情返回 429 后换节点提前请求，冷却期内未发出的请求消耗内容重试次数 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 SharedCooldownDoesNotChargeUnsentDetails 核对请求次数与失败归属 |
 | 27 | 锁定依赖触发联网审计，日常验证与推送检查不一致 | 冻结安装和共用审计入口见 [0030-release-gates.md](../20-adr/0030-release-gates.md)，远端结果见 [roadmap.md](roadmap.md) M8.1 |
 | 28 | 滚动列表的新增条目超过详情名额时，下一轮可能找不到上轮未保存的链接 | [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md) 覆盖翻页、列表滚动和重启后的回填 |
 | 29 | 每轮只取一条时，反复覆盖置顶项会挤占旧待办 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 OlderPendingPrecedesRefreshedPinnedItem 复现旧版再次领取编号 1，修复后先领取等待更久的编号 2 |

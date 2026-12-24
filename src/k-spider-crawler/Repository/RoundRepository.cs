@@ -40,7 +40,7 @@ internal sealed partial class RoundRepository(string connectionString)
     /// <summary>下行流可能先于 admin 的 pushed 更新到达。只对同一代的 pushing 短暂等待。</summary>
     internal async Task<bool> ClaimAsync(Dispatch task, CancellationToken ct)
     {
-        const string claim = "UPDATE sys_task SET status='running',update_time=now() WHERE " + Owner + " AND status='pushed'";
+        const string claim = "UPDATE sys_task SET status='running',extra=extra-'completed_pages'-'failed_page'-'list_complete',update_time=now() WHERE " + Owner + " AND status='pushed'";
         const string state = "SELECT status FROM sys_task WHERE " + Owner;
         for (var attempt = 0; attempt < 50; attempt++)
         {

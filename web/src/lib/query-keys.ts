@@ -43,8 +43,10 @@ export const queryKeys = {
   },
   operations: ['operations'] as const,
   /** 按游标分页，复用运行保障前缀统一失效。
+   * @param kind 区分详情和文章写入，避免同编号命中错误缓存。
    * @param after 前一页最后的隔离编号。
    * @returns 当前批次的缓存键。
    */
-  articleFaults: (after: number) => ['operations', 'faults', after] as const,
+  faults: (kind: 'article' | 'detail', after: number) =>
+    ['operations', 'faults', kind, after] as const,
 }

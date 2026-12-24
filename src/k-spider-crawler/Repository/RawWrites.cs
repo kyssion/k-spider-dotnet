@@ -4,6 +4,7 @@ using KSpider.Grpc.Execution;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Parser;
 using LinqToDB.Data;
+using Npgsql;
 
 namespace KSpider.Crawler.Repository;
 
@@ -11,13 +12,17 @@ namespace KSpider.Crawler.Repository;
 internal sealed record Resource(long Id, long ChannelId, string Key, string Detail, string Mode, byte[] Raw,
     string Source, string? RuleJson, DateTimeOffset QueuedAt, DateTimeOffset Cutoff);
 
+/// <summary>页进度仅在对应资源提交时生效，剩余配额按本次派发累计。</summary>
+internal sealed record PageProgress(int Number, int Remaining, bool Capped, bool Complete);
+
 internal sealed partial class RoundRepository
 {
     /// <summary>单次批量参数化写入。先对 skip 排除存量再截取；append 重派仍只处理原窗口内的前 N 条。</summary>
-    internal Task<int> SaveListAsync(ChannelRound round, string prefix, IReadOnlyList<Listing> rows, CancellationToken ct, int? discovered = null)
+    internal Task<int> SaveListAsync(ChannelRound round, string prefix, IReadOnlyList<Listing> rows, CancellationToken ct, int? discovered = null,
+        PageProgress? progress = null)
     {
         // 候选计数和落库共享同一份快照，区分因预算遗漏的新键与已经保存的旧键。
-        var limit = round.Crawl?.DiscoveryLimit ?? round.Limit;
+        var limit = progress?.Remaining ?? round.Crawl?.DiscoveryLimit ?? round.Limit;
         const string insert = """
             WITH candidates AS MATERIALIZED (
               SELECT incoming.* FROM unnest(@keys::text[],@payloads::bytea[],@extras::text[])
@@ -63,7 +68,16 @@ internal sealed partial class RoundRepository
                 new DataParameter("detail", round.Detail), new DataParameter("mode", round.Mode),
                 new DataParameter("keys", keys), new DataParameter("payloads", payloads),
                 new DataParameter("extras", snapshots), new DataParameter("limit", limit))).Single();
-            var hit = round.Mode == "skip" && eligible >= limit;
+            if (round.Mode == "overwrite" && changed > 0)
+            {
+                // 覆盖后立即清理失效版本，即使后续原文又变回原值，也不能复活旧暂停编号。
+                await db.ExecuteAsync($"""
+                    DELETE FROM sys_detail_fault f USING data_source s
+                    WHERE f.source_id=s.id AND s.channel_id=@channel AND s.record_key=ANY(@keys::text[])
+                        AND f.input_hash<>{DetailInputs.Hash}
+                    """, ct, new DataParameter("channel", round.ChannelId), new DataParameter("keys", keys));
+            }
+            var hit = round.Mode == "skip" && eligible > 0 && eligible >= limit;
             // 任务行已在批次入口按代次锁定。重派保留前次已提交的产出，失败批次不增加任何计数。
             await db.ExecuteAsync("""
                 UPDATE sys_task SET extra=extra || jsonb_build_object(
@@ -73,14 +87,24 @@ internal sealed partial class RoundRepository
                     'unlisted',coalesce((extra->>'unlisted')::bigint,0)+@unlisted,
                     'discovery_limit_hit',coalesce(extra->>'discovery_limit_hit'='true',false) OR @hit,
                     'scan_capped',coalesce(extra->>'scan_capped'='true',false) OR @capped)
+                    || CASE WHEN @page>0 THEN jsonb_build_object('completed_pages',@page,'list_complete',@complete)
+                        ELSE jsonb_build_object() END
                 WHERE id=@id
                 """, ct, new DataParameter("id", round.Dispatch.Id), new DataParameter("seen", discovered ?? rows.Count),
                 new DataParameter("links", rows.Count), new DataParameter("changed", changed),
                 new DataParameter("unlisted", hit ? eligible - limit : 0), new DataParameter("hit", hit),
-                new DataParameter("capped", rows.Count >= ChannelRound.ScanLimit));
+                new DataParameter("capped", progress?.Capped ?? rows.Count >= ChannelRound.ScanLimit),
+                new DataParameter("page", progress?.Number ?? 0), new DataParameter("complete", progress?.Complete ?? false));
             return changed;
         }, ct);
     }
+
+    /// <summary>包括首屏失败，保留此前已提交的计数并记录本代的中断位置。</summary>
+    internal Task RecordFailedPageAsync(Dispatch task, int page, CancellationToken ct) =>
+        BatchAsync(task, db => db.ExecuteAsync("""
+            UPDATE sys_task SET extra=extra || jsonb_build_object(
+                'completed_pages',@page-1,'failed_page',@page,'list_complete',false) WHERE id=@id
+            """, ct, new DataParameter("page", page), new DataParameter("id", task.Id)), ct);
 
     private static string Conflict(string mode, string overwrite) => mode switch
     {
@@ -94,10 +118,12 @@ internal sealed partial class RoundRepository
     internal Task<Resource?> TakeAsync(ChannelRound round, CancellationToken ct, Resource? after = null,
         string[]? hosts = null, string[]? adapters = null)
     {
-        const string sql = """
+        const string sql = $"""
             UPDATE data_source SET exec_status='running',update_time=now()
             WHERE id=(
-              SELECT id FROM data_source WHERE channel_id=@channel AND exec_status<>'success'
+              SELECT s.id FROM data_source s WHERE s.channel_id=@channel AND s.exec_status<>'success'
+              AND NOT EXISTS (SELECT 1 FROM sys_detail_fault f WHERE {DetailInputs.Current}
+                AND (f.next_attempt_at IS NULL OR f.next_attempt_at>coalesce(@cutoff::timestamptz,statement_timestamp())))
               AND (coalesce(retry_queued_at,pending_since,create_time),id) >
                   (coalesce(@after::timestamptz,'-infinity'::timestamptz),@afterId)
               AND coalesce(retry_queued_at,pending_since,create_time)<=coalesce(@cutoff::timestamptz,statement_timestamp())
@@ -134,8 +160,15 @@ internal sealed partial class RoundRepository
             """, ct, new DataParameter("host", host), new DataParameter("source", source.Id),
             new DataParameter("channel", source.ChannelId)), ct);
 
-    /// <summary>只在详情成功落库后标记资源成功。任一步失败同时回滚，下一轮可以安全重试。</summary>
-    internal Task SaveDetailAsync(Dispatch task, Resource source, Uri address, byte[] raw, CancellationToken ct)
+    /// <summary>未发出请求时保留待办顺序和原有内容重试记录，供冷却结束后重新领取。</summary>
+    internal Task ReturnPendingAsync(Dispatch task, Resource source, CancellationToken ct) =>
+        BatchAsync(task, db => db.ExecuteAsync("""
+            UPDATE data_source SET exec_status='pending',update_time=now()
+            WHERE id=@source AND channel_id=@channel AND exec_status='running'
+            """, ct, new DataParameter("source", source.Id), new DataParameter("channel", source.ChannelId)), ct);
+
+    /// <summary>仅详情语句明确拒绝单行时返回 false。其他存储故障回滚整笔事务。</summary>
+    internal Task<bool> SaveDetailAsync(Dispatch task, Resource source, Uri address, byte[] raw, CancellationToken ct)
     {
         const string insert = """
             INSERT INTO data_detail (channel_id,source_id,record_key,fetch_url,adapter,raw,write_mode,update_time)
@@ -154,22 +187,69 @@ internal sealed partial class RoundRepository
         // 同一语句的旧快照用于区分插入与覆盖。冲突跳过没有返回行，不算成功写入。
         var sql = "WITH written AS (" + insert + " " + Conflict(source.Mode, overwrite) + """
              RETURNING id)
-            UPDATE sys_task SET extra=extra || jsonb_build_object(
-                'added',coalesce((extra->>'added')::bigint,0)+(NOT existed)::int,
-                'updated',coalesce((extra->>'updated')::bigint,0)+existed::int)
-            FROM (SELECT EXISTS(SELECT 1 FROM data_detail WHERE source_id=@source AND record_key=@key) AS existed) prior
-            WHERE sys_task.id=@task AND EXISTS(SELECT 1 FROM written)
+            SELECT EXISTS(SELECT 1 FROM data_detail WHERE source_id=@source AND record_key=@key)
+            WHERE EXISTS(SELECT 1 FROM written)
             """;
         return BatchAsync(task, async db =>
         {
-            await db.ExecuteAsync(sql, ct, new DataParameter("task", task.Id), new DataParameter("channel", source.ChannelId),
-                new DataParameter("source", source.Id), new DataParameter("key", source.Key),
-                new DataParameter("url", address.AbsoluteUri), new DataParameter("adapter", source.Detail),
-                new DataParameter("raw", raw), new DataParameter("mode", source.Mode));
+            await db.ExecuteAsync("SAVEPOINT detail_write", ct);
+            List<bool> written;
+            try
+            {
+                written = await db.QueryToListAsync(r => r.GetBoolean(0), sql, ct,
+                    new DataParameter("channel", source.ChannelId), new DataParameter("source", source.Id),
+                    new DataParameter("key", source.Key), new DataParameter("url", address.AbsoluteUri),
+                    new DataParameter("adapter", source.Detail), new DataParameter("raw", raw), new DataParameter("mode", source.Mode));
+            }
+            catch (PostgresException ex) when (!ct.IsCancellationRequested &&
+                (ex.SqlState.StartsWith("22", StringComparison.Ordinal) ||
+                 ex.SqlState.StartsWith("23", StringComparison.Ordinal) || ex.SqlState == "P0001"))
+            {
+                // 仅撤回详情插入。任务锁仍在，隔离失败、资源不匹配均交给外层回滚。
+                await db.ExecuteAsync("ROLLBACK TO SAVEPOINT detail_write", ct);
+                if (await db.ExecuteAsync("""
+                    UPDATE data_source SET exec_status='pending',retry_queued_at=clock_timestamp(),update_time=now()
+                    WHERE id=@source AND channel_id=@channel AND exec_status='running'
+                    """, ct, new DataParameter("source", source.Id), new DataParameter("channel", source.ChannelId)) != 1)
+                {
+                    throw;
+                }
+                await IsolateAsync(db, source.Id, ex.SqlState, ct);
+                return false;
+            }
+
+            // 统计和资源更新的异常不能被当成单条拒写；冲突跳过也要清掉之前的隔离。
+            if (written.Count > 0)
+            {
+                await db.ExecuteAsync("""
+                    UPDATE sys_task SET extra=extra || jsonb_build_object(
+                        'added',coalesce((extra->>'added')::bigint,0)+(NOT @existed)::int,
+                        'updated',coalesce((extra->>'updated')::bigint,0)+@existed::int)
+                    WHERE id=@task
+                    """, ct, new DataParameter("task", task.Id), new DataParameter("existed", written.Single()));
+            }
+            await db.ExecuteAsync("DELETE FROM sys_detail_fault WHERE source_id=@source", ct, new DataParameter("source", source.Id));
             return await db.ExecuteAsync(success, ct, new DataParameter("source", source.Id),
                 new DataParameter("channel", source.ChannelId)) == 1
-                ? 1 : throw new DispatchLostException();
+                ? true : throw new DispatchLostException();
         }, ct);
+    }
+
+    /// <summary>同一输入累计退避，换版重新分配编号，过期页面不能恢复新版本。</summary>
+    private static async Task IsolateAsync(DataConnection db, long sourceId, string state, CancellationToken ct)
+    {
+        await db.ExecuteAsync($"""
+            DELETE FROM sys_detail_fault f USING data_source s
+            WHERE s.id=@source AND f.source_id=s.id AND f.input_hash<>{DetailInputs.Hash}
+            """, ct, new DataParameter("source", sourceId));
+        await db.ExecuteAsync($"""
+            INSERT INTO sys_detail_fault AS f(source_id,input_hash,attempts,last_error,next_attempt_at)
+            SELECT s.id,{DetailInputs.Hash},1,@reason,clock_timestamp()+interval '5 seconds'
+            FROM data_source s WHERE s.id=@source
+            ON CONFLICT (source_id) DO UPDATE SET attempts=f.attempts+1,last_error=excluded.last_error,
+              update_time=clock_timestamp(),next_attempt_at=CASE WHEN f.attempts<4
+                THEN clock_timestamp()+interval '5 seconds'*power(2,f.attempts) END
+            """, ct, new DataParameter("source", sourceId), new DataParameter("reason", $"详情写入被拒绝（SQLSTATE {state}）"));
     }
 
     /// <summary>只记录数据错误，保留原始条目和历史详情。存储异常和取消不得进入此路径。</summary>

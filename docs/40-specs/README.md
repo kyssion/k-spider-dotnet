@@ -107,3 +107,4 @@
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。
 | [0017-continuity.md](0017-continuity.md) | 持续采集与故障处置 | 已实现 |
 | [0018-discovery-queue.md](0018-discovery-queue.md) | 追新保存与公平回填 | 已实现 |
+| [0019-crawl-recovery.md](0019-crawl-recovery.md) | 持续采集故障恢复 | 已实现 |

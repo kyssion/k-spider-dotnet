@@ -502,6 +502,55 @@ public sealed class ConsoleLiveTests
         Assert.IsEmpty((await client.GetFromJsonAsync<ArticleFaultView[]>("/api/article-faults", ct))!);
     });
 
+    /// <summary>首屏失败也必须可见。只有当前输入且已经暂停的编号可以恢复。</summary>
+    [TestMethod]
+    public Task DetailFaultsRespectInputAndPauseState() => WithConsoleAsync(async (client, db, services, ct) =>
+    {
+        await using var command = new NpgsqlCommand($$"""
+            INSERT INTO channel_category(name,path) VALUES ('测试','test');
+            INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter) VALUES (1,'测试','s','d');
+            INSERT INTO data_source(channel_id,record_key,adapter,raw,detail_adapter,extra)
+            SELECT 1,n::text,'s','abc','d','{"fail_count":2}' FROM generate_series(1,3) n;
+            INSERT INTO sys_detail_fault(source_id,input_hash,attempts,last_error,next_attempt_at)
+            SELECT s.id,{{DetailInputs.Hash}},CASE WHEN s.id=3 THEN 1 ELSE 5 END,'拒写',
+                CASE WHEN s.id=3 THEN now()+interval '5 seconds' END FROM data_source s ORDER BY s.id;
+            INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+            VALUES (gen_random_uuid(),'channel_round','{"channel_id":1}','run_failed',
+                '{"completed_pages":0,"failed_page":1,"list_complete":false}');
+            """, db);
+        await command.ExecuteNonQueryAsync(ct);
+        var ops = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
+        Assert.IsNotNull(ops);
+        Assert.AreEqual(3L, ops.DetailFaults);
+        Assert.IsTrue(ops.Alerts.Any(a => a.Contains("详情写入受阻 3", StringComparison.Ordinal)));
+        var channel = ops.Channels.Single();
+        Assert.AreEqual(0, channel.CompletedPages);
+        Assert.AreEqual(1, channel.FailedPage);
+        Assert.IsFalse(channel.ListComplete);
+        var rows = await client.GetFromJsonAsync<DetailFaultView[]>("/api/detail-faults?after=1", ct);
+        Assert.IsNotNull(rows);
+        Assert.HasCount(2, rows);
+        Assert.AreEqual(2L, rows[0].SourceId);
+        Assert.IsNull(rows[0].NextAttemptAt);
+        Assert.IsNotNull(rows[1].NextAttemptAt);
+        command.CommandText = "UPDATE data_source SET raw='changed' WHERE id=2";
+        await command.ExecuteNonQueryAsync(ct);
+        using var invalid = await client.GetAsync("/api/detail-faults?after=-1", ct);
+        Assert.AreEqual(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var stale = await client.PostAsync("/api/detail-faults/2/resume", null, ct);
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        using var waiting = await client.PostAsync("/api/detail-faults/3/resume", null, ct);
+        Assert.AreEqual(HttpStatusCode.Conflict, waiting.StatusCode);
+        using var resumed = await client.PostAsync("/api/detail-faults/1/resume", null, ct);
+        Assert.AreEqual(HttpStatusCode.NoContent, resumed.StatusCode);
+        using var repeat = await client.PostAsync("/api/detail-faults/1/resume", null, ct);
+        Assert.AreEqual(HttpStatusCode.Conflict, repeat.StatusCode);
+        Assert.AreEqual(1L, (await client.GetFromJsonAsync<OperationsView>("/api/operations", ct))!.DetailFaults);
+        Assert.AreEqual(3L, (await client.GetFromJsonAsync<DetailFaultView[]>("/api/detail-faults", ct))!.Single().Id);
+        command.CommandText = "SELECT extra->>'fail_count' FROM data_source WHERE id=1";
+        Assert.AreEqual("2", await command.ExecuteScalarAsync(ct));
+    });
+
     // 禁用调度循环，测试只观察显式写入的快照。销毁 Web 宿主后再回收本次创建的 schema。
     private static async Task WithConsoleAsync(Func<HttpClient, NpgsqlConnection, IServiceProvider, CancellationToken, Task> verify)
     {

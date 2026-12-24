@@ -27,6 +27,8 @@ SELECT 'sys_channel_schedule',channel_id,encode(sha256(convert_to(to_jsonb(t)::t
 SELECT 'sys_article_job',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_article_job t ORDER BY 2;
 SELECT 'sys_article_fault',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_article_fault t ORDER BY 2;
 SELECT 'sys_node',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_node t ORDER BY 2;
+SELECT 'sys_detail_fault',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_detail_fault t ORDER BY 2;
+SELECT 'sys_host_cooldown',host,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_host_cooldown t ORDER BY 2;
 SELECT 'sys_task',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_task t ORDER BY 2;
 
 -- 恢复后的首次写入依赖序列进度。仅检查上述表所属的身份序列。
@@ -35,7 +37,7 @@ FROM pg_class s JOIN pg_depend d ON d.objid=s.oid AND d.classid='pg_class'::regc
 JOIN pg_class t ON t.oid=d.refobjid AND d.refclassid='pg_class'::regclass
 WHERE s.relkind='S' AND t.relnamespace=current_schema()::regnamespace AND d.deptype IN ('i','a')
   AND t.relname IN ('crawler_adapter','channel_category','channel','data_source','data_detail','processed_article',
-                    'sys_article_job','sys_article_fault','sys_node','sys_task')
+                    'sys_article_job','sys_article_fault','sys_detail_fault','sys_node','sys_task')
 ORDER BY s.relname COLLATE "C";
 
 -- 检查跨表归属，两个库有同样的异常也不能算恢复成功。

@@ -45,6 +45,7 @@ k-spider-dotnet/                     仓库根 = 解决方案根
 ├── web/                            前端项目（Node/pnpm，由 admin 托管构建产物）
 ├── src/
 │   ├── ArticleInputs.cs            加工和查询共用的输入版本判据
+│   ├── DetailInputs.cs             采集和故障恢复共用的资源版本判据
 │   ├── k-spider-crawler/           底层：原始数据抓取
 │   ├── k-spider-process/           中间层：数据加工
 │   ├── k-spider-admin/             旁路：中央调度、集群维护与前端托管

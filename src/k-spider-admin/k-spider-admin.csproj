@@ -12,6 +12,7 @@
 
     <ItemGroup>
         <Compile Include="../ArticleInputs.cs" Link="ArticleInputs.cs" />
+        <Compile Include="../DetailInputs.cs" Link="DetailInputs.cs" />
         <InternalsVisibleTo Include="k-spider-admin-tests" />
         <ProjectReference Include="..\k-spider-grpc\k-spider-grpc.csproj" />
     </ItemGroup>

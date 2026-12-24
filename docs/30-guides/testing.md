@@ -19,7 +19,7 @@
 | admin 核心测试 | `tests/k-spider-admin-tests/` | 是 | 任务状态机、schedule、同渠道互斥、手动建单、任务生命周期、对账重派/放弃、DI 图；渠道启停、安全头、异常边界与匿名访问的 HTTP 行为（进程内 Kestrel + 内存仓储） |
 | crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 适配器发现与规则、已接入渠道的真实响应、注册与连接限制、去重键与 HTTP 冷却 |
 | process 服务 | `tests/k-spider-process-tests/` | 是，排除 Live | 解析已登记文章原文、校验批量、周期和重放参数 |
-| crawler 与 process PostgreSQL Live | 上述两个项目 | 否 | 采集轮写入、并发上限、排队取消、失败重试与重放，见本文各服务的 Live 说明 |
+| crawler 与 process PostgreSQL Live | 上述两个项目 | 否 | 采集轮写入、并发上限、排队取消、失败重试与重放，见本文各服务的 Live 说明。采集恢复边界见 [0019-crawl-recovery.md](../40-specs/0019-crawl-recovery.md) |
 | admin PostgreSQL Live | `tests/k-spider-admin-tests/Live/` | 否 | 仓储与 TLS 双节点故障恢复，需 `K_SPIDER_LIVE_DB`，按 `TestCategory=Live` 排除 |
 | 注释一致性 | `web` ESLint jsdoc + C# XML doc | 是 | `@param`/`@returns`/类型/标签与签名一致；业务项目缺失 XML 文档也会阻断；语义描述由评审确认 |
 | v1 过渡测试 | `src/k-spider-test/` | 是 | 排除 `TestCategory=Live`；替换条件见 [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
@@ -54,7 +54,7 @@
 
 日常门禁通过 [test-release.sh](../../scripts/test-release.sh) 检查切换、重复安装、缺件、额外文件、内容改动和回滚。独立的 [release-rehearsal.yml](../../.github/workflows/release-rehearsal.yml) 在推送 main、手动触发和每周一于 Linux x64 运行，使用临时数据库，不发起新闻采集。远端运行结果单独记录在 [roadmap.md](../00-overview/roadmap.md)「M8 · 生产可靠性与采集完整性」。
 
-自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改均能检出，以及恢复后的新写入。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
+自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改与详情隔离、主机冷却状态的变化均能检出，并核对恢复后的新写入。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
 
 2026-12-24 在 macOS ARM64、PostgreSQL 16.11 上通过本机演练。另在指定 Ubuntu ARM64 测试机使用 systemd 259 和独立 PostgreSQL 18 实例，按 [deploy/README.md](../../deploy/README.md) 中三个模板替换测试身份与目录，核对单元、启动、日志、管理端重启和采集重连。强制结束加工主进程后观察到一次自动重启。停写后核对备份还原，在增加来源前后的两个包间切换并回滚，检查控制台、心跳与暂停作业。临时单元未设置开机启动。跨机和证书轮换范围见 [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」。
 
@@ -137,7 +137,7 @@ v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 - C# 测试沿用「被测对象 / 方法 + 场景」的 PascalCase 命名，例如 `PartitionEmptyList`、`GetJsonRoundTrip`；
   新服务测试落地后沿用同一风格；
 - Playwright 用例用中文描述用户可见行为，例如「控制台骨架可渲染」；
-- Vitest 用例沿用中文 `describe` / `it`，只覆盖可脱离 DOM 的纯逻辑；
+- Vitest 用例沿用中文 `describe` / `it`，纯逻辑与组件测试的边界见本文「测试分层」。
 - 一个用例只断言一个行为；失败信息要能区分期望与实际。
 
 ## 断言约定
@@ -199,7 +199,7 @@ v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 
 - 不同服务是否需要统一的测试夹具库。
 - 组件测试的覆盖率目标与页面 E2E 的边界；
-- Live 用例的 CI 触发方式与凭据来源（本地命令已确定为 `pnpm test:e2e:live`）；
+- 未来需外部环境的 Live 用例如何触发和提供凭据。现有隔离工作流与实站授权分别见本文「发布演练」和「四站小批量实测」。
 - v1 测试替换的时间点与旧用例迁移范围；
 - CI 缓存与耗时调优（ADR 0007 的后续观察项）。
 

@@ -23,6 +23,12 @@ internal sealed class MonitoringOptions
 internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeDirectory nodes, IOptions<MonitoringOptions> options,
     IOptions<ReconciliationOptions> reconciliation)
 {
+    /// <summary>查询当前输入对应的详情写入故障。</summary>
+    internal Task<List<DetailFaultView>> DetailFaultsAsync(long after, CancellationToken ct) => store.DetailFaultsAsync(after, ct);
+
+    /// <summary>仅恢复与界面编号匹配且仍处于暂停的故障。</summary>
+    internal Task<int> ResumeDetailAsync(long id, CancellationToken ct) => store.ResumeDetailAsync(id, ct);
+
     internal async Task<OperationsView> ReadAsync(CancellationToken ct, bool preview = true)
     {
         var online = nodes.GetOnlineNodes(NodeTypes.Crawler).Count;
@@ -60,6 +66,10 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
         if (metrics.Faults > 0)
         {
             alerts.Add($"增量写入受阻 {metrics.Faults} 条，请核对存储错误与暂停状态");
+        }
+        if (metrics.DetailFaults > 0)
+        {
+            alerts.Add($"详情写入受阻 {metrics.DetailFaults} 条，请核对存储错误与暂停状态");
         }
         foreach (var id in metrics.InvalidTasks)
         {
@@ -106,7 +116,7 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             }
         }
         return new OperationsView(online, metrics.Pending, metrics.LastCycleAt, metrics.Failed, metrics.Queued,
-            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported, metrics.Faults);
+            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported, metrics.Faults, metrics.DetailFaults);
     }
 }
 

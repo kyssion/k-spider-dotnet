@@ -1,7 +1,7 @@
 # 指南索引
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 本目录回答「怎么跑、怎么测、怎么改」。命令、端口与脚本行为以 [dev-workflow.md](dev-workflow.md)
 为唯一来源；技术文档骨架见 [10-architecture/README.md](../10-architecture/README.md)「技术文档骨架」，
@@ -26,7 +26,7 @@
 | --- | --- |
 | 是否建设跨服务夹具库 | [testing.md](testing.md)「待确认事项」 |
 | 组件测试覆盖率目标与页面 E2E 边界 | [testing.md](testing.md)「待确认事项」 |
-| Live 用例触发方式与凭据 | [testing.md](testing.md)「待确认事项」 |
+| 未来外部环境 Live 用例触发方式与凭据 | [testing.md](testing.md)「待确认事项」 |
 | v1 测试替换时间与迁移范围 | [testing.md](testing.md)「待确认事项」/ [issue-tracker.md](../00-overview/issue-tracker.md) #1 |
 | CI 缓存与耗时调优 | [0007-ci-parallel-jobs.md](../20-adr/0007-ci-parallel-jobs.md) / [testing.md](testing.md)「待确认事项」 |
 | 目标环境日志、备份及跨机恢复窗口 | [dev-workflow.md](dev-workflow.md)「待确认事项」/ [roadmap.md](../00-overview/roadmap.md)「M6」 |

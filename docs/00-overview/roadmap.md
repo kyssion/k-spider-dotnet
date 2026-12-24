@@ -6,7 +6,7 @@
 路线图只保留**近期**与**已识别**的事项；远期规划除非已经写进规格文件，否则不列入。
 模块落地状态以根 [README.md](../../README.md) 状态表为准；**里程碑状态是进度的唯一来源**。
 
-当前阶段见本文「M8 · 生产可靠性与采集完整性」。M2 保留过渡测试迁移工作，M3 继续按来源补充异常页面识别。
+当前阶段见本文「M9 · 持续采集故障恢复」。M2 保留过渡测试迁移工作，M3 继续按来源补充异常页面识别。
 
 ## M0 · 契约与骨架（已完成）
 
@@ -120,6 +120,14 @@ REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定�
 
 - [x] M8.1 统一依赖与联网门禁。提交 `5af8c20` 的 [日常 CI](https://github.com/kyssion/k-spider-dotnet/actions/runs/51522453511) 和 [Linux x64 隔离演练](https://github.com/kyssion/k-spider-dotnet/actions/runs/51522453581) 均通过，范围见 [testing.md](../30-guides/testing.md)「发布演练」。
 - [x] M8.2 列表保存与详情请求独立限量，按待办时间回填，积压与触顶可查。验收见 [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md)。
+
+## M9 · 持续采集故障恢复
+
+本轮验收见 [0019-crawl-recovery.md](../40-specs/0019-crawl-recovery.md)。
+
+- [x] M9.1 单条详情拒写隔离与恢复。
+- [x] M9.2 追新分页中断恢复与历史回填。
+- [x] M9.3 跨节点主机冷却与失败归因。
 
 ## 暂不考虑
 

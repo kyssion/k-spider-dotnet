@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
 using System.Net;
+using KSpider.Crawler.Repository;
 using KSpider.Grpc.Execution;
 
 namespace KSpider.Crawler.Kernel;
 
-/// <summary>一个宿主内同一主机共用排队、间隔与冷却，失败时不切换身份或重试跳转。</summary>
+/// <summary>节点内按主机排队和间隔，轮次请求还须通过同库节点共享的冷却检查，失败时不切换身份或重试跳转。</summary>
 internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDomains? domains = null) : IDisposable
 {
     private readonly CrawlDomains _domains = domains ?? new();
@@ -38,7 +39,7 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
         MaxResponseContentBufferSize = MaxBytes,
     };
 
-    internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct, CrawlRule? rule = null)
+    internal async Task<byte[]> GetAsync(Uri address, CancellationToken ct, CrawlRule? rule = null, RoundRepository? store = null)
     {
         if (!CrawlRule.IsPublicUrl(address) || !_domains.Hosts.Contains(address.Host))
         {
@@ -51,7 +52,7 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
             var remaining = gate.Cooldown - clock.GetUtcNow();
             if (remaining > TimeSpan.Zero)
             {
-                throw SourceFailure.Reject($"来源冷却中，剩余约 {Math.Ceiling(remaining.TotalSeconds)} 秒。上次失败原因：{gate.LastFailure}");
+                throw SourceFailure.Defer($"来源冷却中，剩余约 {Math.Ceiling(remaining.TotalSeconds)} 秒。上次失败原因：{gate.LastFailure}");
             }
             gate.LastFailure = null;
             var wait = gate.Next - clock.GetUtcNow();
@@ -60,41 +61,57 @@ internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDo
                 await Task.Delay(wait, clock, ct);
             }
             ct.ThrowIfCancellationRequested();
-            gate.Next = clock.GetUtcNow().AddMilliseconds(rule?.IntervalMs ?? 1000);
-            // 本机排队和冷却不计入渠道请求超时。
-            using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            request.CancelAfter(TimeSpan.FromSeconds(rule?.TimeoutSeconds ?? 30));
-            using var response = await client.GetAsync(address, request.Token);
-            if (response.StatusCode != HttpStatusCode.OK)
+            // 独立解析测试没有数据库。实际列表和所有历史详情均经同一轮次仓储申请许可。
+            var host = address.Host.ToLowerInvariant();
+            var token = store is null ? Guid.Empty : await store.AcquireHostAsync(host, ct);
+            System.Net.Http.Headers.RetryConditionHeaderValue? retry = null;
+            try
             {
-                var retry = response.Headers.RetryAfter;
-                // 单篇移除不代表主机不可用。站点明确要求退避时仍服从 Retry-After。
-                if (retry is null && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                ct.ThrowIfCancellationRequested();
+                gate.Next = clock.GetUtcNow().AddMilliseconds(rule?.IntervalMs ?? 1000);
+                // 本机排队和冷却不计入渠道请求超时。
+                using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                request.CancelAfter(TimeSpan.FromSeconds(rule?.TimeoutSeconds ?? 30));
+                using var response = await client.GetAsync(address, request.Token);
+                if (response.StatusCode != HttpStatusCode.OK)
                 {
-                    throw new InvalidDataException("发布页面不存在或已移除");
+                    retry = response.Headers.RetryAfter;
+                    // 单篇移除不代表主机不可用。站点明确要求退避时仍服从 Retry-After。
+                    if (retry is null && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone)
+                    {
+                        throw new InvalidDataException("发布页面不存在或已移除");
+                    }
+                    var now = clock.GetUtcNow();
+                    var until = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.Zero);
+                    gate.Cooldown = until > now.AddMinutes(1) ? until : now.AddMinutes(1);
+                    throw new HttpRequestException("来源未返回完整页面", null, response.StatusCode);
                 }
-                var now = clock.GetUtcNow();
-                var until = retry?.Date ?? now.Add(retry?.Delta ?? TimeSpan.Zero);
-                gate.Cooldown = until > now.AddMinutes(1) ? until : now.AddMinutes(1);
-                throw new HttpRequestException("来源未返回完整页面", null, response.StatusCode);
+                return await response.Content.ReadAsByteArrayAsync(ct);
             }
-            return await response.Content.ReadAsByteArrayAsync(ct);
-        }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
-        {
-            gate.Cooldown = clock.GetUtcNow().AddMinutes(1);
-            gate.LastFailure = "来源请求超时";
-            throw new HttpRequestException(gate.LastFailure, ex);
-        }
-        catch (HttpRequestException ex) when (gate.LastFailure is null)
-        {
-            // 冷却中的点击不能续期，也不能把自己的错误再次拼进下一条提示。
-            gate.LastFailure = SourceFailure.Describe(ex);
-            if (gate.Cooldown <= clock.GetUtcNow())
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
             {
                 gate.Cooldown = clock.GetUtcNow().AddMinutes(1);
+                gate.LastFailure = "来源请求超时";
+                throw new HttpRequestException(gate.LastFailure, ex);
             }
-            throw;
+            catch (HttpRequestException ex)
+            {
+                gate.LastFailure = SourceFailure.Describe(ex);
+                if (gate.Cooldown <= clock.GetUtcNow())
+                {
+                    gate.Cooldown = clock.GetUtcNow().AddMinutes(1);
+                }
+                throw;
+            }
+            finally
+            {
+                if (store is not null)
+                {
+                    await store.ReleaseHostAsync(host, token, gate.LastFailure, retry?.Delta, retry?.Date);
+                    // 共享冷却取数据库时间，避免本地时钟偏移导致重复延迟。
+                    gate.Cooldown = default;
+                }
+            }
         }
         finally
         {

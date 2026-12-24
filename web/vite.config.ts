@@ -5,14 +5,14 @@ import tailwindcss from '@tailwindcss/vite'
 // 开发期 /api 代理到本地 k-spider-admin ( 5094 , 见 launchSettings ) ; 生产同源无需代理
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // 三个数据页面共用原文阅读器和加工查询，合并延迟块减少重复导入与压缩字典开销。
+  // 三个数据页面共用原文阅读器和加工查询，将专用 API 一并放入延迟块，合并延迟块减少重复导入与压缩字典开销。
   build: {
     rollupOptions: {
       output: {
         onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (
-            /\/src\/(pages\/(Articles|Operations|RawData)Page|features\/(operations\/|raw-data\/Reader))/.test(
+            /\/src\/(pages\/(Articles|Operations|RawData)Page|(api\/endpoints|features)\/(operations|raw-data)\b)/.test(
               id,
             )
           )

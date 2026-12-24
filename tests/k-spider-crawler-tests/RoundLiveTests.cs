@@ -97,6 +97,268 @@ public sealed class RoundLiveTests : IAsyncDisposable
         return new Dispatch((long)(await command.ExecuteScalarAsync(_ct))!, _node.NodeId, "initial");
     }
 
+    /// <summary>批首拒写不阻塞健康详情；同版本暂停后，输入变化立即解除旧隔离。</summary>
+    [TestMethod]
+    public async Task DetailRejectionYieldsAndPausesPerInput()
+    {
+        var task = await DispatchAsync("skip");
+        await ExecuteAsync("""
+            UPDATE sys_task SET task_detail=task_detail || '{"batch_limit":2}'::jsonb;
+            ALTER TABLE data_detail ADD CONSTRAINT reject_first CHECK (source_id <> 1);
+            """);
+        var calls = new List<Uri>();
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            var address = request.RequestUri!;
+            var list = address == ReleaseList.Home;
+            if (!list)
+            {
+                calls.Add(address);
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(ReleaseTests.Fixture(list ? "list" : "detail")),
+            };
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var error = await Assert.ThrowsExactlyAsync<RoundEngine.DetailWriteException>(() => engine.RunAsync(task, _ct));
+        Assert.AreEqual("本轮存在已隔离的详情写入故障", RoundEngine.Describe(error));
+        Assert.AreEqual(2, calls.Distinct().Count());
+        Assert.AreEqual(2L, await ScalarAsync<long>("SELECT source_id FROM data_detail"));
+        Assert.AreEqual("1", await ScalarAsync<string>("SELECT extra->>'added' FROM sys_task"));
+        var round = await _store.LoadAsync(task, _ct);
+        var original = await ScalarAsync<byte[]>("SELECT raw FROM data_source WHERE id=1");
+        var address = calls[0];
+        var detail = ReleaseTests.Fixture("detail");
+        var id = await ScalarAsync<long>("SELECT id FROM sys_detail_fault");
+        await ExecuteAsync("UPDATE data_source SET extra=jsonb_build_object('fail_count',2) WHERE id=1");
+        for (var attempt = 1; attempt <= 5; attempt++)
+        {
+            Assert.AreEqual(attempt, await ScalarAsync<int>("SELECT attempts FROM sys_detail_fault"));
+            Assert.IsTrue(await ScalarAsync<bool>("SELECT last_error LIKE '%23514%' FROM sys_detail_fault"));
+            Assert.AreEqual(id, await ScalarAsync<long>("SELECT id FROM sys_detail_fault"));
+            if (attempt == 5)
+            {
+                Assert.IsTrue(await ScalarAsync<bool>("SELECT next_attempt_at IS NULL FROM sys_detail_fault"));
+                break;
+            }
+            Assert.AreEqual(5 << (attempt - 1), await ScalarAsync<int>(
+                "SELECT round(extract(epoch FROM next_attempt_at-update_time))::int FROM sys_detail_fault"));
+            Assert.IsNull(await _store.TakeAsync(round, _ct));
+            await ExecuteAsync("UPDATE sys_detail_fault SET next_attempt_at=now()-interval '1 second'");
+            var retry = await _store.TakeAsync(round, _ct);
+            Assert.IsNotNull(retry);
+            Assert.IsFalse(await _store.SaveDetailAsync(task, retry, address, detail, _ct));
+        }
+        Assert.IsNull(await _store.TakeAsync(round, _ct));
+        Assert.AreEqual("2", await ScalarAsync<string>("SELECT extra->>'fail_count' FROM data_source WHERE id=1"));
+        CollectionAssert.AreEqual(original, await ScalarAsync<byte[]>("SELECT raw FROM data_source WHERE id=1"));
+        await ExecuteAsync("UPDATE data_source SET write_mode='overwrite' WHERE id=1");
+        var changed = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(changed);
+        Assert.IsFalse(await _store.SaveDetailAsync(task, changed, address, detail, _ct));
+        Assert.AreNotEqual(id, await ScalarAsync<long>("SELECT id FROM sys_detail_fault"));
+        Assert.AreEqual(1, await ScalarAsync<int>("SELECT attempts FROM sys_detail_fault"));
+        await ExecuteAsync("""
+            ALTER TABLE data_detail DROP CONSTRAINT reject_first;
+            UPDATE sys_detail_fault SET next_attempt_at=now()-interval '1 second';
+            """);
+        var recovered = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(recovered);
+        Assert.IsTrue(await _store.SaveDetailAsync(task, recovered, address, detail, _ct));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM sys_detail_fault"));
+        Assert.AreEqual(2L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+    }
+
+    /// <summary>新浪列表和详情不同域名，详情站要求冷却，模拟后续同进程执行和替换进程。</summary>
+    [TestMethod]
+    public async Task SharedCooldownDoesNotChargeUnsentDetails()
+    {
+        var rule = RuleTests.Mixed with { BatchLimit = 1, DiscoveryLimit = 10000 };
+        var snapshot = new ChannelExecution(1, "web.json.list", "web.html.detail", "skip", rule);
+        var calls = 0;
+        DateTime? until = null;
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            var url = request.RequestUri!;
+            if (url.Host == rule.Page(1).Host)
+            {
+                var list = url == rule.Page(1) ? "roll_page1.json" : "roll_page2.json";
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(RuleTests.Sina(list)) };
+            }
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(20)) },
+            };
+        });
+        using var client = new HttpClient(handler);
+        var domains = new CrawlDomains([rule.Page(1).Host, rule.DetailHost!]);
+        using var a = new HttpGateway(client, TimeProvider.System, domains);
+        using var b = new HttpGateway(client, TimeProvider.System, domains);
+        foreach (var gateway in new[] { a, a, b })
+        {
+            var task = await DispatchAsync("skip");
+            await using var command = new NpgsqlCommand("""
+                UPDATE sys_task SET task_detail=task_detail || jsonb_build_object('execution',@snapshot::jsonb)
+                WHERE id=@id
+                """, _db);
+            command.Parameters.AddWithValue("id", task.Id);
+            command.Parameters.AddWithValue("snapshot", JsonSerializer.Serialize(snapshot, ChannelExecution.Json));
+            await command.ExecuteNonQueryAsync(_ct);
+            Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+            var engine = new RoundEngine(new ChannelBindings(_registry), gateway, new RoundRepository(_connectionString));
+            var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => engine.RunAsync(task, _ct));
+            Assert.AreEqual(1, await _store.FinishAsync(task, RoundEngine.Describe(error), _ct));
+            await ExecuteAsync("UPDATE sys_task SET status='abandoned' WHERE status='run_failed'");
+            var failed = await ScalarAsync<long>("SELECT count(*) FROM data_source WHERE exec_status='failed' AND extra->>'fail_count'='1'");
+            Assert.AreEqual(1L, failed);
+            Assert.AreEqual(1, calls);
+            var current = await ScalarAsync<DateTime>("SELECT cooldown_until FROM sys_host_cooldown WHERE last_error IS NOT NULL");
+            if (until is not null)
+            {
+                Assert.AreEqual(until, current);
+                StringAssert.Contains(RoundEngine.Describe(error), "冷却中");
+            }
+            until = current;
+            Assert.IsTrue(await ScalarAsync<bool>("SELECT cooldown_until>now()+interval '19 minutes' FROM sys_host_cooldown WHERE last_error IS NOT NULL"));
+            Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_source WHERE exec_status='running'"));
+        }
+        await ExecuteAsync("UPDATE sys_host_cooldown SET cooldown_until=now()-interval '1 second' WHERE last_error IS NOT NULL");
+        var token = await _store.AcquireHostAsync(rule.DetailHost!, _ct);
+        await _store.ReleaseHostAsync(rule.DetailHost!, token, null, null, null);
+    }
+
+    /// <summary>第二页失败保留前页并允许异域回填，重派重新扫描滚动后的首页，跨页重复不占新配额。</summary>
+    [TestMethod]
+    public async Task FailedPagePreservesSavedLinksAcrossRedispatch()
+    {
+        var task = await DispatchAsync("skip");
+        var rule = RuleTests.Mixed with { BatchLimit = 1, DiscoveryLimit = 3 };
+        var snapshot = new ChannelExecution(1, "web.json.list", "web.html.detail", "skip", rule);
+        await using var command = new NpgsqlCommand("""
+            UPDATE sys_task SET task_detail=task_detail || jsonb_build_object('execution',@snapshot::jsonb)
+            """, _db);
+        command.Parameters.AddWithValue("snapshot", JsonSerializer.Serialize(snapshot, ChannelExecution.Json));
+        await command.ExecuteNonQueryAsync(_ct);
+        var page = RuleTests.Sina("roll_page1.json");
+        var next = RuleTests.Sina("roll_page2.json");
+        var restarted = false;
+        var requests = new List<Uri>();
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            var url = request.RequestUri!;
+            requests.Add(url);
+            if (!restarted && url == rule.Page(2))
+            {
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            }
+            var raw = url.Host == rule.DetailHost ? RuleTests.Sina("detail.html") : restarted ? next : page;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(raw) };
+        });
+        using var client = new HttpClient(handler);
+        var domains = new CrawlDomains([rule.Page(1).Host, rule.DetailHost!]);
+        using var gateway = new HttpGateway(client, TimeProvider.System, domains);
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => engine.RunAsync(task, _ct));
+        Assert.AreEqual(HttpStatusCode.ServiceUnavailable, error.StatusCode);
+        Assert.AreEqual(3L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
+        Assert.AreEqual(1L, await ScalarAsync<long>("SELECT source_id FROM data_detail"));
+        Assert.IsTrue(await ScalarAsync<bool>("""
+            SELECT extra @> '{"completed_pages":1,"failed_page":2,"list_complete":false,"listed":3}' FROM sys_task
+            """));
+        await ExecuteAsync("""
+            UPDATE sys_task SET status='pushed',extra=extra || '{"dispatch_token":"next"}';
+            UPDATE sys_host_cooldown SET cooldown_until=now()-interval '1 second' WHERE last_error IS NOT NULL;
+            """);
+        restarted = true;
+        requests.Clear();
+        var replacement = task with { Token = "next" };
+        Assert.IsTrue(await _store.ClaimAsync(replacement, _ct));
+        await Assert.ThrowsExactlyAsync<DispatchLostException>(() => _store.RecordFailedPageAsync(task, 1, _ct));
+        using var second = new HttpGateway(client, TimeProvider.System, domains);
+        await new RoundEngine(new ChannelBindings(_registry), second, new RoundRepository(_connectionString)).RunAsync(replacement, _ct);
+        Assert.AreEqual(rule.Page(1), requests[0]);
+        Assert.AreEqual(6L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
+        Assert.AreEqual(2L, await ScalarAsync<long>("SELECT max(source_id) FROM data_detail"));
+        var parser = new JsonRuleParser();
+        var unique = new[] { page, next }.Sum(raw => parser.Read(raw, rule, rule.Page(1)).DistinctBy(x => x.Address).Count());
+        Assert.AreEqual(unique - 6, await ScalarAsync<int>("SELECT (extra->>'unlisted')::int FROM sys_task"));
+        Assert.IsTrue(await ScalarAsync<bool>("""
+            SELECT NOT (extra ? 'failed_page') AND extra @> '{"completed_pages":2,"list_complete":true,"listed":6}'
+            FROM sys_task
+            """));
+    }
+
+    /// <summary>并发持有者互斥，超时旧令牌不能释放新许可，绝对日期按数据库时钟判断。</summary>
+    [TestMethod]
+    public async Task HostPermitFencesOldOwnersAndFailsClosed()
+    {
+        var host = ReleaseList.Home.Host;
+        var stale = await _store.AcquireHostAsync(host, _ct);
+        await ExecuteAsync("UPDATE sys_host_cooldown SET lease_until=now()-interval '1 second'");
+        var current = await _store.AcquireHostAsync(host, _ct);
+        await Assert.ThrowsExactlyAsync<KDbException>(() => _store.ReleaseHostAsync(host, stale, null, null, null));
+        Assert.AreEqual(current, await ScalarAsync<Guid>("SELECT lease_token FROM sys_host_cooldown"));
+        var calls = 0;
+        using var handler = new ReleaseTests.ResponseHandler(_ =>
+        {
+            calls++;
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        var replacement = new RoundRepository(_connectionString);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var pending = gateway.GetAsync(ReleaseList.Home, deadline.Token, store: replacement);
+        await Task.Delay(300, deadline.Token);
+        Assert.IsFalse(pending.IsCompleted);
+        var date = new DateTimeOffset(await ScalarAsync<DateTime>("SELECT now()+interval '1 hour'"));
+        await _store.ReleaseHostAsync(host, current, "来源响应 HTTP 429", null, date);
+        var failure = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => pending);
+        Assert.IsTrue(SourceFailure.WasDeferred(failure));
+        Assert.AreEqual(date.UtcDateTime, await ScalarAsync<DateTime>("SELECT cooldown_until FROM sys_host_cooldown"));
+        await ExecuteAsync("ALTER TABLE sys_host_cooldown RENAME TO unavailable");
+        await Assert.ThrowsExactlyAsync<KDbException>(() => gateway.GetAsync(ReleaseList.Home, deadline.Token, store: replacement));
+        Assert.AreEqual(0, calls);
+    }
+
+    /// <summary>覆盖相同字节仍退避；真实换版后再变回原值不复活旧编号。统计拒写必须整笔回滚。</summary>
+    [TestMethod]
+    public async Task OverwriteInvalidatesOnlyChangedInputsAndTaskFailuresRollBack()
+    {
+        var task = await DispatchAsync("overwrite");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        var row = First();
+        var detail = ReleaseTests.Fixture("detail");
+        await _store.SaveListAsync(round, "stats.zxfb", [row], _ct);
+        var resource = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(resource);
+        await ExecuteAsync("ALTER TABLE data_detail ADD CONSTRAINT reject_detail CHECK (source_id<>1)");
+        Assert.IsFalse(await _store.SaveDetailAsync(task, resource, row.Address, detail, _ct));
+        await ExecuteAsync("UPDATE sys_detail_fault SET attempts=5,next_attempt_at=NULL");
+        await _store.SaveListAsync(round, "stats.zxfb", [row], _ct);
+        Assert.IsNull(await _store.TakeAsync(round, _ct));
+        var replacement = new ReleaseParser().ReadList(ReleaseTests.Fixture("list"))[1];
+        await _store.SaveListAsync(round, "stats.zxfb", [row with { Raw = replacement.Raw }], _ct);
+        await _store.SaveListAsync(round, "stats.zxfb", [row], _ct);
+        var restored = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(restored);
+        await ExecuteAsync("""
+            ALTER TABLE data_detail DROP CONSTRAINT reject_detail;
+            ALTER TABLE sys_task ADD CONSTRAINT reject_stats CHECK (NOT (extra ? 'added'));
+            """);
+        await Assert.ThrowsExactlyAsync<KDbException>(() => _store.SaveDetailAsync(task, restored, row.Address, detail, _ct));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM sys_detail_fault"));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+        Assert.AreEqual("running", await ScalarAsync<string>("SELECT exec_status FROM data_source"));
+    }
+
     /// <summary>持久任务使用跨域的混合格式，数据库当前渠道仍是统计局，故能检出误读当前配置。</summary>
     [TestMethod]
     public async Task FrozenMixedRoundPagesAndPersistsExactRawData()

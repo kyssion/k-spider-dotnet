@@ -179,3 +179,39 @@ COMMENT ON COLUMN sys_article_fault.last_error IS '脱敏存储错误';
 COMMENT ON COLUMN sys_article_fault.next_attempt_at IS '下次可执行时间，空表示暂停';
 COMMENT ON COLUMN sys_article_fault.create_time IS '首次拒写时间';
 COMMENT ON COLUMN sys_article_fault.update_time IS '最近拒写时间';
+
+-- 调整队列时间不改变输入版本。暂停故障只允许按当前编号恢复。
+CREATE TABLE IF NOT EXISTS sys_detail_fault (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    source_id bigint NOT NULL UNIQUE REFERENCES data_source(id) ON DELETE CASCADE,
+    input_hash bytea NOT NULL,
+    attempts int NOT NULL CHECK (attempts BETWEEN 1 AND 5),
+    last_error text NOT NULL,
+    next_attempt_at timestamptz,
+    update_time timestamptz NOT NULL DEFAULT now(),
+    CHECK ((attempts=5) = (next_attempt_at IS NULL))
+);
+COMMENT ON TABLE sys_detail_fault IS '按资源输入版本隔离单条详情拒写';
+COMMENT ON COLUMN sys_detail_fault.id IS '本次隔离的恢复编号';
+COMMENT ON COLUMN sys_detail_fault.source_id IS '待回填的资源编号';
+COMMENT ON COLUMN sys_detail_fault.input_hash IS '排除运行进度的资源输入摘要';
+COMMENT ON COLUMN sys_detail_fault.attempts IS '本版本连续拒写次数';
+COMMENT ON COLUMN sys_detail_fault.last_error IS '脱敏存储错误';
+COMMENT ON COLUMN sys_detail_fault.next_attempt_at IS '下次可领取时间，空表示暂停';
+COMMENT ON COLUMN sys_detail_fault.update_time IS '最近拒写时间';
+
+CREATE TABLE IF NOT EXISTS sys_host_cooldown (
+    host text PRIMARY KEY,
+    lease_token uuid,
+    lease_until timestamptz,
+    cooldown_until timestamptz,
+    last_error text,
+    CHECK ((lease_token IS NULL) = (lease_until IS NULL)),
+    CHECK ((cooldown_until IS NULL) = (last_error IS NULL))
+);
+COMMENT ON TABLE sys_host_cooldown IS '同库采集节点共享的主机请求许可与冷却';
+COMMENT ON COLUMN sys_host_cooldown.host IS '规范化的小写主机名';
+COMMENT ON COLUMN sys_host_cooldown.lease_token IS '仅允许当前请求释放许可';
+COMMENT ON COLUMN sys_host_cooldown.lease_until IS '失联后可重新占用的数据库时间';
+COMMENT ON COLUMN sys_host_cooldown.cooldown_until IS '主机允许再次请求的最早时间';
+COMMENT ON COLUMN sys_host_cooldown.last_error IS '触发冷却的脱敏原因';

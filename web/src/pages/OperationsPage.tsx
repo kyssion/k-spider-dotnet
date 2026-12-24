@@ -261,7 +261,8 @@ export default function OperationsPage() {
             />
           )}
       </Card>
-      {!!data?.incrementalFaults && <FaultPanel />}
+      {!!data?.detailFaults && <FaultPanel kind="detail" />}
+      {!!data?.incrementalFaults && <FaultPanel kind="article" />}
       {selected && (
         <Dialog
           open
@@ -321,6 +322,18 @@ export default function OperationsPage() {
                       <Link className="panel-link" to={'/tasks?task=' + c.reportTaskId}>
                         任务 #{c.reportTaskId}
                       </Link>
+                      {typeof c.completedPages === 'number' && (
+                        <p>
+                          本次已完成 {c.completedPages} 页 ·{' '}
+                          {typeof c.failedPage === 'number' ? (
+                            <Badge tone="warning">第 {c.failedPage} 页失败</Badge>
+                          ) : c.listComplete ? (
+                            '列表完成'
+                          ) : (
+                            '列表未完成'
+                          )}
+                        </p>
+                      )}
                       <p>
                         发现 {c.discovered} · 去重后 {c.uniqueLinks} · 写入 {c.listed}
                       </p>

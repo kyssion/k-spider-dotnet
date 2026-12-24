@@ -53,6 +53,17 @@ internal static class OperationsEndpoints
             return await articles.ResumeFaultAsync(id, ct) == 1 ? Results.NoContent()
                 : Results.Conflict(new ApiError("conflict", "隔离记录已变化或未暂停，请刷新后核对"));
         });
+        group.MapGet("/detail-faults", async Task<IResult> (OperationsQuery query, CancellationToken ct, long after = 0) =>
+            after < 0 ? Results.BadRequest(new ApiError("validation")) : Results.Ok(await query.DetailFaultsAsync(after, ct)));
+        group.MapPost("/detail-faults/{id:long}/resume", async Task<IResult> (long id, OperationsQuery query, CancellationToken ct) =>
+        {
+            if (id < 1)
+            {
+                return Results.BadRequest(new ApiError("validation"));
+            }
+            return await query.ResumeDetailAsync(id, ct) == 1 ? Results.NoContent()
+                : Results.Conflict(new ApiError("conflict", "详情隔离记录已变化或未暂停，请刷新后核对"));
+        });
         group.MapGet("/operations", (OperationsQuery query, CancellationToken ct) => query.ReadAsync(ct));
     }
 }

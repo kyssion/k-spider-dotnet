@@ -2,6 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   getArticle,
   listArticleFaults,
+  listDetailFaults,
+  resumeDetailFault,
+  type ArticleFault,
+  type DetailFault,
   resumeArticleFault,
   listArticles,
   getOperations,
@@ -69,18 +73,22 @@ export function useResumeJob() {
 }
 
 /** 用运行保障公共前缀失效缓存，恢复后同步刷新计数和列表。
+ * @param kind 隔离阶段，同编号在不同阶段不通用。
  * @param after 上页最后的故障编号。
  * @returns 当前输入故障查询。
  */
-export function useArticleFaults(after: number) {
-  return useQuery({
-    queryKey: queryKeys.articleFaults(after),
-    queryFn: () => listArticleFaults(after),
+export function useFaults(kind: 'article' | 'detail', after: number) {
+  return useQuery<(ArticleFault | DetailFault)[]>({
+    queryKey: queryKeys.faults(kind, after),
+    queryFn: () => (kind === 'detail' ? listDetailFaults(after) : listArticleFaults(after)),
     refetchInterval: 30000,
   })
 }
 
-/** 写请求失败时须由操作员复核输入版本再重试。 */
-export function useResumeFault() {
-  return useJobMutation(resumeArticleFault)
+/** 写请求失败时须由操作员复核输入版本再重试。
+ * @param kind 只恢复所选阶段的故障。
+ * @returns 不自动重发的恢复操作。
+ */
+export function useResumeFault(kind: 'article' | 'detail') {
+  return useJobMutation(kind === 'detail' ? resumeDetailFault : resumeArticleFault)
 }
