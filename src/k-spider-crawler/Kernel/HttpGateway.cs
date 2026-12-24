@@ -8,6 +8,9 @@ namespace KSpider.Crawler.Kernel;
 internal sealed class HttpGateway(HttpClient client, TimeProvider clock, CrawlDomains? domains = null) : IDisposable
 {
     private readonly CrawlDomains _domains = domains ?? new();
+    // 只公开只读能力，回填预检不能替代实际请求前的再次验证。
+    internal IReadOnlySet<string> Hosts => _domains.Hosts;
+
     private const int MaxBytes = 8 * 1024 * 1024;
     private readonly ConcurrentDictionary<string, HostGate> _hosts = new(StringComparer.OrdinalIgnoreCase);
 

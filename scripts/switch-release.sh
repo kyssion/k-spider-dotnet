@@ -2,6 +2,21 @@
 # 只切换停机后的应用目录，不操作服务、配置、数据库或历史产物。
 set -euo pipefail
 fail() { echo "$1" >&2; exit 1; }
+# 两端均输出相对路径，按字节排序。重新枚举也能识别清单以外的残留文件。
+release_manifest() (
+  cd "$1"
+  export LC_ALL=C
+  local digest=(sha256sum)
+  if ! command -v sha256sum >/dev/null 2>&1; then
+    digest=(shasum -a 256)
+  fi
+  [[ -z "$(find . ! -type f ! -type d -print -quit)" ]] || fail "发布目录含链接或特殊文件"
+  find . -type f ! -path ./SHA256SUMS -exec "${digest[@]}" {} + | sort
+)
+if [[ $# == 2 && "$1" == --manifest && "$2" == /* ]]; then
+  release_manifest "$2"
+  exit
+fi
 if [[ $# != 2 || "$1" != /* ]]; then
   fail "用法：switch-release.sh 安装根目录绝对路径 版本名或--rollback"
 fi
@@ -53,17 +68,16 @@ for role in admin crawler process; do
   [[ ! -e "$target/$role/appsettings.Development.json" ]] || fail "发布目录含开发配置 $role"
 done
 
-# 仅向旧版回滚时允许完全不带托管文件的历史包，残缺的一组文件不可用于托管。
-if [[ "$2" != --rollback || -e "$target/systemd" || -e "$target/switch-release.sh" || -e "$target/verify-restore.sql" ]]; then
-  for role in admin crawler process; do
-    require_file "systemd/k-spider-$role.service"
-  done
-  require_file verify-restore.sql
-  require_file switch-release.sh
-  [[ -x "$target/switch-release.sh" ]] || fail "切换脚本不可执行"
-fi
+for role in admin crawler process; do
+  require_file "systemd/k-spider-$role.service"
+done
+require_file verify-restore.sql
+require_file switch-release.sh
+[[ -x "$target/switch-release.sh" ]] || fail "切换脚本不可执行"
+require_file SHA256SUMS
+release_manifest "$target" | cmp -s - "$target/SHA256SUMS" || fail "发布清单不匹配"
 
-# 单次重命名替换链接，不能先移除线上指针。重复切同一版本时保留回滚点。
+# 仅在完整性检查成功后替换指针。重复切换同一版本仍需验证。
 stage=$(mktemp -d .switch.XXXXXXXX)
 trap 'rmdir "$stage" 2>/dev/null || true' EXIT
 if [[ -L current ]]; then

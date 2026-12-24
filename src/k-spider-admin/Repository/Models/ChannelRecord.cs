@@ -27,7 +27,11 @@ public sealed record ChannelRecord(
     string Status,
     string ExtraJson,
     DateTime CreateTime,
-    DateTime UpdateTime);
+    DateTime UpdateTime)
+{
+    // 只给调度读取。历史资源能力提示不属于渠道配置，也不能绕过本轮能力检查。
+    internal string[][] Waiting { get; init; } = [];
+}
 
 /// <summary>
 ///     channel_category 行快照。

@@ -11,7 +11,7 @@ public class DdlContractTests
     private static readonly (string File, string[] Tables)[] ExpectedTables =
     [
         ("001_business_tables.sql", ["crawler_adapter", "channel_category", "channel", "data_source", "data_detail", "processed_article"]),
-        ("002_sys_tables.sql", ["sys_node", "sys_task", "sys_channel_schedule", "sys_article_job"]),
+        ("002_sys_tables.sql", ["sys_node", "sys_task", "sys_channel_schedule", "sys_article_job", "sys_article_fault"]),
         ("003_auth_tables.sql", ["sys_user"]),
     ];
 

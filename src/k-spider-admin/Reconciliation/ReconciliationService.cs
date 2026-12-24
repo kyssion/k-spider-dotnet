@@ -1,4 +1,3 @@
-using KSpider.Admin.Common.Json;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Exceptions;
@@ -152,8 +151,9 @@ public sealed class ReconciliationService(
     }
 
     private static bool Expired(SysTaskRecord task, DateTime now) =>
-        TaskDetail.ReadForDispatch(task.TaskDetailJson) is { } detail
-        && (now - task.CreateTime).TotalSeconds >= (detail.MaxRuntimeSeconds ?? 86400);
+        task.TaskType == TaskTypes.ChannelRound && task.NodeId != Guid.Empty &&
+        TaskDetail.ReadDispatchIdentity(task.ExtraJson) is not null && TaskDetail.VerifiedLimit(task.TaskDetailJson) is int seconds &&
+        (now - task.CreateTime).TotalSeconds >= seconds;
 
     private async Task RedispatchOrAbandonAsync(
         SysTaskRecord task,
@@ -167,23 +167,15 @@ public sealed class ReconciliationService(
         }
 
         var detail = TaskDetail.ReadForDispatch(task.TaskDetailJson);
-        if (detail is null)
+        if (detail is null || detail.RoundType != RoundTypes.List || task.TaskType != TaskTypes.ChannelRound)
         {
             AdminLog.ReconciliationInvalidField(logger, task.Id, "task_detail");
             return;
         }
 
-        TaskExtraView? extra;
-        try
-        {
-            extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            // 异常计数不能按零次重试处理，否则坏任务可能反复执行。
-            extra = null;
-        }
-        if (extra is null || extra.FailCount < 0)
+        // 缺少代次时不能证明重派和终结针对同一次执行，保留现场交给人工核对。
+        var extra = TaskDetail.ReadDispatchIdentity(task.ExtraJson);
+        if (extra is null || task.NodeId == Guid.Empty)
         {
             AdminLog.ReconciliationInvalidField(logger, task.Id, "extra");
             return;

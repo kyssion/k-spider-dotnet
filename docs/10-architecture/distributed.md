@@ -98,7 +98,7 @@ admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任�
 
 ### 对账
 
-按 [0027-recovery-and-observability.md](../20-adr/0027-recovery-and-observability.md)，扫描超过无活动超时或整轮时限的非终态任务。新任务在 `task_detail.max_runtime_seconds` 冻结整轮时限，从原始建单时间起算，含排队、手动重试和重派，进度更新不延期。旧包缺省按 86400 秒对账。达到时限后直接尝试转 abandoned，优先于探测和选点。crawler 对含时限的任务在接单、每批写入和终态更新时核对数据库时钟。
+按 [0027-recovery-and-observability.md](../20-adr/0027-recovery-and-observability.md)，扫描超过无活动超时或整轮时限的非终态任务。新任务在 `task_detail.max_runtime_seconds` 冻结整轮时限，从原始建单时间起算，含排队、手动重试和重派，进度更新不延期。旧包缺省按 86400 秒对账。归属和代次可核对时，到期优先尝试转 abandoned，异常条件见本文「连续运行与异常包」。crawler 对含时限的任务在接单、每批写入和终态更新时核对数据库时钟。
 
 扫描续读与异常行处理见 [admin.md](admin.md)「对账与节点判死」。
 
@@ -175,6 +175,12 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 ### 数据表
 
 系统设施表的物理结构见 [002_sys_tables.sql](../../db/002_sys_tables.sql)；语义与状态机以本文为准。节点直接访问数据库，调度令牌不得复用数据库凭证。
+
+### 连续运行与异常包
+
+依据 [0029-continuity.md](../20-adr/0029-continuity.md)，系统基线增加 sys_article_fault，保存 [process.md](process.md)「周期增量拒写」定义的隔离记录。sys_task.extra 的产出计数随对应采集事务累加，同一任务重派不清零。指标口径见 [admin.md](admin.md)「持续运行接口」。
+
+建单仍须通过当前执行配置的全部能力检查。满足条件时优先兼容历史待办的节点。异常列表任务若能核对正渠道号、执行节点、非空派发代次、合法运行期限和状态，到期后按原任务条件终结。时限缺省沿用旧任务兜底。其他异常仅告警并由操作员核实取消，禁止用损坏快照派发。
 
 ## 配置
 

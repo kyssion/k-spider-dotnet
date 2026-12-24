@@ -57,11 +57,27 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
         {
             alerts.Add("重放作业长时间未完成");
         }
+        if (metrics.Faults > 0)
+        {
+            alerts.Add($"增量写入受阻 {metrics.Faults} 条，请核对存储错误与暂停状态");
+        }
+        foreach (var id in metrics.InvalidTasks)
+        {
+            alerts.Add($"任务 #{id} 快照或派发信息异常，请核实后取消");
+        }
         foreach (var channel in metrics.Channels)
         {
             if (channel.Stale)
             {
                 alerts.Add($"渠道 {channel.ChannelId} 数据长时间未更新");
+            }
+            else if (channel.NoNewData)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 长期无新增，检查重复覆盖或来源静默");
+            }
+            if (channel.BlockedDetails > 0)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 有 {channel.BlockedDetails} 条待兼容节点回填，请核对适配器和域名");
             }
             if (channel.InactiveTaskId is long inactive)
             {
@@ -77,7 +93,7 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             }
         }
         return new OperationsView(online, metrics.Pending, metrics.LastCycleAt, metrics.Failed, metrics.Queued,
-            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported);
+            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported, metrics.Faults);
     }
 }
 

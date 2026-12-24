@@ -6,6 +6,8 @@ using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Repository.Postgres;
 using KSpider.Admin.Scheduler;
+using KSpider.Admin.Tasks.Abstractions;
+using KSpider.Grpc.Execution;
 using KSpider.Admin.WebHosting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -371,6 +373,80 @@ public sealed class ConsoleLiveTests
         await change.ExecuteNonQueryAsync(ct);
         var failure = await Assert.ThrowsExactlyAsync<KSpider.Admin.Repository.Exceptions.KDbException>(() => store.CheckSchemaAsync(ct));
         StringAssert.Contains(failure.InnerException!.Message, "sys_article_job.pending_count");
+    });
+
+    /// <summary>节点上线与原文查询依赖的列不在探活查询内，启动时应独立阻断结构漂移。</summary>
+    [TestMethod]
+    [DataRow("ALTER TABLE sys_node RENAME node_type TO obsolete", "sys_node.node_type")]
+    [DataRow("ALTER TABLE data_source RENAME data_status TO obsolete", "data_source.data_status")]
+    [DataRow("ALTER TABLE data_detail DROP COLUMN data_status", "data_detail.data_status")]
+    [DataRow("ALTER TABLE channel_category ALTER COLUMN sort_no TYPE bigint", "channel_category.sort_no")]
+    [DataRow("ALTER TABLE crawler_adapter DROP COLUMN parser_code", "crawler_adapter.parser_code")]
+    [DataRow("ALTER TABLE channel DROP CONSTRAINT channel_uk", "channel")]
+    public Task MissingReadOrWriteDependencyRejectsStartup(string sql, string name) =>
+        WithConsoleAsync(async (_, db, services, ct) =>
+        {
+            var store = services.GetRequiredService<PostgresOperationsRepository>();
+            await store.CheckSchemaAsync(ct);
+            await using var change = new NpgsqlCommand(sql, db);
+            await change.ExecuteNonQueryAsync(ct);
+            var failure = await Assert.ThrowsExactlyAsync<KSpider.Admin.Repository.Exceptions.KDbException>(() => store.CheckSchemaAsync(ct));
+            StringAssert.Contains(failure.InnerException!.Message, name);
+        });
+
+    /// <summary>故障分页只指向当前版本，恢复和换版竞争时旧按钮不能恢复新故障。</summary>
+    [TestMethod]
+    public Task IncrementalFaultsAndRoundOutputAreVersioned() => WithConsoleAsync(async (client, db, services, ct) =>
+    {
+        await using var command = new NpgsqlCommand("""
+            INSERT INTO channel_category(name,path) VALUES ('测试','test');
+            INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter,schedule)
+            VALUES (1,'测试','s','d','{"enabled":true,"interval_seconds":60}');
+            INSERT INTO data_source(channel_id,record_key,adapter,raw,detail_adapter,extra)
+            VALUES (1,'a','s','abc','d','{"wait_host":"www.stats.gov.cn"}');
+            INSERT INTO data_detail(channel_id,source_id,record_key,fetch_url,adapter,raw,create_time)
+            SELECT 1,1,n::text,'https://www.stats.gov.cn/test','stats.zxfb.detail','abc',now()-interval '4 days'
+            FROM generate_series(1,2) n;
+            INSERT INTO sys_article_fault(detail_id,input_time,parser_code,parser_version,attempts,last_error)
+            SELECT id,update_time,'stats.zxfb',1,5,'拒写' FROM data_detail ORDER BY id;
+            INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+            VALUES (gen_random_uuid(),'channel_round','{"channel_id":1}','running',
+                '{"discovered":16,"unique_links":14,"listed":5,"added":2,"updated":3}');
+            """, db);
+        await command.ExecuteNonQueryAsync(ct);
+        var ops = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
+        Assert.IsNotNull(ops);
+        // 手动与自动建单都要优先补齐旧详情，但不能派给只满足旧域名的节点。
+        var repository = services.GetRequiredService<IChannelRepository>();
+        var manual = await repository.GetAsync(1, ct);
+        var scheduled = (await repository.ListActiveForSchedulingAsync(ct)).Single();
+        var ready = new NodeSnapshot(Guid.NewGuid(), "crawler", 1, DateTimeOffset.UtcNow,
+            new HashSet<string> { "s", "d", "new.list", "new.detail" }, 1, new HashSet<string> { "www.stats.gov.cn" });
+        var idle = ready with { NodeId = Guid.NewGuid(), RunningTasks = 0, AllowedHosts = new HashSet<string>() };
+        var oldOnly = ready with { NodeId = Guid.NewGuid(), RunningTasks = 0, AdapterCodes = new HashSet<string> { "s", "d" } };
+        var execution = new ChannelExecution(1, "new.list", "new.detail", "skip", null);
+        foreach (var record in new[] { manual!, scheduled })
+        {
+            Assert.AreSame(ready, NodeSelector.Select([idle, ready, oldOnly], execution, record.Waiting));
+            Assert.AreSame(idle, NodeSelector.Select([idle, oldOnly], execution, record.Waiting));
+        }
+        Assert.AreEqual(2L, ops.IncrementalFaults);
+        Assert.IsTrue(ops.Alerts.Any(a => a.Contains("任务 #1", StringComparison.Ordinal)));
+        var channel = ops.Channels.Single();
+        Assert.IsTrue(channel.NoNewData);
+        Assert.IsFalse(channel.Stale);
+        Assert.AreEqual((1L, 16L, 14L, 5L, 2L, 3L), (channel.BlockedDetails, channel.Discovered, channel.UniqueLinks, channel.Listed, channel.Added, channel.Updated));
+        var rows = await client.GetFromJsonAsync<ArticleFaultView[]>("/api/article-faults?after=1", ct);
+        Assert.AreEqual(2L, rows!.Single().Id);
+        command.CommandText = "UPDATE data_detail SET update_time=clock_timestamp() WHERE id=2";
+        await command.ExecuteNonQueryAsync(ct);
+        using var stale = await client.PostAsync("/api/article-faults/2/resume", null, ct);
+        Assert.AreEqual(HttpStatusCode.Conflict, stale.StatusCode);
+        using var resumed = await client.PostAsync("/api/article-faults/1/resume", null, ct);
+        Assert.AreEqual(HttpStatusCode.NoContent, resumed.StatusCode);
+        using var repeat = await client.PostAsync("/api/article-faults/1/resume", null, ct);
+        Assert.AreEqual(HttpStatusCode.Conflict, repeat.StatusCode);
+        Assert.IsEmpty((await client.GetFromJsonAsync<ArticleFaultView[]>("/api/article-faults", ct))!);
     });
 
     // 禁用调度循环，测试只观察显式写入的快照。销毁 Web 宿主后再回收本次创建的 schema。

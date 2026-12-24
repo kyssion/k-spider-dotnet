@@ -9,7 +9,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
 {
     internal sealed record Metrics(DateTime Now, DateTime? LastCycleAt, long? Pending, long Failed, long Queued,
         long Paused, long Retrying, DateTime? OldestQueuedAt, long Waiting, long Unsupported,
-        IReadOnlyList<ChannelHealth> Channels);
+        IReadOnlyList<ChannelHealth> Channels, long Faults, IReadOnlyList<long> InvalidTasks);
 
     private static readonly ChannelScheduleEvaluator Schedule = new();
 
@@ -37,7 +37,7 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
         var summary = (await db.QueryToListAsync(r => new Metrics(GetDateTime(r, 0),
             r.IsDBNull(1) ? null : GetDateTime(r, 1), r.IsDBNull(2) ? null : r.GetInt64(2), r.GetInt64(3),
             r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.IsDBNull(7) ? null : GetDateTime(r, 7),
-            r.GetInt64(8), r.GetInt64(9), []), $"""
+            r.GetInt64(8), r.GetInt64(9), [], r.GetInt64(10), []), $"""
             WITH articles AS (
                 SELECT count(*) FILTER (WHERE a.status='failed' AND {ArticleInputs.Current}) AS failed,
                     count(*) FILTER (WHERE p.code IS NOT NULL AND {ArticleInputs.Current} IS NOT TRUE) AS waiting,
@@ -52,12 +52,23 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                     min(create_time) FILTER (WHERE status='queued') AS oldest
                 FROM sys_article_job WHERE kind='replay'
             )
-            SELECT now(),j.update_time,j.pending_count,a.failed,q.queued,q.paused,q.retrying,q.oldest,a.waiting,a.unsupported
+            SELECT now(),j.update_time,j.pending_count,a.failed,q.queued,q.paused,q.retrying,q.oldest,a.waiting,a.unsupported,
+                (SELECT count(*) {PostgresArticleRepository.CurrentFaults})
             FROM articles a CROSS JOIN jobs q LEFT JOIN (
                 SELECT update_time,pending_count FROM sys_article_job WHERE kind='incremental'
                 ORDER BY update_time DESC,id DESC LIMIT 1
             ) j ON true
             """, ct, ArticleInputs.Parameters())).Single();
+
+        // 非终态快照与对账使用相同的校验路径，损坏任务仍可按编号人工取消。
+        var active = await db.QueryToListAsync(r => (Id: r.GetInt64(0), Detail: r.GetString(1), Extra: r.GetString(2),
+            Node: r.GetGuid(3), Type: r.GetString(4)), """
+            SELECT id,task_detail::text,extra::text,node_id,task_type FROM sys_task
+            WHERE status IN ('pushing','pushed','running','push_failed','run_failed') ORDER BY id
+            """, ct);
+        var invalid = active.Where(t => Tasks.TaskDetail.ReadForDispatch(t.Detail) is null ||
+            Tasks.TaskDetail.ReadDispatchIdentity(t.Extra) is null || t.Node == Guid.Empty ||
+            t.Type != Tasks.TaskTypes.ChannelRound).Select(t => t.Id).ToArray();
 
         // 先分别聚合资源和成功详情。资源重试仅是尝试，覆盖原文只刷新成功时间。
         var channels = await db.QueryToListAsync(r => new ChannelHealth(r.GetInt64(0), r.GetString(1),
@@ -65,7 +76,9 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
             r.GetInt64(6), IsStale(GetNullableString(r, 7), summary.Now, GetDateTime(r, 8), staleHours), r.GetBoolean(9),
             r.IsDBNull(10) ? null : GetDateTime(r, 10), r.IsDBNull(11) ? null : GetDateTime(r, 11),
             r.IsDBNull(12) ? null : GetDateTime(r, 12), r.IsDBNull(13) ? null : r.GetInt64(13),
-            r.IsDBNull(14) ? null : r.GetInt64(14), r.IsDBNull(15) ? null : GetDateTime(r, 15)), """
+            r.IsDBNull(14) ? null : r.GetInt64(14), r.IsDBNull(15) ? null : GetDateTime(r, 15),
+            r.GetInt64(16), r.GetInt64(17), IsStale(GetNullableString(r, 7), summary.Now, GetDateTime(r, 18), staleHours),
+            r.IsDBNull(19) ? null : r.GetInt64(19), r.GetInt64(20), r.GetInt64(21), r.GetInt64(22), r.GetInt64(23), r.GetInt64(24)), """
             WITH recent AS (
                 SELECT id,task_detail->>'channel_id' AS channel_id,status,create_time,update_time,
                     row_number() OVER(PARTITION BY task_detail->>'channel_id' ORDER BY create_time DESC,id DESC) AS rn
@@ -78,8 +91,14 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                         AND update_time<now()-make_interval(secs=>@inactive)) AS inactive,
                     max(id) FILTER (WHERE rn=1 AND status='abandoned') AS abandoned
                 FROM recent GROUP BY channel_id
+            ), reports AS (
+                SELECT DISTINCT ON (task_detail->>'channel_id') task_detail->>'channel_id' AS channel_id,id,extra
+                FROM sys_task WHERE extra ? 'discovered' AND task_type='channel_round'
+                ORDER BY task_detail->>'channel_id',create_time DESC,id DESC
             ), freshness AS (
-                SELECT channel_id,max(update_time) AS updated,min(create_time) AS first FROM data_source GROUP BY channel_id
+                SELECT channel_id,max(update_time) AS updated,min(create_time) AS first,
+                    count(*) FILTER (WHERE exec_status<>'success') AS pending,
+                    count(*) FILTER (WHERE extra ? 'wait_host') AS blocked FROM data_source GROUP BY channel_id
             ), success AS (
                 SELECT channel_id,max(update_time) AS written,max(create_time) AS added
                 FROM data_detail WHERE exec_status='success' GROUP BY channel_id
@@ -95,13 +114,20 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                 coalesce(e.sources,0),coalesce(e.details,0),coalesce(e.articles,0),
                 CASE WHEN c.status='active' THEN c.schedule::text END,
                 coalesce(s.written,least(c.create_time,f.first)),c.status='active' AND coalesce(r.repeated,false),
-                greatest(f.updated,r.attempted,l.last_run_at),s.written,s.added,r.inactive,r.abandoned,r.last_success
+                greatest(f.updated,r.attempted,l.last_run_at),s.written,s.added,r.inactive,r.abandoned,r.last_success,
+                coalesce(f.pending,0),coalesce(f.blocked,0),coalesce(s.added,least(c.create_time,f.first)),b.id,
+                CASE WHEN b.extra->>'discovered' ~ '^[0-9]{1,18}$' THEN (b.extra->>'discovered')::bigint ELSE 0 END,
+                CASE WHEN b.extra->>'unique_links' ~ '^[0-9]{1,18}$' THEN (b.extra->>'unique_links')::bigint ELSE 0 END,
+                CASE WHEN b.extra->>'listed' ~ '^[0-9]{1,18}$' THEN (b.extra->>'listed')::bigint ELSE 0 END,
+                CASE WHEN b.extra->>'added' ~ '^[0-9]{1,18}$' THEN (b.extra->>'added')::bigint ELSE 0 END,
+                CASE WHEN b.extra->>'updated' ~ '^[0-9]{1,18}$' THEN (b.extra->>'updated')::bigint ELSE 0 END
             FROM channel c LEFT JOIN freshness f ON f.channel_id=c.id LEFT JOIN expiry e ON e.channel_id=c.id
             LEFT JOIN success s ON s.channel_id=c.id LEFT JOIN rounds r ON r.channel_id=c.id::text
-            LEFT JOIN sys_channel_schedule l ON l.channel_id=c.id ORDER BY c.id
+            LEFT JOIN sys_channel_schedule l ON l.channel_id=c.id
+            LEFT JOIN reports b ON b.channel_id=c.id::text ORDER BY c.id
             """, ct, Parameter("threshold", failureThreshold), Parameter("inactive", inactivitySeconds),
             Parameter("preview", preview));
-        return summary with { Channels = channels };
+        return summary with { Channels = channels, InvalidTasks = invalid };
     }, ct);
 
     /// <summary>禁止在表或关键列缺失、冲突键不可用于 upsert 时启动，检查本身不改动结构。</summary>
@@ -109,10 +135,13 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
     {
         var missing = await db.QueryToListAsync(r => r.GetString(0), """
             WITH required(name,keys) AS (VALUES
-                ('channel_category','path'),('channel','id'),('crawler_adapter','code'),
+                ('channel_category','id'),('channel_category','path'),('channel','id'),('channel','category_id,channel_name'),
+                ('crawler_adapter','id'),('crawler_adapter','code'),('data_source','id'),('data_detail','id'),
+                ('processed_article','id'),('sys_node','id'),
                 ('data_source','channel_id,record_key'),('data_detail','source_id,record_key'),
                 ('processed_article','detail_id'),('sys_node','node_id'),('sys_task','id'),
-                ('sys_channel_schedule','channel_id'),('sys_article_job','id'))
+                ('sys_channel_schedule','channel_id'),('sys_article_job','id'),
+                ('sys_article_fault','id'),('sys_article_fault','detail_id'))
             SELECT name FROM required r WHERE NOT EXISTS (
                 SELECT 1 FROM pg_index i WHERE i.indrelid=to_regclass(r.name)
                   AND i.indisunique AND i.indisvalid AND i.indimmediate AND i.indpred IS NULL AND i.indexprs IS NULL
@@ -121,21 +150,26 @@ internal sealed class PostgresOperationsRepository(IAdminDbConnectionFactory fac
                        JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=k.num
                        WHERE k.ord<=i.indnkeyatts)=r.keys)
             UNION ALL
-            SELECT t.name||'.'||col FROM (VALUES
-                ('sys_article_job','id kind status from_id to_id last_id succeeded failed pending_count skipped storage_failures storage_detail_id storage_input_time next_attempt_at last_error create_time update_time'),
-                ('sys_channel_schedule','channel_id last_run_at'),
-                ('sys_task','id node_id task_type task_detail status extra create_time update_time'),
-                ('channel','id category_id channel_name source_adapter detail_adapter write_mode retention_days schedule status extra create_time update_time'),
-                ('data_source','id channel_id record_key adapter detail_adapter raw write_mode exec_status extra create_time update_time'),
-                ('data_detail','id channel_id source_id record_key fetch_url adapter raw write_mode exec_status extra create_time update_time'),
-                ('processed_article','id detail_id input_update_time parser_code parser_version source_url title body status fail_count next_retry_at last_error update_time')
-            ) t(name,columns) CROSS JOIN LATERAL unnest(string_to_array(t.columns,' ')) AS col
+            SELECT t.name||'.'||split_part(spec,':',1) FROM (VALUES
+                ('crawler_adapter','id:bigint code:text type:text name:text description:text parser_code:text create_time:timestamptz update_time:timestamptz'),
+                ('channel_category','id:bigint parent_id:bigint name:text path:text sort_no:int status:text create_time:timestamptz update_time:timestamptz'),
+                ('channel','id:bigint category_id:bigint channel_name:text source_adapter:text detail_adapter:text write_mode:text retention_days:int schedule:jsonb status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
+                ('data_source','id:bigint channel_id:bigint record_key:text adapter:text raw:bytea detail_adapter:text write_mode:text data_status:text exec_status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
+                ('data_detail','id:bigint channel_id:bigint source_id:bigint record_key:text fetch_url:text adapter:text raw:bytea write_mode:text data_status:text exec_status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
+                ('processed_article','id:bigint detail_id:bigint input_update_time:timestamptz parser_code:text parser_version:int source_url:text title:text body:text status:text fail_count:int next_retry_at:timestamptz last_error:text create_time:timestamptz update_time:timestamptz'),
+                ('sys_node','id:bigint node_id:uuid node_type:text status:text ip:text port:int device:jsonb extra:jsonb create_time:timestamptz update_time:timestamptz'),
+                ('sys_task','id:bigint node_id:uuid task_type:text task_detail:jsonb status:text extra:jsonb create_time:timestamptz update_time:timestamptz'),
+                ('sys_channel_schedule','channel_id:bigint last_run_at:timestamptz'),
+                ('sys_article_fault','id:bigint detail_id:bigint input_time:timestamptz parser_code:text parser_version:int attempts:int last_error:text next_attempt_at:timestamptz create_time:timestamptz update_time:timestamptz'),
+                ('sys_article_job','id:bigint kind:text status:text from_id:bigint to_id:bigint last_id:bigint succeeded:bigint failed:bigint create_time:timestamptz update_time:timestamptz pending_count:bigint skipped:bigint storage_failures:int storage_detail_id:bigint storage_input_time:timestamptz next_attempt_at:timestamptz last_error:text')
+            ) t(name,columns) CROSS JOIN LATERAL unnest(string_to_array(t.columns,' ')) AS spec
             WHERE NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid=to_regclass(t.name)
-                AND a.attname=col AND a.attnum>0 AND NOT a.attisdropped)
+                AND a.attname=split_part(spec,':',1) AND a.atttypid=split_part(spec,':',2)::regtype
+                AND a.attnum>0 AND NOT a.attisdropped)
             """, ct);
         if (missing.Count > 0)
         {
-            throw new InvalidOperationException($"数据库缺少必要表、列或唯一约束，请先执行基线：{string.Join('、', missing)}");
+            throw new InvalidOperationException($"数据库必要表、列类型或唯一约束不匹配，请先执行基线：{string.Join('、', missing)}");
         }
         return 0;
     }, ct);

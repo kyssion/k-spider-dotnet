@@ -63,12 +63,14 @@ export function ExecutionHint({ source, detail, url, host }: Target) {
 
 /** 专用旧渠道可保留默认执行方式，通用适配器始终需要规则。 */
 interface Props extends Pick<Target, 'source' | 'detail'> {
+  /** 只有点击预设方案才替换批量，其他采集字段保留人工调整。 */
+  tracking?: { batch: number; revision: number }
   initial?: CrawlRule
   legacy: boolean
 }
 
 /** 采集规则随列表来源切换，切换详情格式时保留已填的列表和分页参数。 */
-export function CrawlFields({ source, detail, initial, legacy }: Props) {
+export function CrawlFields({ source, detail, initial, legacy, tracking }: Props) {
   const stats = source === 'stats.zxfb.list'
   const jsonList = source === 'web.json.list'
   const jsonDetail = detail === 'web.json.detail'
@@ -176,13 +178,14 @@ export function CrawlFields({ source, detail, initial, legacy }: Props) {
               onChange={(e) => setPages(e.target.value)}
             />
             <Input
+              key={tracking?.revision}
               name="batch_limit"
               type="number"
               min={1}
               max={10000}
               label="每轮批量上限"
               placeholder="沿用调度默认值"
-              defaultValue={defaults?.batch_limit}
+              defaultValue={tracking?.batch ?? defaults?.batch_limit}
             />
           </div>
           {Number(pages) > 1 && (

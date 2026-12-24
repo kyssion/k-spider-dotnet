@@ -3,8 +3,11 @@ using LinqToDB.Data;
 
 namespace KSpider.Process;
 
-/// <summary>存储故障中止整批，不能变成某篇文章的内容错误。</summary>
-internal sealed class KDbException(Exception inner) : Exception("文章加工存储失败", inner);
+/// <summary>存储故障不计入正文错误，只有确认提交后才能报告成功隔离的行数。</summary>
+internal sealed class KDbException(Exception inner, int isolatedCount = 0) : Exception("文章加工存储失败", inner)
+{
+    internal int IsolatedCount { get; } = isolatedCount;
+}
 
 /// <summary>逐条记录输入版本代替单一高水位。晚提交、锁冲突或取消均可在下一批重新发现。</summary>
 internal sealed class ArticleRepository(string connection)
@@ -22,8 +25,10 @@ internal sealed class ArticleRepository(string connection)
             ELSE p.code IS NOT NULL AND (a.id IS NULL OR NOT {ArticleInputs.Current} OR a.next_retry_at<=now()) END
         """;
     // 只隔离同一条已确认拒写的输入版本。独立命令不依赖作业表，其他重放仍按显式闭区间扫描。
-    private static readonly string Incremental = Candidates + """
+    private static readonly string Incremental = Candidates + $"""
 
+        AND NOT EXISTS (SELECT 1 FROM sys_article_fault f WHERE {ArticleInputs.ActiveFault}
+            AND (f.next_attempt_at IS NULL OR f.next_attempt_at>now()))
         AND NOT EXISTS (SELECT 1 FROM sys_article_job blocked
             WHERE blocked.storage_failures>0 AND blocked.status IN ('queued','paused')
               AND blocked.storage_detail_id=d.id AND blocked.storage_input_time=d.update_time)
@@ -47,6 +52,18 @@ internal sealed class ArticleRepository(string connection)
             parser_version=excluded.parser_version, source_url=excluded.source_url,
             title=excluded.title,body=excluded.body,status=excluded.status,fail_count=excluded.fail_count,
             next_retry_at=excluded.next_retry_at,last_error=excluded.last_error,update_time=now()
+        """;
+
+    // 详情行已经 FOR UPDATE。新版本先移除旧记录，保证旧的人工恢复请求不能作用于新故障。
+    private const string Isolate = """
+        DELETE FROM sys_article_fault f USING data_detail d
+        WHERE f.detail_id=@id AND d.id=f.detail_id
+          AND (f.input_time<>d.update_time OR f.parser_code<>@code OR f.parser_version<>@version);
+        INSERT INTO sys_article_fault AS f(detail_id,input_time,parser_code,parser_version,attempts,last_error,next_attempt_at)
+        SELECT id,update_time,@code,@version,1,@error,clock_timestamp()+interval '5 seconds' FROM data_detail WHERE id=@id
+        ON CONFLICT(detail_id) DO UPDATE SET
+          attempts=f.attempts+1,last_error=@error,update_time=clock_timestamp(),
+          next_attempt_at=CASE WHEN f.attempts<4 THEN clock_timestamp()+interval '5 seconds'*power(2,f.attempts) END
         """;
 
     internal async Task<(int Succeeded, int Failed, long LastId)> RunAsync(BatchOptions batch, CancellationToken ct)
@@ -102,6 +119,8 @@ internal sealed class ArticleRepository(string connection)
             await using var transaction = await db.BeginTransactionAsync(ct);
             Replay? job = null;
             Input? writing = null;
+            Npgsql.PostgresException? isolated = null;
+            var rejected = 0;
             try
             {
                 if (queued)
@@ -145,18 +164,45 @@ internal sealed class ArticleRepository(string connection)
                     var id = new DataParameter("id", row.Id);
                     var raw = await db.ExecuteAsync<byte[]>("SELECT raw FROM data_detail WHERE id=@id", ct, id);
                     var article = parser.Parse(raw);
-                    if (article is null)
-                    {
-                        failed++;
-                    }
                     writing = row;
-                    await db.ExecuteAsync(Save, ct, id, new DataParameter("code", parser.Code),
-                        new DataParameter("version", parser.Version), new DataParameter("title", article?.Title),
-                        new DataParameter("body", article?.Body), new DataParameter("count", article is null ? row.Failures + 1 : 0));
+                    if (incremental)
+                    {
+                        await db.ExecuteAsync("SAVEPOINT article_write", ct);
+                    }
+                    try
+                    {
+                        await db.ExecuteAsync(Save, ct, id, new DataParameter("code", parser.Code),
+                            new DataParameter("version", parser.Version), new DataParameter("title", article?.Title),
+                            new DataParameter("body", article?.Body), new DataParameter("count", article is null ? row.Failures + 1 : 0));
+                        if (article is null)
+                        {
+                            failed++;
+                        }
+                    }
+                    catch (Npgsql.PostgresException ex) when (incremental && !ct.IsCancellationRequested &&
+                        (ex.SqlState[..2] is "22" or "23" || ex.SqlState == "P0001"))
+                    {
+                        // 只识别结果写入明确返回的数据与约束拒绝。连接、超时、隔离表异常仍回滚整批。
+                        await db.ExecuteAsync("ROLLBACK TO SAVEPOINT article_write", ct);
+                        await db.ExecuteAsync(Isolate, ct, id, new DataParameter("code", parser.Code),
+                            new DataParameter("version", parser.Version), new DataParameter("error", $"增量存储失败（{ex.SqlState}）"));
+                        isolated ??= ex;
+                        rejected++;
+                        await db.ExecuteAsync("RELEASE SAVEPOINT article_write", ct);
+                        continue;
+                    }
+                    if (incremental || queued)
+                    {
+                        await db.ExecuteAsync("DELETE FROM sys_article_fault WHERE detail_id=@id", ct, id);
+                    }
+                    if (incremental)
+                    {
+                        await db.ExecuteAsync("RELEASE SAVEPOINT article_write", ct);
+                    }
                     writing = null;
                 }
                 var last = rows.LastOrDefault()?.Id ?? 0;
-                var succeeded = rows.Count - failed - skipped;
+                var succeeded = rows.Count - failed - skipped - rejected;
                 if (job is not null)
                 {
                     await db.ExecuteAsync("""
@@ -190,7 +236,10 @@ internal sealed class ArticleRepository(string connection)
                 // 提交结果不明时不能再记一次故障，交由下一轮按数据库中已提交的游标续做。
                 job = null;
                 await transaction.CommitAsync(ct);
-                return (succeeded, failed, last, rows.Count);
+                if (isolated is null)
+                {
+                    return (succeeded, failed, last, rows.Count);
+                }
             }
             catch (Exception error) when (job is not null && !ct.IsCancellationRequested &&
                 error is Npgsql.PostgresException or LinqToDBException or TimeoutException)
@@ -224,6 +273,8 @@ internal sealed class ArticleRepository(string connection)
                 await transaction.RollbackAsync(CancellationToken.None);
                 throw;
             }
+            // 提交成功后再通知宿主，避免把已提交的心跳和健康结果当作未提交批次回滚。
+            throw new KDbException(isolated, rejected);
         }
         catch (Exception ex) when (ex is Npgsql.NpgsqlException or LinqToDBException or TimeoutException)
         {

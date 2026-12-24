@@ -15,18 +15,25 @@
 
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
+| 26 | 证监会要闻实站试采尚未通过 | 现站详情入库和加工缺少实证 | [testing.md](../30-guides/testing.md)「四站小批量实测」 | 核实官方公开直达入口与访问条件，取得授权后再小批量复测，保留跳转限制 |
 | 1 | v1 过渡测试仍需保留 | 新服务已有测试，旧来源全部替代前仍有覆盖差异 | `src/k-spider-test/` 引用归档项目，当前覆盖见 [testing.md](../30-guides/testing.md)「测试分层」 | 逐项核对已迁移来源和断言，确认替代范围后再退出过渡门禁 |
 | 6 | 待确认事项分散在架构文档与指南 | 实现前需要逐项确认，指南项与架构项需要分别核对 | 契约 / 架构类见 [20-adr/README.md](../20-adr/README.md)「待确认」；指南类见 [30-guides/README.md](../30-guides/README.md)「指南待确认索引」 | 实现前先关闭对应模块的契约 / 架构项；指南项按索引逐项跟进 |
 | 7 | `src/k-spider-dotnet-old/` 归档仍在仓库 | 全仓检索、依赖扫描与新手阅读会命中历史代码 | 根 [README.md](../../README.md) 项目结构 | 新测试替换 v1 后评估移出仓库或保持只读归档 |
 
 ## 能力缺口（按 roadmap 推进）
 
-后续能力按 [roadmap.md](roadmap.md)「M6 · 分析与运维」推进。
+后续能力按 [roadmap.md](roadmap.md) 的阶段安排推进。
 
 ## 已处理
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 20 | 增量加工单行拒写导致健康行和心跳一起回滚 | [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 覆盖多行隔离、重启、退避、暂停与换版 |
+| 21 | 历史待办的域名或适配器不匹配导致新详情不推进 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 核对跳过与补齐，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 核对选点 |
+| 22 | 重复覆盖被误认为持续新增，异常页可能被采集 | 多轮统计与拦截用例见 [0017-continuity.md](../40-specs/0017-continuity.md) |
+| 23 | 执行快照损坏导致互斥长期占用，缺少代次时重派有风险 | [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 区分到期终结与人工处置 |
+| 24 | 启动检查漏列或类型漂移，探活不能证明业务可用 | 结构回归见 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs)，业务检查见 [testing.md](../30-guides/testing.md)「发布演练」 |
+| 25 | 发布缺少非入口文件、恢复内容等长变化均可能漏检 | 整包切换与恢复副本回归见 [testing.md](../30-guides/testing.md)「发布演练」 |
 | 17 | 发布目录缺少程序集或单元时仍可切换 | [test-release.sh](../../scripts/test-release.sh) 验证缺件拒绝且版本指针不变 |
 | 18 | 采集节点持续连接使管理端优雅停机超时 | [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」记录带流停机与跨机重连 |
 | 19 | HTML 重新序列化可能改变原始属性与空白 | [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 校验采集的条目是原响应的连续字节 |

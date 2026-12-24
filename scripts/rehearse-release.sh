@@ -2,7 +2,7 @@
 # 在私有 PostgreSQL 和回环端口演练本机平台包。拒绝接收现成连接串或部署目录作为写入目标。
 set -euo pipefail
 umask 077
-[[ $# == 1 && "$1" == /* && -f "$1/READY" ]] || { echo '用法：rehearse-release.sh 本机自包含包绝对路径' >&2; exit 2; }
+[[ ( $# == 1 || ( $# == 2 && "$2" == --news ) ) && "$1" == /* && -f "$1/READY" ]] || { echo '用法：rehearse-release.sh 本机自包含包绝对路径 [--news]'  >&2; exit 2; }
 cd "$(dirname "$0")/.."
 for tool in pg_ctl initdb psql pg_dump pg_restore createdb node dotnet pnpm; do
   command -v "$tool" >/dev/null || { echo "缺少工具 $tool" >&2; exit 2; }
@@ -93,7 +93,8 @@ ready() {
         if (!res.ok) throw Error()
         return path==="/api/health" ? res.text() : res.json()
       }
-      Promise.all([get("/api/health"),get("/api/operations"),get("/api/articles")])
+      Promise.all([get("/api/health"),get("/api/operations"),get("/api/articles"),get("/api/nodes"),
+        get("/api/raw-data/sources"),get("/api/article-faults"),get("/api/article-jobs/history")])
         .then(([,ops,articles])=>{
           const current=articles.items.filter(a=>a.inputState==="current" && a.status==="success")
           if(ops.onlineNodes!==1 || !ops.lastCycleAt || current.length!==3 ||
@@ -144,6 +145,24 @@ snapshot postgres > "$work/before"
 pg_dump -Fc -Z0 -f "$work/backup.dump" postgres
 createdb -T template0 restored
 pg_restore --exit-on-error --single-transaction -d restored "$work/backup.dump"
+# 在还原库的独立副本内验证等长改写，保留原始还原结果。
+sql -d restored -f "$pkg/verify-restore.sql" > "$work/clean"
+for target in data_source processed_article; do
+  if [[ $target == data_source ]]; then
+    mutation="UPDATE data_source SET raw=set_byte(raw,0,get_byte(raw,0)#1) WHERE id=1"
+  else
+    mutation="UPDATE processed_article SET body=repeat('x',octet_length(body)) WHERE id=(SELECT min(id) FROM processed_article)"
+  fi
+  # 摘要脚本独立开启只读事务，故仅在一次性的独立数据库内做破坏性回归。
+  createdb -T restored "probe_$target"
+  sql -d "probe_$target" -c "$mutation"
+  sql -d "probe_$target" -f "$pkg/verify-restore.sql" > "$work/changed"
+  if cmp -s "$work/clean" "$work/changed"; then
+    echo "恢复核对遗漏等长改写 $target" >&2
+    exit 1
+  fi
+done
+echo '列表和文章的等长改写均被检出'
 snapshot restored > "$work/after"
 cmp "$work/before" "$work/after"
 export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=restored"
@@ -151,3 +170,32 @@ export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=resto
 snapshot restored > "$work/repeated"
 cmp "$work/after" "$work/repeated"
 echo '备份还原、原文与文章比对、恢复后增量复跑通过'
+
+# 在副本上用登记的原文检查身份序列、新增关联和增量消费，保留还原库供后续验收。
+createdb -T restored probe_increment
+sql -d probe_increment -1 -f - <<'SQL'
+WITH inserted AS (
+  INSERT INTO data_source(channel_id,record_key,adapter,raw,detail_adapter,exec_status)
+  SELECT channel_id,'restore-test',adapter,raw,detail_adapter,exec_status FROM data_source WHERE record_key='stats'
+  RETURNING id,channel_id,record_key
+)
+INSERT INTO data_detail(channel_id,source_id,record_key,fetch_url,adapter,raw)
+SELECT s.channel_id,s.id,s.record_key,d.fetch_url,d.adapter,d.raw
+FROM inserted s CROSS JOIN data_detail d WHERE d.record_key='stats';
+SQL
+(export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=probe_increment"
+ run_role process --limit 100)
+[[ $(sql -d probe_increment -c "SELECT count(*) FROM data_detail d JOIN processed_article a ON a.detail_id=d.id
+  WHERE d.record_key='restore-test' AND a.status='success' AND a.input_update_time=d.update_time") == 1 ]]
+echo '恢复后新增原文并加工当前版本通过'
+
+# 只有显式授权的人工演练才连接外站。仍用本次创建的库，不读取部署环境的连接串或域名覆盖。
+if [[ ${2:-} == --news ]]; then
+  run_role admin & admin=$!
+  run_role crawler --Crawler:AllowedHosts:0=feed.mix.sina.com.cn --Crawler:AllowedHosts:1=finance.sina.com.cn \
+    --Crawler:AllowedHosts:2=www.nbd.com.cn --Crawler:AllowedHosts:3=www.csrc.gov.cn \
+    --Crawler:AllowedHosts:4=news.10jqka.com.cn & crawler=$!
+  run_role process --watch 2 --limit 10 & process=$!
+  ready
+  node scripts/check-news.mjs
+fi

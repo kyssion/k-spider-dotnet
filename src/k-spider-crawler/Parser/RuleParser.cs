@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using HtmlAgilityPack;
 using KSpider.Crawler.Adapter;
+using KSpider.Crawler.Kernel;
 using KSpider.Grpc.Execution;
 
 namespace KSpider.Crawler.Parser;
@@ -47,6 +48,13 @@ internal class HtmlRuleParser : RuleParser
         {
             source = encoding.GetString(raw);
             document.LoadHtml(source);
+            // 验证页即使返回 200 且匹配宽泛选择器也必须停止，不采集交互提示或尝试绕过。
+            var title = document.DocumentNode.SelectSingleNode("//title")?.InnerText.Trim();
+            if (title is "请输入验证码" or "手机验证" or "访问受限" or "安全验证" or "Just a moment..." ||
+                document.DocumentNode.SelectSingleNode("//meta[@name='aliyun_waf_aa']|//script[contains(@src,'/cdn-cgi/challenge-platform/')]") != null)
+            {
+                throw SourceFailure.Reject("来源返回验证或访问限制页面");
+            }
             return document.DocumentNode;
         }
         catch (DecoderFallbackException exception)
@@ -122,7 +130,8 @@ internal class HtmlRuleParser : RuleParser
     internal override void Validate(byte[] raw, string path)
     {
         if (!Select(Parse(raw), path).Any(body => body.Descendants("#text").Any(text =>
-            text.ParentNode.Name is not ("script" or "style") &&
+            !text.Ancestors().Any(node => node.Name is "script" or "style" or "template" or "noscript"
+                || node.Id == "files" || node.Attributes["hidden"] != null) &&
             !string.IsNullOrWhiteSpace(HtmlEntity.DeEntitize(text.InnerText)))))
         {
             throw new InvalidDataException("HTML 正文为空或未匹配");
@@ -182,6 +191,11 @@ internal sealed class JsonRuleParser : RuleParser
     internal override IEnumerable<Listing> Read(byte[] raw, CrawlRule rule, Uri page)
     {
         using var doc = Parse(raw);
+        if (page.Host == "feed.mix.sina.com.cn" && At(doc.RootElement, "$.result.status.code") is var code &&
+            (code.ValueKind != JsonValueKind.Number || !code.TryGetInt32(out var status) || status != 0))
+        {
+            throw SourceFailure.Reject("新浪列表业务状态异常");
+        }
         var array = At(doc.RootElement, rule.ItemPath);
         if (array.ValueKind != JsonValueKind.Array)
         {

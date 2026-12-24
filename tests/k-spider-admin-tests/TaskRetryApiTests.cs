@@ -61,6 +61,7 @@ public sealed class TaskRetryApiTests
             await ExpectConflictAsync(app, original with { Status = state }, "只有推送失败或运行失败");
         }
         await ExpectConflictAsync(app, original with { TaskType = "other" }, "任务类型");
+        await ExpectConflictAsync(app, original with { ExtraJson = "{}" }, "执行配置无效");
         foreach (var json in new[]
         {
             "{}",

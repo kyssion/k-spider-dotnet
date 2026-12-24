@@ -294,7 +294,8 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
 
     // 自动对账和人工操作按同一代竞争。扫描中途节点上报进度也必须重新评估，不能误杀活任务。
     private const string SameAttempt = """
-        id=@id::bigint AND status=@observedStatus::text AND task_detail=@observedDetail::jsonb
+        id=@id::bigint AND node_id=@observedNode::uuid AND task_type=@observedType AND create_time=@observedCreated::timestamptz
+        AND status=@observedStatus::text AND task_detail=@observedDetail::jsonb
         AND update_time=@observedTime::timestamptz
         AND (extra->>'dispatch_token') IS NOT DISTINCT FROM (@observedExtra::jsonb->>'dispatch_token')
         """;
@@ -302,6 +303,8 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
     private static DataParameter[] Observed(SysTaskRecord task) =>
     [
         Parameter("id", task.Id), Parameter("observedStatus", task.Status),
+        Parameter("observedNode", task.NodeId), Parameter("observedType", task.TaskType),
+        Parameter("observedCreated", task.CreateTime.ToString("O", CultureInfo.InvariantCulture)),
         Parameter("observedDetail", task.TaskDetailJson), Parameter("observedExtra", task.ExtraJson),
         Parameter("observedTime", task.UpdateTime.ToString("O", CultureInfo.InvariantCulture)),
     ];

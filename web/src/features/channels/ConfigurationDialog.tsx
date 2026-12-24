@@ -228,6 +228,15 @@ function ChannelFields({
   const [calendar, setCalendar] = useState(schedule.cron !== undefined)
   // 允许连续套用相同适配器的预设，每次只替换采集规则，保留独立的扩展字段。
   const [preset, setPreset] = useState<{ rule: CrawlRule; revision: number }>()
+  // 已有配置只在用户选择方案时改变，新建新闻渠道默认追新。
+  const [mode, setMode] = useState(item?.writeMode ?? 'overwrite')
+  const [tracking, setTracking] = useState<{ batch: number; revision: number }>()
+  /** 每次明确选择方案才重置批量输入，保留操作者已修改的地址、解析规则和频率。
+   * @param batch 方案对应的每轮上限。
+   */
+  function applyBatch(batch: number) {
+    setTracking((current) => ({ batch, revision: (current?.revision ?? 0) + 1 }))
+  }
   const available = Object.values(presets).filter(
     (p) => sources.some((a) => a.code === p.source) && details.some((a) => a.code === p.detail),
   )
@@ -278,6 +287,10 @@ function ChannelFields({
               variant="outline"
               size="sm"
               onClick={() => {
+                if (!item) {
+                  setMode('skip')
+                  applyBatch(20)
+                }
                 setSource(p.source)
                 setDetail(p.detail)
                 setPreset((current) => ({ rule: p.rule, revision: (current?.revision ?? 0) + 1 }))
@@ -286,6 +299,39 @@ function ChannelFields({
               {p.name}
             </Button>
           ))}
+        </div>
+      )}
+      {preset && (
+        <div className="space-y-2 rounded-md border p-3">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                applyBatch(1)
+                setMode('overwrite')
+                setEnabled(false)
+              }}
+            >
+              单条试采
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                applyBatch(20)
+                setMode('skip')
+              }}
+            >
+              持续追新
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            试采会关闭自动调度，每轮覆盖首条。追新每轮最多写入 20
+            个新链接，已知链接不再更新。请按来源频率调整批量并单独确认调度。
+          </p>
         </div>
       )}
       <Select
@@ -329,11 +375,17 @@ function ChannelFields({
           source={source}
           detail={detail}
           legacy={source === item?.sourceAdapter}
+          tracking={preset ? tracking : undefined}
           initial={preset?.rule ?? (source === item?.sourceAdapter ? rule : undefined)}
         />
       )}
       <div className="grid grid-cols-2 gap-3">
-        <Select label="写入模式" name="mode" defaultValue={item?.writeMode ?? 'overwrite'}>
+        <Select
+          label="写入模式"
+          name="mode"
+          value={mode}
+          onChange={(event) => setMode(event.target.value)}
+        >
           <option value="skip">跳过重复</option>
           <option value="overwrite">覆盖</option>
           <option value="append">追加</option>

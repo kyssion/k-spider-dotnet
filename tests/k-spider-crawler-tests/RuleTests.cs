@@ -15,6 +15,19 @@ namespace KSpider.Crawler.Tests;
 [TestClass]
 public sealed class RuleTests
 {
+    /// <summary>即使选择整个页面，验证页也不得被当作新闻详情。</summary>
+    [TestMethod]
+    [DataRow("image_captcha")]
+    [DataRow("sms_captcha")]
+    [DataRow("cloudflare_challenge")]
+    [DataRow("aliyun_waf_captcha")]
+    public void ChallengeStopsBeforeContentSelection(string kind)
+    {
+        var raw = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"verify_{kind}.html"));
+        var ex = Assert.ThrowsExactly<HttpRequestException>(() => new HtmlRuleParser().Validate(raw, "body"));
+        StringAssert.Contains(SourceFailure.Describe(ex), "访问限制");
+    }
+
     internal static byte[] Sina(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", $"sina_article_{name}"));
 
@@ -130,6 +143,18 @@ public sealed class RuleTests
         Assert.AreEqual(original[0].Address, html.Resolve(row.Raw, links));
         Assert.IsEmpty(html.Read(page, links with { DetailHost = "example.org" }, links.Page(1)));
         Assert.ThrowsExactly<InvalidDataException>(() => html.Validate(page, rule.DetailPath));
+    }
+
+    /// <summary>在登记响应中只注入错误状态，仍有完整条目时也不能把错误响应当成采集成功。</summary>
+    [TestMethod]
+    public void SinaFailureStatusStopsBeforeEnumeratingArticles()
+    {
+        var response = System.Text.Json.Nodes.JsonNode.Parse(Sina("roll_page1.json"))!;
+        response["result"]!["status"]!["code"] = 1;
+        var raw = JsonSerializer.SerializeToUtf8Bytes(response);
+        var parser = new JsonRuleParser();
+        var error = Assert.ThrowsExactly<HttpRequestException>(() => parser.Read(raw, Mixed, Mixed.Page(1)).First());
+        StringAssert.Contains(SourceFailure.Describe(error), "新浪列表业务状态异常");
     }
 
     [TestMethod]

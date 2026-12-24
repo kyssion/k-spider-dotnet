@@ -10,7 +10,7 @@ fi
 rid="$1"
 output="$2"
 cd "$(dirname "$0")/.."
-# 不覆盖已有版本。中途失败时目录没有 READY，仍可检查原始构建输出。
+# 不覆盖已有版本。中途失败时保留原始构建输出，标记和完整清单同时有效才可部署。
 # 限制在源码目录之外，防止 web 构建清空输出目录或 SDK 递归包含发布产物。
 parent=$(cd "$(dirname "$output")" && pwd -P)
 case "$parent/" in
@@ -40,4 +40,6 @@ cp deploy/k-spider-*.service "$output/systemd/"
 cp deploy/verify-restore.sql scripts/switch-release.sh "$output/"
 cp db/001_business_tables.sql db/002_sys_tables.sql db/003_auth_tables.sql "$output/db/"
 printf '%s\n' "$rid" > "$output/READY"
+scripts/switch-release.sh --manifest "$output" > "$output/SHA256SUMS"
+[[ -s "$output/SHA256SUMS" ]] || exit 1
 echo "自包含发布完成 $output"

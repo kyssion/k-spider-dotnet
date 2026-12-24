@@ -172,6 +172,71 @@ public sealed class ReconciliationServiceTests
         Assert.AreEqual(first.Id, harness.Dispatcher.Dispatches.Single().TaskId);
     }
 
+    /// <summary>损坏快照不能重派，唯有可核实且到期的旧代次才允许释放。</summary>
+    [TestMethod]
+    [DataRow(true, 30, "abandoned")]
+    [DataRow(true, 29, "running")]
+    [DataRow(false, 60, "running")]
+    public async Task BrokenExecutionRequiresDeadlineAndIdentity(bool token, int seconds, string expected)
+    {
+        var h = NewHarness(false);
+        h.Seed("running", 0);
+        var task = h.Repository.Tasks.Single();
+        h.Repository.DatabaseUtcNow = task.CreateTime.AddSeconds(seconds);
+        h.Repository.Seed(task with
+        {
+            TaskDetailJson = """{"channel_id":7,"round_type":"list","batch_limit":1,"execution":null,"max_runtime_seconds":30}""",
+            ExtraJson = token ? task.ExtraJson : "{}",
+        });
+        await h.Guard.RestoreFromTasksAsync(h.Repository, default);
+        Assert.IsTrue(h.Guard.IsHeld(7));
+        await h.Service.ReconcileStaleTasksAsync(default);
+        Assert.AreEqual(expected == "running", h.Guard.IsHeld(7));
+        Assert.AreEqual(expected, h.Repository.Tasks.Single().Status);
+        Assert.IsEmpty(h.Dispatcher.Dispatches);
+    }
+
+    /// <summary>反序列化整包失败仍要恢复互斥，只有期限本身也可信才允许到期释放。</summary>
+    [TestMethod]
+    [DataRow("30", true)]
+    [DataRow("null", false)]
+    [DataRow("-1", false)]
+    [DataRow("604801", false)]
+    public async Task MalformedBatchRetainsOwnershipUntilVerifiedExpiry(string deadline, bool released)
+    {
+        var h = NewHarness(false);
+        h.Seed("running", 0);
+        var task = h.Repository.Tasks.Single();
+        h.Repository.DatabaseUtcNow = task.CreateTime.AddDays(2);
+        h.Repository.Seed(task with
+        {
+            TaskDetailJson = $$"""{"channel_id":7,"round_type":"list","batch_limit":{},"max_runtime_seconds":{{deadline}}}""",
+        });
+        await h.Guard.RestoreFromTasksAsync(h.Repository, default);
+        Assert.IsTrue(h.Guard.IsHeld(7));
+        await h.Service.ReconcileStaleTasksAsync(default);
+        Assert.AreEqual(released ? "abandoned" : "running", h.Repository.Tasks.Single().Status);
+        Assert.AreEqual(!released, h.Guard.IsHeld(7));
+        Assert.IsEmpty(h.Dispatcher.Dispatches);
+    }
+
+    /// <summary>执行参数正常也不能替代派发代次，否则可能把未知归属的任务重新下发。</summary>
+    [TestMethod]
+    [DataRow("{}")]
+    [DataRow("{\"dispatch_token\":\" \"}")]
+    [DataRow("{\"dispatch_token\":42}")]
+    public async Task MissingIdentityCannotRedispatch(string json)
+    {
+        var h = NewHarness(false);
+        h.Seed("run_failed", 0);
+        var row = h.Repository.Tasks.Single() with { ExtraJson = json };
+        h.Repository.Seed(row);
+        await h.Service.RequeueNodeTasksAsync(row.NodeId, default);
+        await h.Service.ReconcileStaleTasksAsync(default);
+        Assert.AreEqual(row, h.Repository.Tasks.Single());
+        Assert.IsEmpty(h.Dispatcher.Dispatches);
+    }
+
     /// <summary>单行脏数据不能阻断同一页的其他渠道。</summary>
     [TestMethod]
     public async Task InvalidFailureCountDoesNotBlockFollowingRows()

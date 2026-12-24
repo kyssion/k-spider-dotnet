@@ -1,5 +1,8 @@
 -- 在静止的来源库和恢复库分别执行，按相同顺序输出可比对的汇总，不打印原文或凭据。
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SET LOCAL TIME ZONE 'UTC';
+SET LOCAL DateStyle = 'ISO, YMD';
+SET LOCAL bytea_output = 'hex';
 SELECT 'adapter', count(*) FROM crawler_adapter;
 SELECT 'category', count(*) FROM channel_category;
 SELECT 'channel', status, count(*) FROM channel GROUP BY status ORDER BY status;
@@ -12,6 +15,28 @@ SELECT 'job', id, kind, status, from_id, to_id, last_id, succeeded, failed, pend
 FROM sys_article_job ORDER BY id;
 SELECT 'node', status, count(*) FROM sys_node GROUP BY status ORDER BY status;
 SELECT 'task', status, count(*) FROM sys_task GROUP BY status ORDER BY status;
+
+-- 按主键流式输出每行完整摘要，避免只比对条数和长度，也不把原始数据写入日志。
+SELECT 'crawler_adapter',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM crawler_adapter t ORDER BY 2;
+SELECT 'channel_category',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM channel_category t ORDER BY 2;
+SELECT 'channel',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM channel t ORDER BY 2;
+SELECT 'data_source',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM data_source t ORDER BY 2;
+SELECT 'data_detail',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM data_detail t ORDER BY 2;
+SELECT 'processed_article',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM processed_article t ORDER BY 2;
+SELECT 'sys_channel_schedule',channel_id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_channel_schedule t ORDER BY 2;
+SELECT 'sys_article_job',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_article_job t ORDER BY 2;
+SELECT 'sys_article_fault',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_article_fault t ORDER BY 2;
+SELECT 'sys_node',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_node t ORDER BY 2;
+SELECT 'sys_task',id,encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') FROM sys_task t ORDER BY 2;
+
+-- 恢复后的首次写入依赖序列进度。仅检查上述表所属的身份序列。
+SELECT s.relname,pg_sequence_last_value(s.oid)
+FROM pg_class s JOIN pg_depend d ON d.objid=s.oid AND d.classid='pg_class'::regclass
+JOIN pg_class t ON t.oid=d.refobjid AND d.refclassid='pg_class'::regclass
+WHERE s.relkind='S' AND t.relnamespace=current_schema()::regnamespace AND d.deptype IN ('i','a')
+  AND t.relname IN ('crawler_adapter','channel_category','channel','data_source','data_detail','processed_article',
+                    'sys_article_job','sys_article_fault','sys_node','sys_task')
+ORDER BY s.relname COLLATE "C";
 
 -- 检查跨表归属，两个库有同样的异常也不能算恢复成功。
 DO $$

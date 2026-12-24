@@ -198,6 +198,9 @@ COMMENT ON COLUMN data_detail.extra IS '执行态约定键；语义见 docs/10-a
 COMMENT ON COLUMN data_detail.create_time IS '创建时间（首次入库）';
 COMMENT ON COLUMN data_detail.update_time IS '修改时间（分发水位，规则见 docs/10-architecture/data-model.md）';
 
+-- 仅有能力缺口的历史资源参与调度偏好查询。
+CREATE INDEX IF NOT EXISTS data_source_wait_idx ON data_source (channel_id) WHERE extra ? 'wait_host';
+
 CREATE INDEX IF NOT EXISTS data_detail_sync_idx ON data_detail (update_time, id);   -- 双键水位（规则见 docs/10-architecture/data-model.md）
 
 -- 旧基线曾在 source_id 列级重复定义外键；新基线只保留 data_detail_fk，这里清理已存在的旧约束

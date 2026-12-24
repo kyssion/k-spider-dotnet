@@ -1,0 +1,42 @@
+name: release-rehearsal
+
+# 与日常门禁隔离，只使用一次性数据库和本地真实响应，禁止访问新闻站点。
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    name: Linux x64 发布与恢复演练
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: 使用运行器预装的 PostgreSQL 工具
+        run: |
+          bindir=$(pg_config --bindir)
+          test -x "$bindir/initdb"
+          echo "$bindir" >> "$GITHUB_PATH"
+      - name: 检查损坏包、版本切换和回滚
+        run: bash scripts/test-release.sh
+      - name: 构建自包含发布包
+        run: ./scripts/publish.sh linux-x64 "$RUNNER_TEMP/k-spider"
+      - name: 安装浏览器
+        run: pnpm --dir web exec playwright install chromium
+      - name: 运行真实数据库、浏览器、服务重启和备份恢复回归
+        run: ./scripts/rehearse-release.sh "$RUNNER_TEMP/k-spider"

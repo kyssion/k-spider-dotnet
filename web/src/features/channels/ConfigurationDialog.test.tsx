@@ -214,3 +214,34 @@ it.each([
   expect(new URL(crawl.list_url).host).toBe(host)
   expect(crawl).toMatchObject({ max_pages: pages, detail_path: path, batch_limit: 1 })
 })
+
+it('新建预设追新，试采限制单条，切换保留来源并能保存追新模式', async () => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const { user, write, saved } = openEditor({ kind: 'channel' }, [
+    { code: 'ths.today.list', name: '同花顺列表', type: 'source' },
+    { code: 'web.html.detail', name: '详情', type: 'detail' },
+  ])
+  await user.click(await screen.findByText('同花顺财经要闻'))
+  await user.type(screen.getByLabelText('渠道名称'), '追新')
+  expect(screen.getByLabelText('每轮批量上限')).toHaveValue(20)
+  expect(screen.getByLabelText('写入模式')).toHaveValue('skip')
+  await user.click(screen.getByText('单条试采'))
+  expect(screen.getByLabelText('每轮批量上限')).toHaveValue(1)
+  expect(screen.getByLabelText('写入模式')).toHaveValue('overwrite')
+  await user.clear(screen.getByLabelText('每轮批量上限'))
+  await user.type(screen.getByLabelText('每轮批量上限'), '4')
+  await user.click(screen.getByText('单条试采'))
+  expect(screen.getByLabelText('每轮批量上限')).toHaveValue(1)
+  await user.click(screen.getByText('持续追新'))
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[0][0]
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  expect(change.input.writeMode).toBe('skip')
+  expect(JSON.parse(change.input.extraJson).crawl.batch_limit).toBe(20)
+  expect(JSON.parse(change.input.scheduleJson).enabled).toBe(false)
+})

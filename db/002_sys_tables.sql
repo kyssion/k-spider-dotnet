@@ -153,3 +153,29 @@ COMMENT ON COLUMN sys_article_job.update_time IS '最近批次提交时刻';
 CREATE INDEX IF NOT EXISTS sys_article_job_status_idx ON sys_article_job(status,id);
 CREATE INDEX IF NOT EXISTS sys_article_job_blocked_idx ON sys_article_job(storage_detail_id,storage_input_time)
     WHERE storage_failures>0 AND status IN ('queued','paused');
+
+-- 一条详情最多一个当前故障。输入或解析器变化时换用新的操作编号，避免旧界面恢复错误版本。
+CREATE TABLE IF NOT EXISTS sys_article_fault (
+    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    detail_id bigint NOT NULL UNIQUE REFERENCES data_detail(id) ON DELETE CASCADE,
+    input_time timestamptz NOT NULL,
+    parser_code text NOT NULL,
+    parser_version int NOT NULL CHECK (parser_version > 0),
+    attempts int NOT NULL CHECK (attempts BETWEEN 1 AND 5),
+    last_error text NOT NULL,
+    next_attempt_at timestamptz,
+    create_time timestamptz NOT NULL DEFAULT now(),
+    update_time timestamptz NOT NULL DEFAULT now(),
+    CHECK ((attempts=5) = (next_attempt_at IS NULL))
+);
+COMMENT ON TABLE sys_article_fault IS '增量加工写入隔离，按详情版本识别';
+COMMENT ON COLUMN sys_article_fault.id IS '当前隔离编号';
+COMMENT ON COLUMN sys_article_fault.detail_id IS '详情编号';
+COMMENT ON COLUMN sys_article_fault.input_time IS '拒写输入的更新时间';
+COMMENT ON COLUMN sys_article_fault.parser_code IS '拒写解析器';
+COMMENT ON COLUMN sys_article_fault.parser_version IS '拒写解析器版本';
+COMMENT ON COLUMN sys_article_fault.attempts IS '同版本连续拒写次数';
+COMMENT ON COLUMN sys_article_fault.last_error IS '脱敏存储错误';
+COMMENT ON COLUMN sys_article_fault.next_attempt_at IS '下次可执行时间，空表示暂停';
+COMMENT ON COLUMN sys_article_fault.create_time IS '首次拒写时间';
+COMMENT ON COLUMN sys_article_fault.update_time IS '最近拒写时间';

@@ -28,6 +28,8 @@ internal sealed record ChannelRound(Dispatch Dispatch, DateTime Created, long Ch
 /// <summary>按代码目录同时验证请求端点和解析器，避免错配时先写入不能回填的资源。</summary>
 internal sealed class ChannelBindings(AdapterRegistry registry)
 {
+    internal string[] Codes { get; } = registry.Entries.Select(a => a.Code).ToArray();
+
     /// <summary>规则按列表、详情角色独立选择解析器，支持两页使用不同格式。</summary>
     internal RuleParser Rules(string code) =>
         Activator.CreateInstance(registry.Resolve(code).Parser) as RuleParser

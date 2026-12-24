@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using KSpider.Admin.Common.Json;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Tasks;
@@ -89,7 +88,7 @@ public sealed class ChannelRoundGuard(ILogger<ChannelRoundGuard> logger) : ITask
     /// </summary>
     /// <remarks>
     ///     同一渠道出现多条非终态任务属于数据异常；保留先恢复的一条并记录冲突，
-    ///     避免重启后重复派发。无法解析 task_detail 的任务会被跳过。
+    ///     避免重启后重复派发。只跳过无法确认渠道号的任务，损坏的执行快照仍占用原渠道。
     /// </remarks>
     /// <param name="taskRepository">任务仓储。</param>
     /// <param name="cancellationToken">取消令牌。</param>
@@ -100,29 +99,20 @@ public sealed class ChannelRoundGuard(ILogger<ChannelRoundGuard> logger) : ITask
         var tasks = await taskRepository.FindNonTerminalAsync(cancellationToken);
         foreach (var task in tasks)
         {
-            TaskDetail? detail;
-            try
-            {
-                detail = AdminJson.Deserialize<TaskDetail>(task.TaskDetailJson);
-            }
-            catch (System.Text.Json.JsonException)
+            var channelId = TaskDetail.ChannelOf(task.TaskDetailJson);
+            if (channelId <= 0)
             {
                 continue;
             }
 
-            if (detail is null)
+            if (TryAcquire(channelId, task.Id))
             {
                 continue;
             }
 
-            if (TryAcquire(detail.ChannelId, task.Id))
+            if (TryGetActiveTaskId(channelId, out var existingTaskId))
             {
-                continue;
-            }
-
-            if (TryGetActiveTaskId(detail.ChannelId, out var existingTaskId))
-            {
-                AdminLog.GuardRestoreConflict(logger, detail.ChannelId, existingTaskId, task.Id);
+                AdminLog.GuardRestoreConflict(logger, channelId, existingTaskId, task.Id);
             }
         }
     }

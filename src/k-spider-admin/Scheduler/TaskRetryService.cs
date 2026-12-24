@@ -55,7 +55,8 @@ public sealed class TaskRetryService(
             return RetryOutcome.NotFailed;
         }
         var detail = TaskDetail.ReadForDispatch(task.TaskDetailJson);
-        if (task.TaskType != TaskTypes.ChannelRound || detail is not { RoundType: RoundTypes.List })
+        if (task.TaskType != TaskTypes.ChannelRound || detail is null || task.NodeId == Guid.Empty ||
+            TaskDetail.ReadDispatchIdentity(task.ExtraJson) is null)
         {
             return RetryOutcome.InvalidTask;
         }

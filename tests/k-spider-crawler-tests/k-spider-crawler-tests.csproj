@@ -8,6 +8,8 @@
     </PropertyGroup>
     <ItemGroup>
         <!-- 复用已登记的同篇列表与详情响应，Live 用例在隔离命名空间中加载正式基线。 -->
+        <None Include="../../src/k-spider-test/TestData/verify_*.html"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/csrc_policy_*.html;../../src/k-spider-test/TestData/ths_article_*.html"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../web/src/features/channels/news-presets.json;../../src/k-spider-test/TestData/nbd_article_list_toutiao.html;../../src/k-spider-test/TestData/nbd_article_detail.html"

@@ -6,7 +6,7 @@
 路线图只保留**近期**与**已识别**的事项；远期规划除非已经写进规格文件，否则不列入。
 模块落地状态以根 [README.md](../../README.md) 状态表为准；**里程碑状态是进度的唯一来源**。
 
-当前阶段见本文「M6 · 分析与运维」。M2 保留过渡测试迁移工作，M3 继续按来源补充异常页面识别。
+当前阶段见本文「M7 · 持续运行」。M2 保留过渡测试迁移工作，M3 继续按来源补充异常页面识别。
 
 ## M0 · 契约与骨架（已完成）
 
@@ -103,7 +103,18 @@ REST/托管见 [admin.md](../10-architecture/admin.md)，页面与前端约定�
 | 2 数据业务闭环 | 周期加工、文章检索、原文版本核对、重放隔离与断点恢复 | 已验收，见 [0014-operations.md](../40-specs/0014-operations.md) |
 | 3 数据治理与运行保障 | 只读保留期预览、按周期监控、故障告警、作业追踪、[0004-overview-dashboard.md](../40-specs/0004-overview-dashboard.md) | 已验收，告警限控制台和日志 |
 | 4 正式部署 | 自包含发布、systemd 托管、日志、备份恢复、回滚、跨机演练，见 [deploy/README.md](../../deploy/README.md) | macOS 与 Ubuntu ARM64 隔离演练通过，范围见 [testing.md](../30-guides/testing.md)「发布演练」。Linux x64 仍只有交叉发布与静态检查 |
-| 5 数据源与分析扩展 | 来源和文章处理见 [0016-news-sources.md](../40-specs/0016-news-sources.md) | 两条来源的登记响应已验收，外站待核对。按所有者决定暂缓分析接口与页面 |
+| 5 数据源与分析扩展 | 来源和文章处理见 [0016-news-sources.md](../40-specs/0016-news-sources.md) | 两条来源的登记响应已验收，实站见 M7.2。按所有者决定暂缓分析接口与页面 |
+
+## M7 · 持续运行
+
+功能验收见 [0017-continuity.md](../40-specs/0017-continuity.md)。
+
+- [x] M7.1 增量拒写与历史回填隔离。
+- [x] M7.2 试采与追新、轮次产出、异常页拦截，四站实测结果见 [testing.md](../30-guides/testing.md)「四站小批量实测」。
+- [ ] M7.2 证监会要闻实站全链路通过，见 [issue-tracker.md](issue-tracker.md) #26。
+- [x] M7.3 异常任务处置、数据库启动检查与业务就绪验证。
+- [x] M7.4 整包清单、恢复内容核对和独立工作流，演练范围见 [testing.md](../30-guides/testing.md)「发布演练」。
+- [ ] M7.4 跟踪独立工作流首次 Linux x64 远端结果。
 
 ## 暂不考虑
 

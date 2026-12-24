@@ -315,3 +315,64 @@ test('列表与抽屉明确区分原文待加工和不支持', async ({ page }) 
     await expect(page.getByText('旧正文')).toBeVisible()
   }
 })
+
+test('查看轮次覆盖并确认恢复增量拒写', async ({ page }) => {
+  let resumed = false
+  await page.route('**/api/operations', (r) =>
+    r.fulfill({
+      json: {
+        ...metrics,
+        alerts: ['任务 #42 快照或派发信息异常，请核实后取消'],
+        incrementalFaults: resumed ? 0 : 1,
+        channels: [
+          {
+            ...metrics.channels[0],
+            reportTaskId: 41,
+            discovered: 16,
+            uniqueLinks: 14,
+            listed: 3,
+            added: 1,
+            updated: 2,
+            pendingDetails: 3,
+            blockedDetails: 1,
+          },
+        ],
+      },
+    }),
+  )
+  await page.route('**/api/article-jobs/history?**', (r) =>
+    r.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 10 } }),
+  )
+  await page.route('**/api/article-faults?**', (r) =>
+    r.fulfill({
+      json: [
+        {
+          id: 8,
+          channelId: 2,
+          detailId: 12,
+          attempts: 5,
+          lastError: '增量存储失败',
+          inputTime: updatedAt,
+          nextAttemptAt: null,
+        },
+      ],
+    }),
+  )
+  await page.route('**/api/article-faults/8/resume', (r) => {
+    expect(r.request().method()).toBe('POST')
+    resumed = true
+    return r.fulfill({ status: 204 })
+  })
+  await page.goto('/operations')
+  await expect(page.getByRole('link', { name: /任务 #42 快照/ })).toHaveAttribute(
+    'href',
+    '/tasks?task=42',
+  )
+  await expect(page.getByText('新增详情 1 · 覆盖 2')).toBeVisible()
+  await expect(page.getByText('等待兼容节点 1')).toBeVisible()
+  await page.getByRole('button', { name: '恢复增量 #8' }).click()
+  expect(resumed).toBe(false)
+  await page.getByRole('button', { name: '确认恢复增量' }).click()
+  await expect(page.getByText('增量写入隔离')).toHaveCount(0)
+  expect(resumed).toBe(true)
+})

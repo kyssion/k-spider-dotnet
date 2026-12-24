@@ -6,6 +6,7 @@ import type { ArticleJob } from '../api/endpoints/operations'
 import { Pagination } from '../components/data/Pagination'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useOperations, useArticleJobs, useResumeJob } from '../features/operations/queries'
+import { FaultPanel } from '../features/operations/FaultPanel'
 import { ReplayPanel } from '../features/operations/ReplayPanel'
 import { PageHeader } from '../components/layout/PageHeader'
 import { DataTable, TableTime, TableToolbar } from '../components/data/DataTable'
@@ -69,6 +70,7 @@ export default function OperationsPage() {
               ['暂停重放', data.pausedJobs],
               ['当前待加工原文', data.waitingArticles],
               ['不支持的原文', data.unsupportedDetails],
+              ['增量拒写', data.incrementalFaults ?? 0],
             ].map(([name, value]) => (
               <Card key={name} className="p-4">
                 <p className="text-sm text-muted-foreground">{name}</p>
@@ -96,9 +98,21 @@ export default function OperationsPage() {
             )}
             {data.alerts.length > 0 && (
               <ul className="space-y-2 p-4 text-sm">
-                {data.alerts.map((alert) => (
-                  <li key={alert}>{alert}</li>
-                ))}
+                {data.alerts.map((alert) => {
+                  // 只对包含明确任务号的异常生成入口，不从任意日志中提取链接。
+                  const task = /^任务 #(\d+) /.exec(alert)?.[1]
+                  return (
+                    <li key={alert}>
+                      {task ? (
+                        <Link className="panel-link" to={'/tasks?task=' + task}>
+                          {alert}
+                        </Link>
+                      ) : (
+                        alert
+                      )}
+                    </li>
+                  )
+                })}
               </ul>
             )}
             {data.pausedJobs > 0 && (
@@ -247,6 +261,7 @@ export default function OperationsPage() {
             />
           )}
       </Card>
+      {!!data?.incrementalFaults && <FaultPanel />}
       {selected && (
         <Dialog
           open
@@ -293,6 +308,39 @@ export default function OperationsPage() {
                       {c.name} #{c.channelId}
                     </Link>
                     {c.stale && <Badge tone="warning">已过期</Badge>}
+                    {c.noNewData && !c.stale && <Badge tone="warning">长期无新增</Badge>}
+                  </div>
+                ),
+              },
+              {
+                key: 'production',
+                header: '最近采集产出',
+                render: (c) =>
+                  c.reportTaskId ? (
+                    <div className="space-y-1">
+                      <Link className="panel-link" to={'/tasks?task=' + c.reportTaskId}>
+                        任务 #{c.reportTaskId}
+                      </Link>
+                      <p>
+                        发现 {c.discovered} · 去重后 {c.uniqueLinks} · 写入 {c.listed}
+                      </p>
+                      <p>
+                        新增详情 {c.added} · 覆盖 {c.updated}
+                      </p>
+                    </div>
+                  ) : (
+                    '—'
+                  ),
+              },
+              {
+                key: 'backfill',
+                header: '待回填',
+                render: (c) => (
+                  <div>
+                    {c.pendingDetails ?? '—'}
+                    {c.blockedDetails > 0 && (
+                      <Badge tone="warning">等待兼容节点 {c.blockedDetails}</Badge>
+                    )}
                   </div>
                 ),
               },

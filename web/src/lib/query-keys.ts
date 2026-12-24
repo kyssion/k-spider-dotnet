@@ -42,4 +42,9 @@ export const queryKeys = {
     history: (filters: JobFilters) => ['articles', 'jobs', filters] as const,
   },
   operations: ['operations'] as const,
+  /** 按游标分页，复用运行保障前缀统一失效。
+   * @param after 前一页最后的隔离编号。
+   * @returns 当前批次的缓存键。
+   */
+  articleFaults: (after: number) => ['operations', 'faults', after] as const,
 }

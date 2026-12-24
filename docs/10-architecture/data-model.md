@@ -106,6 +106,10 @@ crawler 拉取列表 → parser 生成 record_key 预映射与详情目标 → r
 - 业务表是 crawler 与 process 之间的数据契约；process 不得依赖 crawler 的内部实体或实现；
 - 物理结构变更必须先改 DDL 与本文，再改代码；DDL 是幂等基线，不提供自动向下迁移。
 
+### 历史回填等待
+
+data_source.extra 的 wait_host 保存需要的详情域名，空字符串表示等待适配器。该标记只影响节点可领取性，成功或被新快照覆盖时清除。规则见 [crawler.md](crawler.md)「持续采集和回填」。
+
 ## 配置
 
 - `channel.retention_days`：原始载荷保留期；

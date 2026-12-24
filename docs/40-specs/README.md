@@ -105,3 +105,4 @@
 | [0016-news-sources.md](0016-news-sources.md) | 总会要闻和同花顺财经要闻 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。
+| [0017-continuity.md](0017-continuity.md) | 持续采集与故障处置 | 已实现 |

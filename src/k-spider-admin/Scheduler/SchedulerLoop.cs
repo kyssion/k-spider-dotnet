@@ -175,7 +175,8 @@ public sealed class SchedulerLoop(
                 AdminLog.ScheduleInvalid(logger, channel.Id, "采集规则无效");
                 return (null, null, "validation");
             }
-            var node = nodeSelector.Select(nodes, plan.Detail.Execution);
+            var node = channel.Waiting.Length == 0 ? nodeSelector.Select(nodes, plan.Detail.Execution)
+                : NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting);
             if (node is null)
             {
                 AdminLog.SchedulerSkipped(logger, channel.Id, "no_compatible_crawler_node");

@@ -214,6 +214,126 @@ public sealed class RoundLiveTests : IAsyncDisposable
         Assert.AreEqual("pending", await ScalarAsync<string>("SELECT exec_status FROM data_source WHERE id=2"));
     }
 
+    /// <summary>复用同站的登记详情来检查选取地址，标题和正文匹配由同篇用例独立验证。</summary>
+    [TestMethod]
+    [DataRow("csrc", "csrc_policy_list.html", "csrc_policy_detail.html", "overwrite")]
+    [DataRow("ths", "ths_article_list_today.html", "ths_article_detail.html", "overwrite")]
+    [DataRow("csrc", "csrc_policy_list.html", "csrc_policy_detail.html", "skip")]
+    public async Task ThreeRoundsSeparateUpdatesAndNewDetails(string code, string list, string detail, string mode)
+    {
+        var snapshot = RuleTests.Preset(code) with { WriteMode = mode };
+        var rule = snapshot.Crawl!;
+        var root = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var page = await File.ReadAllBytesAsync(Path.Combine(root, list), _ct);
+        var article = await File.ReadAllBytesAsync(Path.Combine(root, detail), _ct);
+        var second = code == "ths" ? await File.ReadAllBytesAsync(Path.Combine(root, "ths_article_list_today_p2.html"), _ct) : null;
+        var bindings = new ChannelBindings(_registry);
+        var parser = bindings.Rules(snapshot.SourceAdapter);
+        var addresses = parser.Read(page, rule, rule.Page(1)).Select(row => row.Address).ToHashSet();
+        if (second != null)
+        {
+            addresses.UnionWith(parser.Read(second, rule, rule.Page(2)).Select(row => row.Address));
+        }
+        var requests = new List<Uri>();
+        var page2 = 0;
+        using var handler = new ReleaseTests.ResponseHandler(request =>
+        {
+            var target = request.RequestUri!;
+            byte[] raw;
+            if (target == rule.Page(1))
+            {
+                raw = page;
+            }
+            else if (second != null && target == rule.Page(2))
+            {
+                page2++;
+                raw = second;
+            }
+            else
+            {
+                Assert.IsTrue(addresses.Contains(target));
+                requests.Add(target);
+                raw = article;
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(raw) };
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System, new CrawlDomains([rule.Page(1).Host]));
+        var engine = new RoundEngine(bindings, gateway, _store);
+        for (var pass = 0; pass < 3; pass++)
+        {
+            var task = await DispatchAsync(mode);
+            await using var command = new NpgsqlCommand("UPDATE sys_task SET task_detail=task_detail || jsonb_build_object('execution',@snapshot::jsonb) WHERE id=@id", _db);
+            command.Parameters.AddWithValue("snapshot", JsonSerializer.Serialize(snapshot, ChannelExecution.Json));
+            command.Parameters.AddWithValue("id", task.Id);
+            await command.ExecuteNonQueryAsync(_ct);
+            Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+            await engine.RunAsync(task, _ct);
+            await ExecuteAsync("UPDATE sys_task SET status='success' WHERE status='running'");
+        }
+        var stored = await ScalarAsync<long>("SELECT count(*) FROM data_detail");
+        var expected = mode == "skip" ? 3 : 1;
+        Assert.AreEqual(code == "ths" ? 50 : 16, addresses.Count);
+        Assert.AreEqual(0, page2);
+        Assert.AreEqual(expected, requests.Distinct().Count());
+        Assert.AreEqual((long)expected, stored);
+        Assert.AreEqual((long)expected, await ScalarAsync<long>("SELECT sum((extra->>'added')::int) FROM sys_task"));
+        Assert.AreEqual(3L - expected, await ScalarAsync<long>("SELECT sum((extra->>'updated')::int) FROM sys_task"));
+        Assert.AreEqual(3L, await ScalarAsync<long>("SELECT sum((extra->>'listed')::int) FROM sys_task"));
+        Assert.AreEqual(3, requests.Count);
+    }
+
+    [TestMethod]
+    public async Task IncompatibleHistoryYieldsToHealthyRowsAndRecovers()
+    {
+        var first = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(first, _ct));
+        var round = await _store.LoadAsync(first, _ct);
+        var rule = RuleTests.Mixed;
+        var old = new JsonRuleParser().Read(RuleTests.Sina("roll_page2.json"), rule, rule.Page(2)).First();
+        await _store.SaveListAsync(round with
+        {
+            Source = "web.json.list",
+            Detail = "web.html.detail",
+            Crawl = rule,
+        }, "web", [old], _ct);
+        await ExecuteAsync("UPDATE sys_task SET status='abandoned'");
+        using var handler = new ReleaseTests.ResponseHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(request.RequestUri == ReleaseList.Home ? ReleaseTests.Fixture("list") : ReleaseTests.Fixture("detail")),
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System, new CrawlDomains([ReleaseList.Home.Host]));
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        for (var pass = 1; pass <= 3; pass++)
+        {
+            var task = await DispatchAsync("skip");
+            Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+            await engine.RunAsync(task, _ct);
+            var oldState = await ScalarAsync<string>("SELECT exec_status FROM data_source WHERE id=1");
+            var pending = await ScalarAsync<long>("SELECT count(*) FROM data_source WHERE exec_status='pending'");
+            var done = await ScalarAsync<long>("SELECT count(*) FROM data_detail");
+            Assert.AreEqual("pending", oldState);
+            Assert.AreEqual(1L, pending);
+            Assert.AreEqual((long)pass, done);
+            Assert.AreEqual(rule.DetailHost, await ScalarAsync<string>("SELECT extra->>'wait_host' FROM data_source WHERE id=1"));
+            await ExecuteAsync("UPDATE sys_task SET status='abandoned' WHERE status='running'");
+        }
+
+        var recovery = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(recovery, _ct));
+        using var capable = new ReleaseTests.ResponseHandler(request => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(request.RequestUri == ReleaseList.Home ? ReleaseTests.Fixture("list") : RuleTests.Sina("detail.html")),
+        });
+        using var capableClient = new HttpClient(capable);
+        using var compatible = new HttpGateway(capableClient, TimeProvider.System,
+            new CrawlDomains([ReleaseList.Home.Host, rule.DetailHost!]));
+        await new RoundEngine(new ChannelBindings(_registry), compatible, _store).RunAsync(recovery, _ct);
+        Assert.AreEqual(old.Address.AbsoluteUri, await ScalarAsync<string>("SELECT fetch_url FROM data_detail WHERE source_id=1"));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_source WHERE extra ? 'wait_host'"));
+    }
+
     private static Listing First() => new ReleaseParser().ReadList(ReleaseTests.Fixture("list"))[0];
 
     [TestMethod]

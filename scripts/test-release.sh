@@ -31,6 +31,9 @@ for role in admin crawler process; do
   done
   chmod +x "$entry"
 done
+echo runtime > "$package/crawler/libhostpolicy.dylib"
+echo javascript > "$package/admin/wwwroot/app.js"
+scripts/switch-release.sh --manifest "$package" > "$package/SHA256SUMS"
 cp -R "$package" "$root/releases/v2"
 cp -R "$package" "$root/releases/broken"
 
@@ -52,13 +55,23 @@ switch_version v2
 assert_links v2 v1
 reject_switch ../v1
 broken="$root/releases/broken"
-for file in READY admin/k-spider-admin.dll admin/wwwroot/index.html crawler/k-spider-crawler.deps.json \
+for file in READY SHA256SUMS crawler/libhostpolicy.dylib admin/wwwroot/app.js admin/k-spider-admin.dll admin/wwwroot/index.html crawler/k-spider-crawler.deps.json \
             process/k-spider-process.runtimeconfig.json db/002_sys_tables.sql systemd/k-spider-process.service \
             verify-restore.sql switch-release.sh; do
   mv "$broken/$file" "$root/removed"
   reject_switch broken
   mv "$root/removed" "$broken/$file"
 done
+# 等长改写、额外文件和清单损坏不能通过入口检查蒙混过关。
+echo JAVASCRIPT > "$broken/admin/wwwroot/app.js"
+reject_switch broken
+cp "$package/admin/wwwroot/app.js" "$broken/admin/wwwroot/app.js"
+echo stale > "$broken/extra"
+reject_switch broken
+mv "$broken/extra" "$root/extra"
+echo corrupt > "$broken/SHA256SUMS"
+reject_switch broken
+cp "$package/SHA256SUMS" "$broken/SHA256SUMS"
 chmod -x "$broken/crawler/k-spider-crawler"
 reject_switch broken
 chmod +x "$broken/crawler/k-spider-crawler"
@@ -69,6 +82,9 @@ echo config > "$broken/admin/appsettings.Development.json"
 reject_switch broken
 
 # 回滚也要先验包。损坏的上一版不能挤掉当前可运行版本。
+mv "$package/crawler/libhostpolicy.dylib" "$root/library"
+reject_switch --rollback
+mv "$root/library" "$package/crawler/libhostpolicy.dylib"
 mv "$package/admin" "$root/missing"
 reject_switch --rollback
 mv "$root/missing" "$package/admin"

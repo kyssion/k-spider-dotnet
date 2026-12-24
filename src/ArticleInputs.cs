@@ -26,6 +26,12 @@ internal static class ArticleInputs
             AND a.parser_code=p.code AND a.parser_version=p.version)
         """;
 
+    // 换版后旧暂停项不再阻塞增量。独立命令成功修复的同版结果也不再告警。
+    internal static readonly string ActiveFault = $"""
+        f.detail_id=d.id AND f.input_time=d.update_time AND f.parser_code=p.code AND f.parser_version=p.version
+        AND ({Current} IS NOT TRUE OR a.status='failed' AND a.next_retry_at<=now())
+        """;
+
     internal static DataParameter[] Parameters() =>
     [
         new("hosts", Parsers.Select(p => p.Host).ToArray()),

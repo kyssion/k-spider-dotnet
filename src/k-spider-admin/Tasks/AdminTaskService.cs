@@ -362,8 +362,8 @@ public sealed class AdminTaskService(
 
     private async Task NotifyTerminalAsync(SysTaskRecord task)
     {
-        var detail = TryReadDetail(task);
-        if (detail is null)
+        var channelId = ChannelIdOf(task);
+        if (channelId <= 0)
         {
             AdminLog.TaskDetailMissing(logger, task.Id);
             return;
@@ -374,7 +374,7 @@ public sealed class AdminTaskService(
             try
             {
                 // 互斥释放属于本地快速操作，不跟随 HTTP/gRPC 请求取消，避免请求断开后留下死锁。
-                await observer.OnTaskTerminalAsync(task.Id, detail.ChannelId, CancellationToken.None);
+                await observer.OnTaskTerminalAsync(task.Id, channelId, CancellationToken.None);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
@@ -382,28 +382,13 @@ public sealed class AdminTaskService(
                     logger,
                     exception,
                     task.Id,
-                    detail.ChannelId,
+                    channelId,
                     observer.GetType().Name);
             }
         }
     }
 
-    private static TaskDetail? TryReadDetail(SysTaskRecord task)
-    {
-        try
-        {
-            return AdminJson.Deserialize<TaskDetail>(task.TaskDetailJson);
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return null;
-        }
-    }
-
-    private static long ChannelIdOf(SysTaskRecord task)
-    {
-        return TryReadDetail(task)?.ChannelId ?? 0;
-    }
+    private static long ChannelIdOf(SysTaskRecord task) => TaskDetail.ChannelOf(task.TaskDetailJson);
 
     private static string Truncate(string value)
     {

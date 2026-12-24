@@ -14,9 +14,15 @@ internal sealed record ArticleJobView(long Id, string Kind, string Status, long?
 internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? LastSourceAt, int? RetentionDays,
     long ExpiredSources, long AffectedDetails, long AffectedArticles, bool Stale, bool RepeatedFailure,
     DateTime? LastAttemptAt, DateTime? LastSuccessAt, DateTime? LastAddedAt, long? InactiveTaskId,
-    long? AbandonedTaskId, DateTime? LastSuccessfulRoundAt);
+    long? AbandonedTaskId, DateTime? LastSuccessfulRoundAt,
+    long PendingDetails, long BlockedDetails, bool NoNewData, long? ReportTaskId, long Discovered, long UniqueLinks,
+    long Listed, long Added, long Updated);
+
+/// <summary>只暴露当前输入的存储故障，恢复请求按隔离编号而非可复用的详情号提交。</summary>
+internal sealed record ArticleFaultView(long Id, long DetailId, long ChannelId, int Attempts, string LastError,
+    DateTime? NextAttemptAt, DateTime InputTime);
 
 /// <summary>加工心跳缺失时待办数为空，不能把未知显示为零。</summary>
 internal sealed record OperationsView(int OnlineNodes, long? Pending, DateTime? LastCycleAt, long FailedArticles,
     long QueuedJobs, IReadOnlyList<ChannelHealth> Channels, IReadOnlyList<string> Alerts,
-    long PausedJobs, long RetryingJobs, DateTime? OldestQueuedAt, long WaitingArticles, long UnsupportedDetails);
+    long PausedJobs, long RetryingJobs, DateTime? OldestQueuedAt, long WaitingArticles, long UnsupportedDetails, long IncrementalFaults);

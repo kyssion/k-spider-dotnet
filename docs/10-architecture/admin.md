@@ -60,7 +60,7 @@ k-spider-admin/
 
 ### 对账与节点判死
 
-扫描按 `update_time`、`id` 升序续读，每个节拍最多处理一批。遍历期间固定首次读取的数据库截止时间，到末页再从头扫描，避免新增过期任务使早先跳过的记录一直得不到复核。游标只存在于进程内，重启重新扫描。页内按探测轮次并行等待，单次最多同时等待 8 个应答，连接下行仍串行。先处理整轮到期项，其余状态迁移按扫描顺序执行。单条异常单独记录，全库异常保留游标供下一轮重试。任务包或失败计数无法解析时记录任务编号并跳过该行。
+扫描按 `update_time`、`id` 升序续读，每个节拍最多处理一批。遍历期间固定首次读取的数据库截止时间，到末页再从头扫描，避免新增过期任务使早先跳过的记录一直得不到复核。游标只存在于进程内，重启重新扫描。页内按探测轮次并行等待，单次最多同时等待 8 个应答，连接下行仍串行。先处理整轮到期项，其余状态迁移按扫描顺序执行。单条异常单独记录，全库异常保留游标供下一轮重试。无法解析的任务包按 [distributed.md](distributed.md)「连续运行与异常包」处理，失败计数异常时记录编号。
 
 调度、对账和清理的时钟来源见 [distributed.md](distributed.md)「时间基准」。
 
@@ -131,7 +131,13 @@ REST 分组和实现状态见本文「REST 端点状态」。
 - `GET /api/article-jobs/history` 返回分页对象，分页参数同文章列表。可组合 id（正整数）、kind（incremental / replay）、status（queued / paused / completed），先筛选再按编号倒序分页。`POST /api/article-jobs/{id}/resume` 仅将暂停的重放重新排队，成功 204，编号非法 400，不存在 404，状态冲突 409。
 - `GET /api/operations` 返回 onlineNodes、pending、lastCycleAt、failedArticles、queuedJobs、pausedJobs、retryingJobs、oldestQueuedAt、waitingArticles、unsupportedDetails、channels 和 alerts。在线数以当前采集连接为准。待办和最近周期时间在首次巡检前为空。失败文章只计匹配当前输入的失败，等待加工统计成功详情中可解析但缺少当前结果的数量，未支持统计其余无解析器的成功详情。排队含退避中的作业，最早等待时间取排队作业的最早创建时间。
 - 渠道包含 channelId、name、lastSourceAt（原资源更新时间）、lastAttemptAt（最近建单或资源操作）、lastSuccessAt（最近成功详情写入）、lastAddedAt（最近新增详情）、lastSuccessfulRoundAt（保留历史内最近成功轮次，含无新增）、inactiveTaskId（无进展任务）、abandonedTaskId（最近一轮放弃时的任务）、retentionDays、expiredSources、affectedDetails、affectedArticles、stale、repeatedFailure。到期影响见 [data-model.md](data-model.md)「保留与归档」。
-- 保持 `/api/health` 探活含义。admin 在监听前检查必要表、采集调度与加工查询依赖的列及写入用的唯一索引，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
+- 保持 `/api/health` 探活含义。admin 在监听前检查业务与系统基线中各表的主键列、节点、目录、原文、调度和加工所需列名与类型，以及写入依赖的唯一键，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
+
+### 持续运行接口
+
+GET /api/operations 补充 incrementalFaults（当前增量拒写数）。各渠道增加 pendingDetails、blockedDetails、noNewData、reportTaskId 与最近有统计任务的 discovered（扫描条目）、uniqueLinks（轮内去重后链接）、listed（列表写入）、added（新增详情）、updated（覆盖详情）。统计按任务累计实际工作量，含重新派发。没有统计时报告编号为空。持续无新增按渠道计划与成功宽限计算，以最后新增为基准。异常任务告警标明编号和处置建议。
+
+GET /api/article-faults 按编号升序，after 为上一页末编号，缺省 0，每次最多 100 条。返回当前版本隔离记录数组，含 id、detailId、channelId、attempts、lastError、nextAttemptAt、inputTime。下次尝试为空表示暂停。POST /api/article-faults/{id}/resume 仅对当前暂停版本生效，成功 204，参数错误 400，已变化或不存在 409。
 
 ## 配置
 

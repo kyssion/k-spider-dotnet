@@ -26,7 +26,7 @@
 | 前端纯逻辑 | `web/src/**/*.test.ts` | 是 | Vitest；工具函数、格式化等可脱离 DOM 的逻辑 |
 | 前端组件 | `web/src/**/*.test.tsx` | 是 | Vitest + Testing Library + jsdom；每个组件覆盖渲染、交互与加载/空/错误/禁用态 |
 | 前端 E2E | `web/tests/` | 是 | Playwright；默认门禁为离线冒烟，API 在用例内 mock |
-| 前端 Live E2E | `web/tests/live/` | 否 | 真实浏览器 + 真实 admin/PostgreSQL；手动执行，匿名访问（用户系统暂缓，ADR 0014） |
+| 前端 Live E2E | `web/tests/live/` | 否 | 真实浏览器 + 真实 admin/PostgreSQL；独立演练或手动执行，匿名访问（用户系统暂缓，ADR 0014） |
 | 后端 Live 连通性 | 按测试项目约定 | 否 | 依赖真实接口或线上可达，手动执行 |
 
 ### 当前门禁与目标门禁
@@ -37,12 +37,12 @@
 
 | 门禁 | 当前 | 目标 / 后续 |
 | --- | --- | --- |
-| 后端服务测试 | admin、crawler、process 与 v1 过渡测试（离线，排除 Live），PostgreSQL Live 手动执行 | 扩大来源与部署环境覆盖 |
+| 后端服务测试 | admin、crawler、process 与 v1 过渡测试（离线，排除 Live），PostgreSQL Live 在独立演练或手动执行 | 扩大来源与部署环境覆盖 |
 | 架构 / 契约守卫 | `tests/k-spider-guards/`（解决方案、DDL、依赖基线） | 增加服务分层与错误码守卫 |
 | 编译质量 | `TreatWarningsAsErrors` + 分析器 + `EnforceCodeStyleInBuild`（v2 项目） | 保持 |
 | 依赖可复现 | CPM + `nuget.config` + 传递依赖钉版 | 保持 |
 | 前端静态门禁 | `tsc --noEmit` + ESLint + Prettier + Vitest（纯逻辑 + 组件）+ 体积预算 | 保持；新增组件继续补测试 |
-| 前端 E2E | Playwright 离线路径与真实后端 Live 路径（手动），数量随测试集变化 | 保留离线门禁；Live 用例不进入默认门禁 |
+| 前端 E2E | Playwright 离线路径与真实后端 Live 路径（独立演练或手动），数量随测试集变化 | 保留离线门禁；Live 用例不进入默认门禁 |
 | 依赖审计 | 后端 NuGet 审计随 restore / build；CI 跑 `pnpm audit` | 保持 |
 | 注释一致性 | 后端 XML 文档生成 + 前端 ESLint jsdoc | 保持；语义描述按 DoD 评审 |
 | 文档 / 技能 | 4 个文档检查 + 技能清单 | 保持 |
@@ -52,9 +52,26 @@
 
 ### 发布演练
 
-默认门禁与 CI 只核对离线切换。自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。核对三种来源的增量、重放和当前文章，重启管理端观察重连，停写后恢复到空库，比较原文、文章、作业与复跑结果。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
+日常门禁通过 [test-release.sh](../../scripts/test-release.sh) 检查切换、重复安装、缺件、额外文件、内容改动和回滚。独立的 [release-rehearsal.yml](../../.github/workflows/release-rehearsal.yml) 支持手动触发和每周一在 Linux x64 运行，使用临时数据库，不发起新闻采集。远端运行结果单独记录在 [roadmap.md](../00-overview/roadmap.md)「M7 · 持续运行」。
+
+自包含包的独立演练命令见 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」。[rehearse-release.sh](../../scripts/rehearse-release.sh) 在临时目录初始化只监听私有套接字的 PostgreSQL，载入包内基线、仓储和取消夹具，运行 v2 Live、三个发布进程和真实浏览器。在探活之外检查节点、运行保障、原文、文章、故障和作业接口，核对三种来源的增量、重放和当前文章，重启管理端观察重连。停写后恢复到空库，按 [verify-restore.sql](../../deploy/verify-restore.sql) 比对。另在副本上验证列表、正文的等长篡改均能检出，以及恢复后的新写入。退出时关闭子进程并移除临时库。禁止使用不可信的构建产物。
 
 2026-12-24 在 macOS ARM64、PostgreSQL 16.11 上通过本机演练。另在指定 Ubuntu ARM64 测试机使用 systemd 259 和独立 PostgreSQL 18 实例，按 [deploy/README.md](../../deploy/README.md) 中三个模板替换测试身份与目录，核对单元、启动、日志、管理端重启和采集重连。强制结束加工主进程后观察到一次自动重启。停写后核对备份还原，在增加来源前后的两个包间切换并回滚，检查控制台、心跳与暂停作业。临时单元未设置开机启动。跨机和证书轮换范围见 [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」。
+
+同日的 M7 演练使用指定测试机上的临时用户单元。先拒绝缺少运行库的回滚包，补齐后切回同一构建的另一份副本。注入一条增量拒写，确认另外两条已提交，故障第五次暂停，移除触发器后通过接口恢复至三篇。确认损坏且到期的旧任务转为 abandoned，停写备份并在空库比对成功。临时服务、数据库和目录已回收。此记录不覆盖 Linux x64 的实际启动与生产网络。
+
+### 四站小批量实测
+
+仅在取得来源访问授权后按 [dev-workflow.md](dev-workflow.md)「自包含发布与恢复演练」显式开启。[check-news.mjs](../../scripts/check-news.mjs) 每站手动建单一次，最多一页一条详情，按域名限频，要求任务成功、详情新增、标题与正文非空、来源域名和当前版本匹配。遇到跳转、验证或访问限制即停止该渠道，任何一站未通过都会使命令失败。禁止自动跟随或改用其他域名。
+
+2026-12-24 本机隔离库使用发布包的实测结果如下。扫描条数只代表该次响应，登记夹具的断言另见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。
+
+| 渠道 | 扫描条目 | 新增并加工 | 结果 |
+| --- | ---: | ---: | --- |
+| 新浪财经滚动 | 50 | 1 | 通过 |
+| 每日经济新闻头条 | 28 | 1 | 通过 |
+| 证监会要闻 | 未确认 | 0 | 来源响应 HTTP 302，拒绝跳转，任务取消返回 204 |
+| 同花顺财经要闻 | 25 | 1 | 通过 |
 
 ### 前端 Live E2E
 

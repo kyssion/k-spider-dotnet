@@ -168,6 +168,41 @@ public sealed class ArticleTests
             Assert.AreEqual(1L, await Sql("SELECT count(*) FROM sys_article_job WHERE status='paused'"));
             await Sql("UPDATE data_detail SET update_time=clock_timestamp() WHERE id=3");
             await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(1, default));
+            Assert.AreEqual(1, await Sql("SELECT attempts FROM sys_article_fault WHERE detail_id=3"));
+            // 清空重放影响，批首和批中同时拒写，健康行仍须提交。
+            await Sql("""
+                DELETE FROM sys_article_job;
+                ALTER TABLE processed_article ADD CONSTRAINT reject_six CHECK (detail_id<>6);
+                UPDATE sys_article_fault SET next_attempt_at=now();
+                """);
+            await AddAsync(db, raw);
+            await AddAsync(db, raw);
+            await AddAsync(db, raw);
+            var rejection = await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(10, default));
+            Assert.AreEqual(2, rejection.IsolatedCount);
+            Assert.AreEqual(2L, await Sql("SELECT count(*) FROM sys_article_fault WHERE next_attempt_at>now()"));
+            Assert.AreEqual(2L, await Sql("SELECT count(*) FROM processed_article WHERE detail_id IN (5,7) AND status='success'"));
+            Assert.AreEqual(true, await Sql("SELECT succeeded=2 AND failed=0 AND pending_count=0 FROM sys_article_job"));
+            await new ArticleRepository(options.ConnectionString).RunCycleAsync(10, default);
+            Assert.AreEqual(1, await Sql("SELECT attempts FROM sys_article_fault WHERE detail_id=6"));
+            for (var n = 2; n <= 5; n++)
+            {
+                await Sql("UPDATE sys_article_fault SET next_attempt_at=now() WHERE detail_id=6");
+                await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(10, default));
+            }
+            Assert.AreEqual(true, await Sql("SELECT attempts=5 AND next_attempt_at IS NULL FROM sys_article_fault WHERE detail_id=6"));
+            var old = await Sql("SELECT id FROM sys_article_fault WHERE detail_id=6");
+            await Sql("UPDATE data_detail SET update_time=clock_timestamp() WHERE id=6");
+            await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(10, default));
+            Assert.AreNotEqual(old, await Sql("SELECT id FROM sys_article_fault WHERE detail_id=6"));
+            Assert.AreEqual(1, await Sql("SELECT attempts FROM sys_article_fault WHERE detail_id=6"));
+            await Sql("""
+                ALTER TABLE processed_article DROP CONSTRAINT reject_six;
+                UPDATE sys_article_fault SET next_attempt_at=now() WHERE detail_id=6;
+                """);
+            await store.RunCycleAsync(10, default);
+            Assert.AreEqual(0L, await Sql("SELECT count(*) FROM sys_article_fault WHERE detail_id=6"));
+            Assert.AreEqual("success", await Sql("SELECT status FROM processed_article WHERE detail_id=6"));
         }
         finally
         {

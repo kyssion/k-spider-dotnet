@@ -43,6 +43,10 @@ internal sealed class ArticleService(PostgresArticleRepository store)
     /// <summary>恢复原作业不重复创建，冲突由 HTTP 层提示刷新。</summary>
     internal Task<int> ResumeAsync(long id, CancellationToken ct) => store.ResumeAsync(id, ct);
 
+    internal Task<List<ArticleFaultView>> FaultsAsync(long after, CancellationToken ct) => store.FaultsAsync(after, ct);
+
+    internal Task<int> ResumeFaultAsync(long id, CancellationToken ct) => store.ResumeFaultAsync(id, ct);
+
     /// <summary>缺少端点或倒置的区间必须拒绝，避免误重放全部详情。</summary>
     internal async Task<long?> EnqueueAsync(ReplayRequest input, CancellationToken ct) =>
         input.FromId <= 0 || input.ToId < input.FromId ? null : await store.EnqueueAsync(input.FromId, input.ToId, ct);

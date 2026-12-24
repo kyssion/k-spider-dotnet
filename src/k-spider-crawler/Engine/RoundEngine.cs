@@ -41,9 +41,9 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         var task = round.Dispatch;
         if (round.Crawl is { } rule)
         {
-            var rows = await DiscoverAsync(round, rule, ct);
+            var (rows, discovered) = await DiscoverAsync(round, rule, ct);
             var prefix = round.Source == "stats.zxfb.list" ? "stats.zxfb" : "web";
-            await repository.SaveListAsync(round, prefix, rows, ct);
+            await repository.SaveListAsync(round, prefix, rows, ct, discovered);
         }
         else
         {
@@ -56,10 +56,13 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         // 存量待办也参与回填，避免列表滚动后丢失上轮中断的资源。
         long afterId = 0;
         var incomplete = false;
-        for (var index = 0; index < round.Limit; index++)
+        var hosts = gateway.Hosts.Select(h => h.ToLowerInvariant()).ToArray();
+        var deferred = 0;
+        // 不兼容资源不占本轮详情名额。为一次性切换大量历史来源设置额外扫描预算。
+        for (var index = 0; index < round.Limit && deferred < 32;)
         {
             ct.ThrowIfCancellationRequested();
-            var source = await repository.TakeAsync(round, ct, afterId);
+            var source = await repository.TakeAsync(round, ct, afterId, hosts, bindings.Codes);
             if (source is null)
             {
                 break;
@@ -67,10 +70,29 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
 
             // 只向前推进，即使某条记录在长任务中到达重试时间，也留给下一轮。
             afterId = source.Id;
+            if (!bindings.Codes.Contains(source.Source) || !bindings.Codes.Contains(source.Detail))
+            {
+                await repository.DeferAsync(task, source, "", ct);
+                deferred++;
+                continue;
+            }
+            index++;
             try
             {
                 var (address, raw) = await FetchDetailAsync(source, ct);
                 await repository.SaveDetailAsync(task, source, address, raw, ct);
+            }
+            catch (MissingHostException ex)
+            {
+                await repository.DeferAsync(task, source, ex.Host, ct);
+                index--;
+                deferred++;
+            }
+            catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException)
+            {
+                // 旧资源规则损坏只影响该行，禁止套用新配置猜测地址。
+                await repository.FailAsync(task, source, Describe(ex), ct);
+                incomplete = true;
             }
             catch (InvalidDataException ex)
             {
@@ -92,7 +114,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     }
 
     /// <summary>统一按页面顺序去重。skip 需要先排除库内已有行，不能直接用批次上限截断发现列表。</summary>
-    private async Task<List<Listing>> DiscoverAsync(ChannelRound round, CrawlRule rule, CancellationToken ct)
+    private async Task<(List<Listing> Rows, int Discovered)> DiscoverAsync(ChannelRound round, CrawlRule rule, CancellationToken ct)
     {
         var parser = bindings.Rules(round.Source);
         bindings.Rules(round.Detail);
@@ -100,6 +122,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var bytes = 0;
         var retained = 0;
+        var discovered = 0;
         for (var number = 1; number <= rule.MaxPages; number++)
         {
             var page = rule.Page(number);
@@ -113,6 +136,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             foreach (var row in parser.Read(raw, rule, page))
             {
                 ct.ThrowIfCancellationRequested();
+                discovered++;
                 if (seen.Add(row.Address.AbsoluteUri))
                 {
                     // 嵌套 HTML 条目可能重复包含同一段页面，另行限制实际保留的字节数。
@@ -124,7 +148,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
                     rows.Add(row);
                     if (rows.Count == 10000 || round.Mode != "skip" && rows.Count == round.Limit)
                     {
-                        return rows;
+                        return (rows, discovered);
                     }
                 }
             }
@@ -133,8 +157,16 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
                 break;
             }
         }
-        return rows.Count == 0 ? throw new InvalidDataException("列表未发现允许的资源") : rows;
+        return rows.Count == 0 ? throw new InvalidDataException("列表未发现允许的资源") : (rows, discovered);
     }
+
+    private sealed class MissingHostException(string host) : Exception
+    {
+        internal string Host { get; } = host;
+    }
+
+    private Task<byte[]> FetchAllowedAsync(Uri address, CancellationToken ct, CrawlRule? rule = null) =>
+        gateway.Hosts.Contains(address.Host) ? gateway.GetAsync(address, ct, rule) : throw new MissingHostException(address.Host);
 
     /// <summary>重试时按发现页和资源快照解析，保留之前的详情格式及目标域名限制。</summary>
     private async Task<(Uri Address, byte[] Raw)> FetchDetailAsync(Resource source, CancellationToken ct)
@@ -143,7 +175,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         {
             var (detail, validator) = bindings.Detail(source.Detail);
             var target = detail.GetAddress(source.Raw);
-            var body = await gateway.GetAsync(target, ct);
+            var body = await FetchAllowedAsync(target, ct);
             ct.ThrowIfCancellationRequested();
             validator.ValidateDetail(body);
             return (target, body);
@@ -152,7 +184,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             ?? throw new InvalidOperationException("资源规则无效");
         new ChannelExecution(ChannelExecution.CurrentVersion, source.Source, source.Detail, source.Mode, rule).Validate();
         var address = bindings.Rules(source.Source).Resolve(source.Raw, rule);
-        var raw = await gateway.GetAsync(address, ct, rule);
+        var raw = await FetchAllowedAsync(address, ct, rule);
         ct.ThrowIfCancellationRequested();
         bindings.Rules(source.Detail).Validate(raw, rule.DetailPath);
         return (address, raw);

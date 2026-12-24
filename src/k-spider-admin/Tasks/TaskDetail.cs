@@ -43,6 +43,60 @@ public sealed record TaskDetail(
     ChannelExecution? Execution = null,
     int? MaxRuntimeSeconds = null)
 {
+    // 仅提取归属和期限，严禁用这些字段重建可派发任务。执行配置损坏不应丢失互斥。
+    private sealed record Identity(long ChannelId, string? RoundType);
+
+    internal static long ChannelOf(string json)
+    {
+        try
+        {
+            // 轮次和执行参数可能独立损坏，仍需按可核对的渠道号恢复和释放互斥。
+            using var document = JsonDocument.Parse(json);
+            return document.RootElement.ValueKind == JsonValueKind.Object &&
+                document.RootElement.TryGetProperty("channel_id", out var channel) &&
+                channel.ValueKind == JsonValueKind.Number && channel.TryGetInt64(out var id) ? id : 0;
+        }
+        catch (JsonException)
+        {
+            return 0;
+        }
+    }
+
+    internal static TaskExtraView? ReadDispatchIdentity(string json)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<TaskExtraView>(json, ChannelExecution.Json) is { FailCount: >= 0 } extra
+                && !string.IsNullOrWhiteSpace(extra.DispatchToken) ? extra : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    internal static int? VerifiedLimit(string json)
+    {
+        try
+        {
+            if (JsonSerializer.Deserialize<Identity>(json, ChannelExecution.Json) is not { ChannelId: > 0, RoundType: RoundTypes.List })
+            {
+                return null;
+            }
+            using var document = JsonDocument.Parse(json);
+            if (!document.RootElement.TryGetProperty("max_runtime_seconds", out var value))
+            {
+                return 86400;
+            }
+            return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var seconds) && seconds is > 0 and <= 604800
+                ? seconds : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>重派只读取建单时的任务包。显式空快照或无效快照不能降级为无能力限制的旧任务。</summary>
     internal static TaskDetail? ReadForDispatch(string json)
     {
@@ -50,7 +104,9 @@ public sealed record TaskDetail(
         {
             using var document = JsonDocument.Parse(json);
             var detail = document.RootElement.Deserialize<TaskDetail>(ChannelExecution.Json);
-            if (detail is not { ChannelId: > 0, BatchLimit: > 0 } || detail.MaxRuntimeSeconds is <= 0 or > 604800 ||
+            if (detail is not { ChannelId: > 0, RoundType: RoundTypes.List, BatchLimit: > 0 } ||
+                detail.MaxRuntimeSeconds is <= 0 or > 604800 ||
+                (detail.MaxRuntimeSeconds is null && document.RootElement.TryGetProperty("max_runtime_seconds", out _)) ||
                 (detail.Execution is null && document.RootElement.TryGetProperty("execution", out _)) ||
                 (detail.Execution?.Crawl?.BatchLimit is int limit && limit != detail.BatchLimit))
             {

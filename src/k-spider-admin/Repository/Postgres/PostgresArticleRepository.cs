@@ -89,6 +89,25 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
                 WHEN EXISTS(SELECT FROM sys_article_job WHERE id=@id) THEN 0 ELSE -1 END
             """, ct, Parameter("id", id)), ct);
 
+    internal static readonly string CurrentFaults = $"""
+        FROM sys_article_fault f JOIN data_detail d ON d.id=f.detail_id
+        LEFT JOIN processed_article a ON a.detail_id=d.id
+        {ArticleInputs.Join}
+        WHERE {ArticleInputs.ActiveFault}
+        """;
+
+    internal Task<List<ArticleFaultView>> FaultsAsync(long after, CancellationToken ct) => ExecuteAsync(db =>
+        db.QueryToListAsync(r => new ArticleFaultView(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt32(3),
+            r.GetString(4), r.IsDBNull(5) ? null : GetDateTime(r, 5), GetDateTime(r, 6)),
+            "SELECT f.id,d.id,d.channel_id,f.attempts,f.last_error,f.next_attempt_at,f.input_time " + CurrentFaults +
+            " AND f.id>@after ORDER BY f.id LIMIT 100", ct, [.. ArticleInputs.Parameters(), Parameter("after", after)]), ct);
+
+    // 与周期加工保持详情、隔离记录的取锁顺序。移除暂停标记只允许下一轮重试，不改文章。
+    internal Task<int> ResumeFaultAsync(long id, CancellationToken ct) => ExecuteAsync(db => db.ExecuteAsync(
+        "DELETE FROM sys_article_fault WHERE id IN (SELECT f.id " + CurrentFaults +
+        " AND f.id=@id AND f.next_attempt_at IS NULL FOR UPDATE OF d,f)", ct,
+        [.. ArticleInputs.Parameters(), Parameter("id", id)]), ct);
+
     private static ArticleView Read(DbDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3),
         r.GetString(4), GetNullableString(r, 5), r.GetString(6), r.GetString(7), r.GetInt32(8),
         GetNullableString(r, 9), r.IsDBNull(10) ? null : GetDateTime(r, 10), GetDateTime(r, 11), GetNullableString(r, 13), r.GetString(12));

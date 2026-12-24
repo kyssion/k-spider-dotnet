@@ -63,6 +63,15 @@ export interface ChannelHealth {
   affectedArticles: number
   stale: boolean
   repeatedFailure: boolean
+  pendingDetails: number
+  blockedDetails: number
+  noNewData: boolean
+  reportTaskId: number | null
+  discovered: number
+  uniqueLinks: number
+  listed: number
+  added: number
+  updated: number
 }
 
 /** 没有心跳时待办为空，页面不能将其解释为零。 */
@@ -77,6 +86,7 @@ export interface Operations {
   oldestQueuedAt: string | null
   waitingArticles: number
   unsupportedDetails: number
+  incrementalFaults: number
   channels: ChannelHealth[]
   alerts: string[]
 }
@@ -146,4 +156,31 @@ export function replayArticles(range: { fromId: number; toId: number }) {
     method: 'POST',
     body: JSON.stringify(range),
   })
+}
+
+/** 等待重试或暂停的当前输入，恢复使用独立故障编号。 */
+export interface ArticleFault {
+  id: number
+  detailId: number
+  channelId: number
+  attempts: number
+  lastError: string
+  nextAttemptAt: string | null
+  inputTime: string
+}
+
+/** 读取当前输入故障，按稳定编号翻页。
+ * @param after 前一页最后的隔离编号。
+ * @returns 最多一百条仍需处置的记录。
+ */
+export function listArticleFaults(after: number) {
+  return apiRequest<ArticleFault[]>('/api/article-faults' + buildQuery({ after }))
+}
+
+/** 仅恢复已核对的暂停版本。
+ * @param id 隔离记录编号。
+ * @returns 允许再次增量加工的确认。
+ */
+export function resumeArticleFault(id: number) {
+  return apiRequest<void>('/api/article-faults/' + id + '/resume', { method: 'POST' })
 }

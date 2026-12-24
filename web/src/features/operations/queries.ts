@@ -1,6 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   getArticle,
+  listArticleFaults,
+  resumeArticleFault,
   listArticles,
   getOperations,
   listArticleJobs,
@@ -64,4 +66,21 @@ export function useReplay() {
 /** 恢复原作业，冲突时提示重新核对。 */
 export function useResumeJob() {
   return useJobMutation(resumeArticleJob)
+}
+
+/** 用运行保障公共前缀失效缓存，恢复后同步刷新计数和列表。
+ * @param after 上页最后的故障编号。
+ * @returns 当前输入故障查询。
+ */
+export function useArticleFaults(after: number) {
+  return useQuery({
+    queryKey: queryKeys.articleFaults(after),
+    queryFn: () => listArticleFaults(after),
+    refetchInterval: 30000,
+  })
+}
+
+/** 写请求失败时须由操作员复核输入版本再重试。 */
+export function useResumeFault() {
+  return useJobMutation(resumeArticleFault)
 }

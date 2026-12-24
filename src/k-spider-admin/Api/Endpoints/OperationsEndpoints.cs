@@ -42,6 +42,17 @@ internal static class OperationsEndpoints
             await articles.EnqueueAsync(input, ct) is long id
                 ? Results.Json(new { id }, statusCode: StatusCodes.Status202Accepted)
                 : Results.BadRequest(new ApiError("validation")));
+        group.MapGet("/article-faults", async Task<IResult> (ArticleService articles, CancellationToken ct, long after = 0) =>
+            after < 0 ? Results.BadRequest(new ApiError("validation")) : Results.Ok(await articles.FaultsAsync(after, ct)));
+        group.MapPost("/article-faults/{id:long}/resume", async Task<IResult> (long id, ArticleService articles, CancellationToken ct) =>
+        {
+            if (id < 1)
+            {
+                return Results.BadRequest(new ApiError("validation"));
+            }
+            return await articles.ResumeFaultAsync(id, ct) == 1 ? Results.NoContent()
+                : Results.Conflict(new ApiError("conflict", "隔离记录已变化或未暂停，请刷新后核对"));
+        });
         group.MapGet("/operations", (OperationsQuery query, CancellationToken ct) => query.ReadAsync(ct));
     }
 }
