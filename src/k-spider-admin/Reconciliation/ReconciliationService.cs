@@ -1,6 +1,7 @@
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Scheduler;
 using KSpider.Admin.Tasks;
@@ -20,12 +21,11 @@ namespace KSpider.Admin.Reconciliation;
 ///         避免对账和 API 各自实现一套状态机。
 ///     </para>
 ///     <para>
-///         探测策略：只有 pushed / running 需要先探测；探测在单次超时内最多尝试
-///         <c>ProbeAttempts</c> 次，全部失败才认为节点不可达，避免网络抖动造成双跑。
+///         推送中、已推送和运行中的任务按页探测。确认未持有至少需要两次明确否认，
+///         传输失败或无响应只能视为未知。
 ///     </para>
 ///     <para>
-///         重派策略：明确失败且冷却后才允许原节点兜底；其余场景没有其他节点时保留任务，
-///         等下一轮或人工处理。达到 <c>MaxFailCount</c> 后转 abandoned。
+///         重派策略：明确失败且冷却后才允许原节点兜底；失去持有者且无人接手或超过整轮时限时条件终结。达到 <c>MaxFailCount</c> 后转 abandoned。
 ///     </para>
 /// </remarks>
 /// <param name="tasks">任务仓储；只读取非终态任务。</param>
@@ -57,13 +57,14 @@ public sealed class ReconciliationService(
     private DateTime _cutoffUtc;
 
     /// <summary>
-    ///     扫描并处理超过无活动超时的非终态任务。
+    ///     扫描并处理无活动超时或整轮到期的非终态任务。
     /// </summary>
     /// <param name="cancellationToken">取消令牌。</param>
     public async Task ReconcileStaleTasksAsync(CancellationToken cancellationToken)
     {
         // update_time 由数据库生成。宿主机时钟超前也不能让刚失败的任务立即耗尽重派额度。
-        var before = (await tasks.GetDatabaseUtcNowAsync(cancellationToken)).AddSeconds(-_options.InactivityTimeoutSeconds);
+        var now = await tasks.GetDatabaseUtcNowAsync(cancellationToken);
+        var before = now.AddSeconds(-_options.InactivityTimeoutSeconds);
         if (_after is null || before < _cutoffUtc)
         {
             // 数据库时间回拨时重开一轮，不能提前重试尚在冷却的任务。
@@ -71,25 +72,54 @@ public sealed class ReconciliationService(
             _after = null;
         }
 
-        var staleTasks = await tasks.FindStaleAsync(_cutoffUtc, _options.ScanBatchSize, cancellationToken, _after);
+        var staleTasks = await tasks.FindStaleAsync(_cutoffUtc, _options.ScanBatchSize, cancellationToken, _after,
+            _cutoffUtc.AddSeconds(_options.InactivityTimeoutSeconds));
         if (staleTasks.Count == 0 && _after is not null)
         {
             // 上轮恰好整页时，当前节拍仍有完整处理预算。
             _after = null;
             _cutoffUtc = before;
-            staleTasks = await tasks.FindStaleAsync(_cutoffUtc, _options.ScanBatchSize, cancellationToken);
+            staleTasks = await tasks.FindStaleAsync(_cutoffUtc, _options.ScanBatchSize, cancellationToken, observedAt: now);
         }
-        foreach (var task in staleTasks)
+        // 先终结已到期的任务，不能让同页其他节点的探测超时延长其占用时间。
+        var expired = staleTasks.Where(t => Expired(t, now)).ToArray();
+        foreach (var task in expired)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // 探测异常也不能使余下所有渠道永久排在同一行后面。
-            _after = (task.UpdateTime, task.Id);
-            await ReconcileTaskAsync(task, cancellationToken);
+            try
+            {
+                await adminTasks.TryAbandonAsync(task, "超过整轮运行时限", cancellationToken);
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested
+                && error is not KDbException { IsUnavailable: true })
+            {
+                AdminLog.ItemFailed(logger, "任务到期", task.Id, error.GetBaseException().GetType().Name);
+            }
         }
-        if (staleTasks.Count < _options.ScanBatchSize)
+        var remaining = staleTasks.ExceptBy(expired.Select(t => t.Id), t => t.Id).ToArray();
+        var probes = await ProbePageAsync(remaining, cancellationToken);
+        foreach (var task in remaining)
         {
-            _after = null;
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                if (!probes.TryGetValue(task.Id, out var result) || result is { Alive: false })
+                {
+                    if (result.HasValue)
+                    {
+                        AdminLog.ProbeFailed(logger, task.Id, task.NodeId);
+                    }
+                    await RedispatchOrAbandonAsync(task, "任务超时或节点不可达", cancellationToken, cooled: true, notHeld: result?.NotHeld == true);
+                }
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested
+                && error is not KDbException { IsUnavailable: true })
+            {
+                AdminLog.ItemFailed(logger, "任务对账", task.Id, error.GetBaseException().GetType().Name);
+            }
         }
+        // 只有整页处理完成才推进游标，过期项也参与原始页尾定位。
+        _after = staleTasks.Count < _options.ScanBatchSize ? null : (staleTasks[^1].UpdateTime, staleTasks[^1].Id);
     }
 
     /// <summary>
@@ -104,6 +134,7 @@ public sealed class ReconciliationService(
     public async Task RequeueNodeTasksAsync(Guid nodeId, CancellationToken cancellationToken)
     {
         var nodeTasks = await tasks.FindNonTerminalByNodeAsync(nodeId, cancellationToken);
+        var now = await tasks.GetDatabaseUtcNowAsync(cancellationToken);
         foreach (var task in nodeTasks)
         {
             // 判死到查询之间可能已有新连接接单。此时由常规探测核对旧任务。
@@ -111,37 +142,24 @@ public sealed class ReconciliationService(
             {
                 return;
             }
+            if (Expired(task, now))
+            {
+                await adminTasks.TryAbandonAsync(task, "超过整轮运行时限", cancellationToken);
+                continue;
+            }
             await RedispatchOrAbandonAsync(task, "节点判死", cancellationToken);
         }
     }
 
-    private async Task ReconcileTaskAsync(SysTaskRecord task, CancellationToken cancellationToken)
-    {
-        if (!AdminTaskStatusExtensions.TryParse(task.Status, out var status) || status.IsTerminal())
-        {
-            return;
-        }
-
-        if (status is AdminTaskStatus.Pushed or AdminTaskStatus.Running)
-        {
-            var alive = await ProbeAsync(task, cancellationToken);
-            if (alive)
-            {
-                // 节点仍存活：长任务可能只是还没回报进度，不在这里误杀。
-                return;
-            }
-
-            AdminLog.ProbeFailed(logger, task.Id, task.NodeId);
-        }
-
-        await RedispatchOrAbandonAsync(task, "任务超时或节点不可达", cancellationToken, cooled: true);
-    }
+    private static bool Expired(SysTaskRecord task, DateTime now) =>
+        TaskDetail.ReadForDispatch(task.TaskDetailJson) is { } detail
+        && (now - task.CreateTime).TotalSeconds >= (detail.MaxRuntimeSeconds ?? 86400);
 
     private async Task RedispatchOrAbandonAsync(
         SysTaskRecord task,
         string reason,
         CancellationToken cancellationToken,
-        bool cooled = false)
+        bool cooled = false, bool notHeld = false)
     {
         if (!AdminTaskStatusExtensions.TryParse(task.Status, out var status) || status.IsTerminal())
         {
@@ -190,6 +208,11 @@ public sealed class ReconciliationService(
         }
         if (selected is null)
         {
+            if (notHeld)
+            {
+                await adminTasks.TryAbandonAsync(task, "节点连续确认未持有且无其他兼容节点", cancellationToken);
+                return;
+            }
             AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, reason);
             return;
         }
@@ -234,41 +257,51 @@ public sealed class ReconciliationService(
             cancellationToken);
     }
 
-    /// <summary>
-    ///     按 K/T 策略探测任务所在节点。
-    /// </summary>
-    /// <remarks>
-    ///     单次探测使用独立超时，整体尝试次数与间隔来自配置；任一次存活即返回 true。
-    ///     调用方退出时立即取消剩余重试，不拖住宿主关闭。
-    /// </remarks>
-    private async Task<bool> ProbeAsync(SysTaskRecord task, CancellationToken cancellationToken)
+    /// <summary>一页共用轮间延迟。仅并发网络探测，写库和互斥仍由扫描线程负责。</summary>
+    private async Task<Dictionary<long, ProbeResult?>> ProbePageAsync(
+        IReadOnlyList<SysTaskRecord> page, CancellationToken ct)
     {
-        var delay = TimeSpan.FromSeconds(
-            Math.Max(1, _options.ProbeWindowSeconds / _options.ProbeAttempts));
-
-        for (var attempt = 0; attempt < _options.ProbeAttempts; attempt++)
+        var pending = page.Where(t => t.Status is "pushing" or "pushed" or "running").ToArray();
+        var results = new Dictionary<long, ProbeResult?>();
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct };
+        var delay = TimeSpan.FromSeconds(Math.Max(1, _options.ProbeWindowSeconds / _options.ProbeAttempts));
+        for (var attempt = 0; attempt < Math.Max(2, _options.ProbeAttempts) && pending.Length > 0; attempt++)
         {
-            try
+            if (attempt > 0)
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                timeout.CancelAfter(TimeSpan.FromSeconds(_options.ProbeTimeoutSeconds));
-                var result = await probe.ProbeAsync(task.NodeId, task.Id, timeout.Token);
-                if (result.Alive)
+                await Task.Delay(_options.ProbeAttempts == 1 ? TimeSpan.FromSeconds(1) : delay, timeProvider, ct);
+            }
+            // 每个工作项独占数组槽位。全部结束后才更新字典，避免共享集合的并发写。
+            var replies = new ProbeResult?[pending.Length];
+            await Parallel.ForEachAsync(Enumerable.Range(0, pending.Length), parallel, async (i, token) =>
+            {
+                var task = pending[i];
+                try
                 {
-                    return true;
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(_options.ProbeTimeoutSeconds));
+                    replies[i] = await probe.ProbeAsync(task.NodeId, task.Id, timeout.Token);
                 }
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    replies[i] = new ProbeResult(false);
+                }
+                catch (Exception error) when (!token.IsCancellationRequested)
+                {
+                    // 未预期的实现异常不作为重派依据，保留此任务等待下一轮。
+                    AdminLog.ItemFailed(logger, "任务探测", task.Id, error.GetType().Name);
+                }
+            });
+            for (var i = 0; i < pending.Length; i++)
             {
-                // 单次探测超时，进入下一次重试。
+                // 一次未知就不足以证明整轮均明确否认。后续肯定应答仍可结束探测。
+                var id = pending[i].Id;
+                results[id] = replies[i] is { NotHeld: true } && attempt > 0 && results[id] is not { NotHeld: true }
+                    ? new ProbeResult(false) : replies[i];
             }
-
-            if (attempt + 1 < _options.ProbeAttempts)
-            {
-                await Task.Delay(delay, timeProvider, cancellationToken);
-            }
+            pending = pending.Where(t => results[t.Id] is { Alive: false } result &&
+                (_options.ProbeAttempts > 1 || result.NotHeld)).ToArray();
         }
-
-        return false;
+        return results;
     }
 }

@@ -20,12 +20,14 @@ internal sealed class MonitoringOptions
 }
 
 /// <summary>监控快照和周期告警共用一次规则判定，在线节点以连接目录为准。</summary>
-internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeDirectory nodes, IOptions<MonitoringOptions> options)
+internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeDirectory nodes, IOptions<MonitoringOptions> options,
+    IOptions<ReconciliationOptions> reconciliation)
 {
     internal async Task<OperationsView> ReadAsync(CancellationToken ct, bool preview = true)
     {
         var online = nodes.GetOnlineNodes(NodeTypes.Crawler).Count;
-        var metrics = await store.ReadAsync(options.Value.FailureThreshold, options.Value.SourceStaleHours, preview, ct);
+        var metrics = await store.ReadAsync(options.Value.FailureThreshold, options.Value.SourceStaleHours,
+            reconciliation.Value.InactivityTimeoutSeconds, preview, ct);
         var alerts = new List<string>();
         if (online == 0)
         {
@@ -43,11 +45,31 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
         {
             alerts.Add("存在解析失败的文章");
         }
+        if (metrics.Paused > 0)
+        {
+            alerts.Add("存在已暂停的重放，请排除存储故障后恢复");
+        }
+        if (metrics.Retrying > 0)
+        {
+            alerts.Add("重放存储失败，等待重试");
+        }
+        if (metrics.OldestQueuedAt < metrics.Now.AddSeconds(-options.Value.ProcessTimeoutSeconds))
+        {
+            alerts.Add("重放作业长时间未完成");
+        }
         foreach (var channel in metrics.Channels)
         {
             if (channel.Stale)
             {
                 alerts.Add($"渠道 {channel.ChannelId} 数据长时间未更新");
+            }
+            if (channel.InactiveTaskId is long inactive)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 任务 #{inactive} 长时间无进展");
+            }
+            if (channel.AbandonedTaskId is long abandoned && !channel.RepeatedFailure)
+            {
+                alerts.Add($"渠道 {channel.ChannelId} 最近任务 #{abandoned} 已放弃");
             }
             if (channel.RepeatedFailure)
             {
@@ -55,7 +77,7 @@ internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeD
             }
         }
         return new OperationsView(online, metrics.Pending, metrics.LastCycleAt, metrics.Failed, metrics.Queued,
-            metrics.Channels, alerts);
+            metrics.Channels, alerts, metrics.Paused, metrics.Retrying, metrics.OldestQueuedAt, metrics.Waiting, metrics.Unsupported);
     }
 }
 

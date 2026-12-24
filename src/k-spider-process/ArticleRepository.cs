@@ -9,25 +9,26 @@ internal sealed class KDbException(Exception inner) : Exception("文章加工存
 /// <summary>逐条记录输入版本代替单一高水位。晚提交、锁冲突或取消均可在下一批重新发现。</summary>
 internal sealed class ArticleRepository(string connection)
 {
-    private sealed record Input(long Id, string Code, int Failures);
+    private sealed record Input(long Id, string? Code, int Failures, DateTime UpdatedAt);
     private readonly DataOptions _options = new DataOptions().UsePostgreSQL(connection);
 
     // 只锁定主键，逐条加载大字段，避免把整批原始载荷同时放进内存。
-    private const string Candidates = """
-        WITH parsers AS (
-            SELECT * FROM unnest(@hosts::text[],@codes::text[],@versions::int[]) AS p(host,code,version)
-        )
-        SELECT d.id,p.code,CASE WHEN a.input_update_time=d.update_time AND a.parser_code=p.code
-            AND a.parser_version=p.version THEN a.fail_count ELSE 0 END
+    private static readonly string Candidates = $"""
+        SELECT d.id,p.code,CASE WHEN {ArticleInputs.Current} THEN a.fail_count ELSE 0 END,d.update_time
         FROM data_detail d
-        JOIN parsers p ON split_part(d.fetch_url,'/',3)=p.host
         LEFT JOIN processed_article a ON a.detail_id=d.id
-        WHERE d.exec_status='success' AND d.adapter IN ('web.html.detail','stats.zxfb.detail')
-          AND (CASE WHEN @start::bigint IS NOT NULL THEN d.id BETWEEN @start AND @finish::bigint
-            ELSE a.id IS NULL OR a.input_update_time<>d.update_time OR a.parser_code<>p.code
-              OR a.parser_version<>p.version OR a.next_retry_at<=now() END)
+        {ArticleInputs.Join}
+        WHERE CASE WHEN @start::bigint IS NOT NULL THEN d.id BETWEEN @start AND @finish::bigint
+            ELSE p.code IS NOT NULL AND (a.id IS NULL OR NOT {ArticleInputs.Current} OR a.next_retry_at<=now()) END
         """;
-    private const string Select = Candidates + """
+    // 只隔离同一条已确认拒写的输入版本。独立命令不依赖作业表，其他重放仍按显式闭区间扫描。
+    private static readonly string Incremental = Candidates + """
+
+        AND NOT EXISTS (SELECT 1 FROM sys_article_job blocked
+            WHERE blocked.storage_failures>0 AND blocked.status IN ('queued','paused')
+              AND blocked.storage_detail_id=d.id AND blocked.storage_input_time=d.update_time)
+        """;
+    private const string OrderAndLock = """
 
         ORDER BY CASE WHEN @start::bigint IS NULL THEN d.update_time END,d.id
         LIMIT @limit FOR UPDATE OF d
@@ -64,7 +65,7 @@ internal sealed class ArticleRepository(string connection)
                 break;
             }
             lastId = result.LastId;
-            if (!batch.From.HasValue || lastId >= batch.To || result.Succeeded + result.Failed < batch.Limit)
+            if (!batch.From.HasValue || lastId >= batch.To || result.Scanned < batch.Limit)
             {
                 break;
             }
@@ -92,23 +93,25 @@ internal sealed class ArticleRepository(string connection)
 
     private sealed record Replay(long Id, long From, long To, long Last);
 
-    private async Task<(int Succeeded, int Failed, long LastId)> RunBatchAsync(BatchOptions batch,
+    private async Task<(int Succeeded, int Failed, long LastId, int Scanned)> RunBatchAsync(BatchOptions batch,
         CancellationToken ct, bool queued = false, bool incremental = false)
     {
         try
         {
             await using var db = new DataConnection(_options);
             await using var transaction = await db.BeginTransactionAsync(ct);
+            Replay? job = null;
+            Input? writing = null;
             try
             {
-                Replay? job = null;
                 if (queued)
                 {
                     // 队列行锁与详情写入共享事务，进程中断时无需回收租约。
                     job = (await db.QueryToListAsync(r => new Replay(r.GetInt64(0), r.GetInt64(1),
                         r.GetInt64(2), r.GetInt64(3)), """
                         SELECT id,from_id,to_id,last_id FROM sys_article_job
-                        WHERE status='queued' ORDER BY update_time,id LIMIT 1 FOR UPDATE SKIP LOCKED
+                        WHERE kind='replay' AND status='queued' AND (next_attempt_at IS NULL OR next_attempt_at<=now())
+                        ORDER BY update_time,id LIMIT 1 FOR UPDATE SKIP LOCKED
                         """, ct)).SingleOrDefault();
                     if (job is null)
                     {
@@ -116,22 +119,28 @@ internal sealed class ArticleRepository(string connection)
                         return default;
                     }
                     batch = batch with { From = Math.Max(job.From, job.Last + 1), To = job.To };
+                    // 作业锁在保存点之前获取，回滚文章后仍排他持有，避免另一进程先推进游标。
+                    await db.ExecuteAsync("SAVEPOINT replay_batch", ct);
                 }
                 var parsers = ArticleParser.All;
                 DataParameter[] Parameters() =>
                 [
-                    new DataParameter("hosts", parsers.Select(p => p.Host).ToArray()),
-                    new DataParameter("codes", parsers.Select(p => p.Code).ToArray()),
-                    new DataParameter("versions", parsers.Select(p => p.Version).ToArray()),
+                    .. ArticleInputs.Parameters(),
                     new DataParameter("limit", batch.Limit), new DataParameter("start", batch.From),
                     new DataParameter("finish", batch.To),
                 ];
-                var rows = await db.QueryToListAsync(r => new Input(r.GetInt64(0), r.GetString(1), r.GetInt32(2)),
-                    batch.From.HasValue ? Select : Select + " SKIP LOCKED", ct, Parameters());
+                var rows = await db.QueryToListAsync(r => new Input(r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetInt32(2), r.GetDateTime(3)),
+                    (incremental ? Incremental : Candidates) + OrderAndLock + (batch.From.HasValue ? "" : " SKIP LOCKED"), ct, Parameters());
                 var failed = 0;
+                var skipped = 0;
                 foreach (var row in rows)
                 {
                     ct.ThrowIfCancellationRequested();
+                    if (row.Code is null)
+                    {
+                        skipped++;
+                        continue;
+                    }
                     var parser = parsers.Single(p => p.Code == row.Code);
                     var id = new DataParameter("id", row.Id);
                     var raw = await db.ExecuteAsync<byte[]>("SELECT raw FROM data_detail WHERE id=@id", ct, id);
@@ -140,20 +149,24 @@ internal sealed class ArticleRepository(string connection)
                     {
                         failed++;
                     }
+                    writing = row;
                     await db.ExecuteAsync(Save, ct, id, new DataParameter("code", parser.Code),
                         new DataParameter("version", parser.Version), new DataParameter("title", article?.Title),
                         new DataParameter("body", article?.Body), new DataParameter("count", article is null ? row.Failures + 1 : 0));
+                    writing = null;
                 }
                 var last = rows.LastOrDefault()?.Id ?? 0;
+                var succeeded = rows.Count - failed - skipped;
                 if (job is not null)
                 {
                     await db.ExecuteAsync("""
                         UPDATE sys_article_job SET last_id=greatest(last_id,@last), update_time=clock_timestamp(),
-                            succeeded=succeeded+@ok, failed=failed+@failed,
+                            succeeded=succeeded+@ok, failed=failed+@failed, skipped=coalesce(skipped,0)+@skipped,
+                            storage_failures=0, storage_detail_id=NULL, storage_input_time=NULL, last_error=NULL, next_attempt_at=NULL,
                             status=CASE WHEN @done THEN 'completed' ELSE 'queued' END
                         WHERE id=@id
-                        """, ct, new DataParameter("last", last), new DataParameter("ok", rows.Count - failed),
-                        new DataParameter("failed", failed), new DataParameter("done", rows.Count < batch.Limit || last >= job.To),
+                        """, ct, new DataParameter("last", last), new DataParameter("ok", succeeded),
+                        new DataParameter("skipped", skipped), new DataParameter("failed", failed), new DataParameter("done", rows.Count < batch.Limit || last >= job.To),
                         new DataParameter("id", job.Id));
                 }
                 if (incremental)
@@ -162,8 +175,8 @@ internal sealed class ArticleRepository(string connection)
                     await db.ExecuteAsync("""
                         INSERT INTO sys_article_job(kind,status,last_id,succeeded,failed,pending_count,update_time)
                         SELECT 'incremental','completed',@last,@ok,@failed,count(*),clock_timestamp() FROM (
-                        """ + Candidates + ") AS pending", ct,
-                        [.. Parameters(), new DataParameter("last", last), new DataParameter("ok", rows.Count - failed),
+                        """ + Incremental + ") AS pending", ct,
+                        [.. Parameters(), new DataParameter("last", last), new DataParameter("ok", succeeded),
                             new DataParameter("failed", failed)]);
                     await db.ExecuteAsync("""
                         DELETE FROM sys_article_job WHERE id IN (
@@ -174,8 +187,37 @@ internal sealed class ArticleRepository(string connection)
                         )
                         """, ct);
                 }
+                // 提交结果不明时不能再记一次故障，交由下一轮按数据库中已提交的游标续做。
+                job = null;
                 await transaction.CommitAsync(ct);
-                return (rows.Count - failed, failed, last);
+                return (succeeded, failed, last, rows.Count);
+            }
+            catch (Exception error) when (job is not null && !ct.IsCancellationRequested &&
+                error is Npgsql.PostgresException or LinqToDBException or TimeoutException)
+            {
+                try
+                {
+                    await db.ExecuteAsync("ROLLBACK TO SAVEPOINT replay_batch", ct);
+                    await db.ExecuteAsync("""
+                        UPDATE sys_article_job SET storage_failures=storage_failures+1, update_time=clock_timestamp(),
+                            storage_detail_id=@detail::bigint,storage_input_time=@input::timestamptz,
+                            last_error=@error, status=CASE WHEN storage_failures>=4 THEN 'paused' ELSE 'queued' END,
+                            next_attempt_at=CASE WHEN storage_failures<4
+                                THEN clock_timestamp()+interval '5 seconds'*power(2,storage_failures) END
+                        WHERE id=@id
+                        """, ct, new DataParameter("id", job.Id),
+                        new DataParameter("detail", writing?.Id),
+                        new DataParameter("input", writing?.UpdatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
+                        new DataParameter("error", error is Npgsql.PostgresException pg
+                            ? $"重放存储失败（{pg.SqlState}）" : "重放存储失败"));
+                    await transaction.CommitAsync(ct);
+                }
+                catch
+                {
+                    await transaction.RollbackAsync(CancellationToken.None);
+                    throw;
+                }
+                throw;
             }
             catch
             {

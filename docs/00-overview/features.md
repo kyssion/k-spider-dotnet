@@ -1,7 +1,7 @@
 # 功能与数据源清单
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 / 现状 / 缺口"，不定义规则与机制；规则分别以 [data-model.md](../10-architecture/data-model.md)、[crawler.md](../10-architecture/crawler.md)、[distributed.md](../10-architecture/distributed.md)、[auth.md](../10-architecture/auth.md) 为准。
 
@@ -52,7 +52,7 @@ v1 源知识与夹具登记见 [TestData/README.md](../../src/k-spider-test/Test
 
 ## 数据加工
 
-周期加工和控制台重放见 [0014-operations.md](../40-specs/0014-operations.md)，独立命令见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
+周期加工和控制台重放见 [0014-operations.md](../40-specs/0014-operations.md)，故障处理与结果核对见 [0015-recovery.md](../40-specs/0015-recovery.md)，独立命令见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
 
 ## 分析功能
 

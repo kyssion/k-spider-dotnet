@@ -260,6 +260,22 @@ public sealed class RoundLiveTests : IAsyncDisposable
         CollectionAssert.AreEqual(detail, await ScalarAsync<byte[]>("SELECT raw FROM data_detail ORDER BY update_time,id LIMIT 1"));
     }
 
+    /// <summary>排队时过期不再接单，执行时过期不允许新批次或迟到终态。</summary>
+    [TestMethod]
+    public async Task DeadlineGuardsClaimsWritesAndResults()
+    {
+        var task = await DispatchAsync("overwrite");
+        await ExecuteAsync("""
+            UPDATE sys_task SET create_time=now()-interval '2 minutes',
+            task_detail=task_detail || '{"max_runtime_seconds":10}'::jsonb
+            """);
+        Assert.IsFalse(await _store.ClaimAsync(task, _ct));
+        await ExecuteAsync("UPDATE sys_task SET status='running'");
+        await Assert.ThrowsExactlyAsync<DispatchLostException>(() => _store.TakeAsync(
+            new ChannelRound(task, DateTime.UtcNow, 1, 1, "s", "d", "overwrite"), _ct));
+        Assert.AreEqual(0, await _store.FinishAsync(task, null, _ct));
+    }
+
     [TestMethod]
     public async Task StaleDispatchCannotCommitAndDatabaseErrorsLeaveDataRetriesUntouched()
     {
@@ -402,6 +418,28 @@ public sealed class RoundLiveTests : IAsyncDisposable
             await Task.Delay(Timeout.Infinite, cancellationToken);
             throw new InvalidOperationException("请求只能由取消结束");
         }
+    }
+
+    /// <summary>没有 admin 取消帧时，节点仍在本轮到期后取消阻塞请求并释放执行名额。</summary>
+    [TestMethod]
+    public async Task DeadlineInterruptsRequestWithoutAdmin()
+    {
+        var task = await DispatchAsync("skip");
+        await ExecuteAsync("""UPDATE sys_task SET task_detail=task_detail || '{"max_runtime_seconds":2}'::jsonb""");
+        using var handler = new PendingRequest();
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        using var jobs = new NodeJobs(_node, _store, new RoundEngine(new ChannelBindings(_registry), gateway, _store),
+            NullLogger<NodeJobs>.Instance, 1);
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<NodeMessage>();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        jobs.Start(new TaskDispatch { TaskId = task.Id.ToString(CultureInfo.InvariantCulture), DispatchToken = task.Token },
+            queue.Writer, stop.Token);
+        await handler.Started.Task.WaitAsync(stop.Token);
+        await jobs.DrainAsync().WaitAsync(stop.Token);
+        Assert.AreEqual(0, jobs.Count);
+        Assert.IsFalse(queue.Reader.TryRead(out _));
+        Assert.AreEqual("running", await ScalarAsync<string>("SELECT status FROM sys_task"));
     }
 
     /// <summary>排队任务尚未写 running，取消它不会中断正占用名额的任务。</summary>

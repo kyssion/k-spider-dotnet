@@ -175,6 +175,10 @@ internal static partial class AdminLog
         Message = "对账跳过无法解析的任务 task_id={TaskId} field={Field}")]
     public static partial void ReconciliationInvalidField(ILogger logger, long taskId, string field);
 
+    /// <summary>隔离失败项目时避免输出数据库载荷、连接串和任务令牌。</summary>
+    [LoggerMessage(1310, LogLevel.Error, "单项处理失败 阶段={Stage} 编号={Id} 异常={Error}")]
+    internal static partial void ItemFailed(ILogger logger, string stage, long id, string error);
+
     [LoggerMessage(EventId = 9001, Level = LogLevel.Error,
         Message = "API 未处理异常 method={Method} path={Path}")]
     public static partial void ApiUnhandledException(

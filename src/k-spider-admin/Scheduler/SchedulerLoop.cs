@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using KSpider.Admin.Common.Background;
 using KSpider.Admin.Common.Json;
@@ -60,6 +61,8 @@ public sealed class SchedulerLoop(
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
     // 在同一把锁内判断到期、检查互斥并建单，手动和定时请求不会同时越过检查。
     private readonly SemaphoreSlim[] _channels = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    // 只有提交结果不明的渠道需要重新读取持久化现场。读写均在对应渠道锁内完成。
+    private readonly ConcurrentDictionary<long, byte> _uncertain = new();
     private volatile bool _initialized;
 
     /// <summary>
@@ -70,8 +73,12 @@ public sealed class SchedulerLoop(
     ///     由 <see cref="PeriodicBackgroundService" /> 捕获并在下一轮重试。
     /// </remarks>
     /// <param name="cancellationToken">宿主停止令牌。</param>
-    protected override async Task RunOnceAsync(CancellationToken cancellationToken)
+    protected override Task RunOnceAsync(CancellationToken cancellationToken) => ScanAsync(cancellationToken);
+
+    /// <summary>全局读取失败交给宿主延迟重试，单渠道拒写仍允许后续渠道建单。</summary>
+    internal async Task ScanAsync(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         await EnsureInitializedAsync(cancellationToken);
 
         var activeChannels = await channels.ListActiveForSchedulingAsync(cancellationToken);
@@ -81,6 +88,7 @@ public sealed class SchedulerLoop(
 
         foreach (var channel in activeChannels)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             ChannelSchedule schedule;
             try
             {
@@ -93,10 +101,18 @@ public sealed class SchedulerLoop(
                 continue;
             }
 
-            var result = await DispatchRoundAsync(channel, availableNodes, schedule, now, cancellationToken);
-            if (result.NodeId is Guid nodeId)
+            try
             {
-                availableNodes = ConsumeNodeCapacity(availableNodes, nodeId);
+                var result = await DispatchRoundAsync(channel, availableNodes, schedule, now, cancellationToken);
+                if (result.NodeId is Guid nodeId)
+                {
+                    availableNodes = ConsumeNodeCapacity(availableNodes, nodeId);
+                }
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested
+                && error is not KDbException { IsUnavailable: true })
+            {
+                AdminLog.ItemFailed(logger, "渠道建单与派发", channel.Id, error.GetBaseException().GetType().Name);
             }
         }
     }
@@ -125,6 +141,20 @@ public sealed class SchedulerLoop(
         await gate.WaitAsync(ct);
         try
         {
+            if (_uncertain.ContainsKey(channel.Id))
+            {
+                // 只恢复本渠道，避免覆盖其他渠道在扫描期间并发提交的手动任务。
+                var state = await tasks.RecoverRoundAsync(channel.Id, ct);
+                if (state.LastRunAt is DateTime last)
+                {
+                    runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(last));
+                }
+                if (state.ActiveId is long pending)
+                {
+                    roundGuard.TryAcquire(channel.Id, pending);
+                }
+                _uncertain.TryRemove(channel.Id, out _);
+            }
             if (schedule is not null && !evaluator.IsDue(schedule, now, runtimeCache.GetLastRun(channel.Id), new DateTimeOffset(channel.UpdateTime)))
             {
                 return default;
@@ -164,6 +194,11 @@ public sealed class SchedulerLoop(
             {
                 AdminLog.SchedulerSkipped(logger, channel.Id, "channel_unavailable");
                 return (null, null, "渠道已变化，请刷新后重试");
+            }
+            catch (KDbException error) when (error.MayHaveCommitted)
+            {
+                _uncertain[channel.Id] = 0;
+                throw;
             }
             runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(task.CreateTime));
             if (!roundGuard.TryAcquire(channel.Id, task.Id))

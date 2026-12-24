@@ -27,6 +27,22 @@ internal sealed class ArticleService(PostgresArticleRepository store)
     /// <summary>展示最近提交的进度，存储故障时保留上一次提交的游标。</summary>
     internal Task<List<ArticleJobView>> JobsAsync(CancellationToken ct) => store.JobsAsync(ct);
 
+    /// <summary>编号、类型和状态可以组合筛选，非法值不得扩大查询范围。</summary>
+    internal async Task<PageResponse<ArticleJobView>?> HistoryAsync(int page, int size, long? id, string? kind,
+        string? status, CancellationToken ct)
+    {
+        if (page < 1 || size is < 1 or > 100 || id is <= 0 || kind is not (null or "incremental" or "replay")
+            || status is not (null or "queued" or "paused" or "completed"))
+        {
+            return null;
+        }
+        var result = await store.HistoryAsync(page, size, id, kind, status, ct);
+        return new PageResponse<ArticleJobView>(result.Items, result.Page, result.PageSize, result.Total);
+    }
+
+    /// <summary>恢复原作业不重复创建，冲突由 HTTP 层提示刷新。</summary>
+    internal Task<int> ResumeAsync(long id, CancellationToken ct) => store.ResumeAsync(id, ct);
+
     /// <summary>缺少端点或倒置的区间必须拒绝，避免误重放全部详情。</summary>
     internal async Task<long?> EnqueueAsync(ReplayRequest input, CancellationToken ct) =>
         input.FromId <= 0 || input.ToId < input.FromId ? null : await store.EnqueueAsync(input.FromId, input.ToId, ct);

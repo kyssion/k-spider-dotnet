@@ -1,12 +1,11 @@
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useArticles } from '../features/operations/queries'
-import { ArticleDrawer } from '../features/operations/ArticleDrawer'
+import { ArticleDrawer, ArticleState } from '../features/operations/ArticleDrawer'
 import { PageHeader } from '../components/layout/PageHeader'
 import { DataTable, TableTime, TableToolbar } from '../components/data/DataTable'
 import { Pagination } from '../components/data/Pagination'
 import { Button, RefreshButton } from '../components/ui/Button'
-import { Badge } from '../components/ui/Badge'
 import { Card } from '../components/ui/Card'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
@@ -120,12 +119,7 @@ export default function ArticlesPage() {
                   key: 'status',
                   header: '加工状态',
                   slot: 'status',
-                  render: (row) =>
-                    row.status === 'success' ? (
-                      <Badge tone="success">成功</Badge>
-                    ) : (
-                      <Badge tone="danger">失败 {row.failCount} 次</Badge>
-                    ),
+                  render: (row) => <ArticleState row={row} />,
                 },
                 {
                   key: 'updated',

@@ -43,7 +43,7 @@ try
             }
             catch (KDbException ex)
             {
-                Console.Error.WriteLine($"周期加工存储失败，下轮重试（{ex.GetBaseException().GetType().Name}）");
+                Console.Error.WriteLine($"周期加工存储失败，请检查作业状态和数据库（{ex.GetBaseException().GetType().Name}）");
             }
             await Task.Delay(TimeSpan.FromSeconds(interval), stop.Token);
         }

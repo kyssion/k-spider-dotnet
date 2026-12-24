@@ -40,8 +40,12 @@ internal sealed class FakeTaskRepository : ITaskRepository
         _nextId = Math.Max(_nextId, task.Id + 1);
     }
 
+    /// <summary>在持久化前后分别注入拒写和响应丢失，验证不确定提交的复核。</summary>
+    internal Action<long?, bool>? OnInsert { get; set; }
+
     public Task<SysTaskRecord> InsertAsync(SysTaskInsert insert, CancellationToken cancellationToken)
     {
+        OnInsert?.Invoke(insert.RequiredChannelId, false);
         var now = DatabaseUtcNow ?? DateTime.UtcNow;
         var task = new SysTaskRecord(
             _nextId++,
@@ -53,12 +57,20 @@ internal sealed class FakeTaskRepository : ITaskRepository
             now,
             now);
         Seed(task);
+        OnInsert?.Invoke(insert.RequiredChannelId, true);
         return Task.FromResult(task);
     }
 
     public Task<SysTaskRecord?> GetAsync(long id, CancellationToken cancellationToken)
     {
         return Task.FromResult(_tasks.GetValueOrDefault(id));
+    }
+
+    public Task<(DateTime? LastRunAt, long? ActiveId)> RecoverRoundAsync(long channelId, CancellationToken ct)
+    {
+        var active = _tasks.Values.FirstOrDefault(t => !IsTerminal(t.Status)
+            && TaskDetail.ReadForDispatch(t.TaskDetailJson)?.ChannelId == channelId);
+        return Task.FromResult((_progress.TryGetValue(channelId, out var last) ? last : (DateTime?)null, active?.Id));
     }
 
     public Task<IReadOnlyList<SysTaskRecord>> FindNonTerminalAsync(CancellationToken cancellationToken)
@@ -81,11 +93,12 @@ internal sealed class FakeTaskRepository : ITaskRepository
         DateTime beforeUtc,
         int limit,
         CancellationToken cancellationToken,
-        (DateTime UpdatedAt, long Id)? after = null)
+        (DateTime UpdatedAt, long Id)? after = null, DateTime? observedAt = null)
     {
         return Task.FromResult<IReadOnlyList<SysTaskRecord>>(
             _tasks.Values
-                .Where(task => !IsTerminal(task.Status) && task.UpdateTime < beforeUtc)
+                .Where(task => !IsTerminal(task.Status) && (task.UpdateTime < beforeUtc ||
+                    observedAt >= task.CreateTime.AddSeconds(TaskDetail.ReadForDispatch(task.TaskDetailJson)?.MaxRuntimeSeconds ?? 86400)))
                 .Where(task => after is null || (task.UpdateTime, task.Id).CompareTo(after.Value) > 0)
                 .OrderBy(task => task.UpdateTime)
                 .ThenBy(task => task.Id)

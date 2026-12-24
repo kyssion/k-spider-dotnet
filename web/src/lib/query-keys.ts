@@ -1,4 +1,4 @@
-import type { ArticleFilters } from '../api/endpoints/operations'
+import type { ArticleFilters, JobFilters } from '../api/endpoints/operations'
 import type { SourceFilters } from '../api/endpoints/raw-data'
 import type { ChannelListFilters } from '../api/endpoints/channels'
 import type { TaskListFilters } from '../api/endpoints/tasks'
@@ -39,6 +39,7 @@ export const queryKeys = {
     list: (filters: ArticleFilters) => ['articles', 'list', filters] as const,
     detail: (id: number) => ['articles', 'detail', id] as const,
     jobs: ['articles', 'jobs'] as const,
+    history: (filters: JobFilters) => ['articles', 'jobs', filters] as const,
   },
   operations: ['operations'] as const,
 }

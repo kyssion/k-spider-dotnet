@@ -26,7 +26,7 @@ public sealed class ReconciliationOptions
     [Range(1, 60)]
     public int ProbeTimeoutSeconds { get; set; } = 5;
 
-    /// <summary>一次对账最多探测次数。</summary>
+    /// <summary>每项探测次数。设为一次且收到明确否认时再复核一次。</summary>
     [Range(1, 10)]
     public int ProbeAttempts { get; set; } = 3;
 

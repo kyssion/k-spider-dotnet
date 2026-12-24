@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Grpc.Core;
+using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Scheduler;
 using KSpider.Admin.Tasks;
@@ -169,6 +170,63 @@ public sealed class TaskRetryApiTests
         Assert.IsTrue(evaluator.IsDue(interval, started.AddSeconds(60), last));
         Assert.AreEqual(1, await app.Tasks.DeleteTerminalOlderThanAsync(task.UpdateTime.AddDays(8), 1, default));
         Assert.AreEqual(started.UtcDateTime, (await app.Tasks.GetLastRunTimesAsync(default))[7]);
+    }
+
+    /// <summary>首渠道持续失败时其余渠道只派发一次，提交应答丢失后手动也不能绕过互斥。</summary>
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task BrokenChannelDoesNotBlockOrDuplicateOtherRounds(bool committed)
+    {
+        await using var app = await AdminApiHarness.StartAsync();
+        var now = DateTime.UtcNow;
+        for (var i = 1; i <= 3; i++)
+        {
+            app.Channels.Seed(new ChannelRecord(i, 1, $"采集{i}", "stats.zxfb.list", "stats.zxfb.detail", "skip",
+                null, """{"enabled":true,"interval_seconds":3600}""", "active", "{}", now, now));
+        }
+        var writer = new Writer();
+        using var node = app.Registry.Register(Guid.NewGuid(), "crawler", null, writer,
+            ["stats.zxfb.list", "stats.zxfb.detail"], 1, [ChannelExecution.StatsHost]);
+        var errors = 0;
+        app.Tasks.OnInsert = (channel, after) =>
+        {
+            if (channel == 1 && after == committed)
+            {
+                errors++;
+                throw new KDbException("单行写入出错", new InvalidOperationException());
+            }
+        };
+        await app.Scheduler.ScanAsync(default);
+        await app.Scheduler.ScanAsync(default);
+        Assert.AreEqual(committed ? 1 : 2, errors);
+        Assert.AreEqual(committed, app.Runtime.GetLastRun(1).HasValue);
+        Assert.AreEqual(committed ? 3 : 2, app.Tasks.Tasks.Count);
+        CollectionAssert.AreEquivalent(new long[] { 2, 3 }, writer.Messages.Select(m =>
+            TaskDetail.ReadForDispatch(m.TaskDispatch.TaskDetailJson)!.ChannelId).ToArray());
+        if (committed)
+        {
+            using var duplicate = await app.PostJsonAsync("/api/channels/1/run");
+            Assert.AreEqual(HttpStatusCode.Conflict, duplicate.StatusCode);
+            Assert.AreEqual(1, errors);
+        }
+
+        // 全局连接异常只尝试一次，取消后也不能继续扫描。
+        app.Tasks.DatabaseUtcNow = now.AddDays(1);
+        foreach (var row in app.Tasks.Tasks.ToArray())
+        {
+            app.Tasks.Seed(row with { Status = "success" });
+        }
+        var calls = 0;
+        app.Tasks.OnInsert = (_, _) =>
+        {
+            calls++;
+            throw new KDbException("数据库不可用", new Npgsql.NpgsqlException("连接断开"));
+        };
+        await Assert.ThrowsExactlyAsync<KDbException>(() => app.Scheduler.ScanAsync(default));
+        Assert.AreEqual(1, calls);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => app.Scheduler.ScanAsync(new CancellationToken(true)));
+        Assert.AreEqual(1, calls);
     }
 
     private static SysTaskRecord Seed(AdminApiHarness app, string status = "run_failed", string channelStatus = "active")

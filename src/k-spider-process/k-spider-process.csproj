@@ -10,6 +10,7 @@
         <PackageReference Include="HtmlAgilityPack" />
         <PackageReference Include="linq2db" />
         <PackageReference Include="Npgsql" />
+        <Compile Include="../ArticleInputs.cs" Link="ArticleInputs.cs" />
         <InternalsVisibleTo Include="k-spider-process-tests" />
     </ItemGroup>
 </Project>

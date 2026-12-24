@@ -1,7 +1,7 @@
 # 架构决策记录（ADR）
 
 > 状态：已确认
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 本目录登记契约与架构决策；已确认决策的正文仍以对应权威文档为准，决策记录只写「决定了什么、为什么、
 影响哪里」。本文同时是 `20-adr/` 的文件索引。
@@ -138,6 +138,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0024-scheduling-recovery.md](0024-scheduling-recovery.md) | 渠道恢复与采集并发 | 已确认 |
 | [0025-article-operations.md](0025-article-operations.md) | 周期加工与管理端重放 | 已确认 |
 | [0026-operational-safeguards.md](0026-operational-safeguards.md) | 运行监控与服务托管 | 已确认 |
+| [0027-recovery-and-observability.md](0027-recovery-and-observability.md) | 故障隔离、执行期限与结果追踪 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >

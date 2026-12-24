@@ -1,7 +1,7 @@
 # 功能规格
 
 > 状态：已确认
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 本目录回答「某个功能做到什么程度算完成」。规格的写法、状态与索引以本文为准；契约与架构决策见
 [20-adr/README.md](../20-adr/README.md)。
@@ -101,5 +101,6 @@
 | [0012-calendar-schedule.md](0012-calendar-schedule.md) | 日历调度 | 已实现 |
 | [0013-news-presets.md](0013-news-presets.md) | 财经渠道预设 | 已实现 |
 | [0014-operations.md](0014-operations.md) | 从手动采集到文章运维 | 已实现 |
+| [0015-recovery.md](0015-recovery.md) | 故障恢复与结果核对 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

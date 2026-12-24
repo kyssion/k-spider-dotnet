@@ -35,7 +35,12 @@ test.describe('真实后端', () => {
 
   test('文章与运行保障页面可读取真实接口', async ({ page }) => {
     // 共享 Live 库可能没有文章。仅核对查询与页面，重放写入在隔离库回归。
-    for (const path of ['/api/articles', '/api/article-jobs', '/api/operations']) {
+    for (const path of [
+      '/api/articles',
+      '/api/article-jobs',
+      '/api/article-jobs/history?kind=replay',
+      '/api/operations',
+    ]) {
       const response = await page.request.get(path)
       expect(response.status(), path).toBe(200)
     }

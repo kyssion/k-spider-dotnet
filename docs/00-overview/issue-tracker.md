@@ -1,7 +1,7 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 已发现但尚未处理的问题，以及**可复现步骤、当前影响、处理方向**。
 
@@ -27,6 +27,10 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 13 | 首渠道建单拒写会让后续渠道持续挨饿，提交应答丢失会留下未知占用 | [TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖单项拒写、未知提交、全库错误与取消，恢复查询见 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) |
+| 14 | 单节点在线但不持有任务时无限占用渠道，串行探测拖慢后页 | [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖并发界限、探测结果、旧代次冲突与执行到期 |
+| 15 | 拒写的区间重放持续排在队首，原文更新后还可能阻塞增量 | [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 核对存储退避、版本隔离、后续重放和增量健康行 |
+| 16 | 失败刷新新鲜度，旧正文仍显示成功，混合截断历史后找不到重放，缺列时仍启动 | 逐项核对与复现实验见 [0015-recovery.md](../40-specs/0015-recovery.md)「验收结论」 |
 | 9 | 清理终态历史后重启会重复判定到期 | 2026-12-23 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证月初运行、清理历史及重建缓存后 12 日不补跑，下月仍到期。规则见 [distributed.md](../10-architecture/distributed.md)「调度进度」 |
 | 11 | 单节点执行失败后没有其他节点重派，持续占用渠道互斥 | 2026-12-23 [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖单节点冷却、重试上限和失联隔离。规则见 [distributed.md](../10-architecture/distributed.md)「重派与取消」 |
 | 3 | 加工结果缺少展示入口 | 2026-12-23 文章查询、详情及原文定位见 [0014-operations.md](../40-specs/0014-operations.md)「验收结论」 |

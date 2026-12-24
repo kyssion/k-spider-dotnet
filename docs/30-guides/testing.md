@@ -1,7 +1,7 @@
 # 测试与门禁
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 本文范围：测试分层、当前与目标门禁、Live 用例、夹具、验证闭环。命令清单见 [dev-workflow.md](dev-workflow.md)。
 
 说明「什么测试放在哪里、哪些进出门禁、哪些只能手动跑」。红线「不得删除、跳过或弱化测试」见
@@ -67,11 +67,11 @@
 
 ### process PostgreSQL Live
 
-[ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 在随机 schema 中依次加载业务和系统基线，验证晚提交、版本变化、退避、跨进程重放恢复和批内回滚。使用具备建 schema 权限的独立库，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。
+[ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 在随机 schema 中依次加载业务和系统基线，验证晚提交、版本变化、退避、跨进程重放恢复、并发取单、拒写隔离、暂停与批内回滚。使用具备建 schema 权限的独立库，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。
 
 ### admin PostgreSQL Live
 
-[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 schema 与临时 HTTP 端口核对总览、仓储分页、清理后调度恢复、文章检索、告警、到期预览及缺失约束。用例关闭后台循环，定时触发另行验证。
+[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 schema 与临时 HTTP 端口核对总览、仓储分页、清理后调度恢复、文章版本、重放分页与并发恢复、周期告警、整轮到期、保留期预览及缺失列或约束。用例关闭后台循环，定时触发另行验证。
 
 [NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 需要临时回环端口与创建 schema 的权限。它使用本次生成的测试证书和两个 gRPC 客户端，手动驱动对账。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
 

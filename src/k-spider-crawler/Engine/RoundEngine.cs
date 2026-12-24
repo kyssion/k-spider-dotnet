@@ -13,6 +13,32 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     internal async Task RunAsync(Dispatch task, CancellationToken ct)
     {
         var round = await repository.LoadAsync(task, ct);
+        if (round.Remaining is not { } remaining)
+        {
+            await ExecuteAsync(round, ct);
+            return;
+        }
+        if (remaining <= TimeSpan.Zero)
+        {
+            throw new DispatchLostException();
+        }
+        // 连接中断期间 admin 无法下发取消。只使用数据库算出的剩余时长，不比较两台机器的时钟。
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(remaining);
+        try
+        {
+            await ExecuteAsync(round, deadline.Token);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            // 整轮到期交还 admin 终结，不能记作来源失败。
+            throw new DispatchLostException();
+        }
+    }
+
+    private async Task ExecuteAsync(ChannelRound round, CancellationToken ct)
+    {
+        var task = round.Dispatch;
         if (round.Crawl is { } rule)
         {
             var rows = await DiscoverAsync(round, rule, ct);

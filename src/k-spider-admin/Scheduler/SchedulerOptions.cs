@@ -21,4 +21,8 @@ public sealed class SchedulerOptions
     /// </summary>
     [Range(1, 100_000)]
     public int DefaultBatchLimit { get; set; } = 1000;
+
+    /// <summary>限制等待、执行和重派的总时间，避免单一渠道无限占用。</summary>
+    [Range(1, 604800)]
+    public int MaxRuntimeSeconds { get; set; } = 86400;
 }

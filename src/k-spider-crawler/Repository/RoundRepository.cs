@@ -13,7 +13,12 @@ internal sealed class DispatchLostException : Exception;
 internal sealed partial class RoundRepository(string connectionString)
 {
     private readonly DataOptions _options = new DataOptions().UsePostgreSQL(connectionString);
-    private const string Owner = "id=@id AND node_id=@node AND extra->>'dispatch_token'=@token";
+    // 排队和重派不延长原始截止时间。即使 admin 暂时离线，过期快照也不能接单或提交新批次。
+    private const string Owner = """
+        id=@id AND node_id=@node AND extra->>'dispatch_token'=@token
+        AND (task_detail->>'max_runtime_seconds' IS NULL OR
+            clock_timestamp()<create_time+make_interval(secs=>(task_detail->>'max_runtime_seconds')::int))
+        """;
 
     private static DataParameter[] Identity(Dispatch task) =>
         [new("id", task.Id), new("node", task.Node), new("token", task.Token)];
@@ -61,7 +66,9 @@ internal sealed partial class RoundRepository(string connectionString)
     {
         const string sql = """
             SELECT t.create_time,c.id,(t.task_detail->>'batch_limit')::int,
-                   c.source_adapter,c.detail_adapter,c.write_mode,(t.task_detail->'execution')::text
+                   c.source_adapter,c.detail_adapter,c.write_mode,(t.task_detail->'execution')::text,
+                   CASE WHEN t.task_detail->>'max_runtime_seconds' IS NOT NULL THEN
+                       t.create_time + make_interval(secs=>(t.task_detail->>'max_runtime_seconds')::int) - clock_timestamp() END
             FROM sys_task t JOIN channel c ON c.id=(t.task_detail->>'channel_id')::bigint
             WHERE t.id=@id AND t.node_id=@node AND t.extra->>'dispatch_token'=@token
               AND t.status='running' AND t.task_type='channel_round'
@@ -69,7 +76,10 @@ internal sealed partial class RoundRepository(string connectionString)
             """;
         var rows = await ExecuteAsync(db => db.QueryToListAsync(
             reader => (Round: new ChannelRound(task, reader.GetDateTime(0), reader.GetInt64(1), reader.GetInt32(2),
-                reader.GetString(3), reader.GetString(4), reader.GetString(5)),
+                reader.GetString(3), reader.GetString(4), reader.GetString(5))
+            {
+                Remaining = reader.IsDBNull(7) ? null : reader.GetFieldValue<TimeSpan>(7),
+            },
                 Snapshot: reader.IsDBNull(6) ? null : reader.GetString(6)), sql, ct, Identity(task)), ct);
         var (round, snapshot) = rows.SingleOrDefault();
         if (round is not { Limit: > 0 })

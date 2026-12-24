@@ -17,4 +17,16 @@ public sealed class KDbException : Exception
     public KDbException(string message, Exception innerException) : base(message, innerException)
     {
     }
+
+    /// <summary>连接、授权、系统资源或基线缺失会影响全库。行级约束、触发器和锁冲突由单项隔离。</summary>
+    internal bool IsUnavailable => InnerException switch
+    {
+        Npgsql.PostgresException error => error.SqlState[..2] is "08" or "28" or "53" or "58"
+            || error.SqlState is "57P01" or "57P02" or "57P03" or "42P01" or "42703" or "42501",
+        Npgsql.NpgsqlException or TimeoutException or IOException => true,
+        _ => false,
+    };
+
+    /// <summary>服务端明确拒写时无需额外扫描历史。其余故障不能排除语句已经提交。</summary>
+    internal bool MayHaveCommitted => InnerException is not Npgsql.PostgresException || IsUnavailable;
 }

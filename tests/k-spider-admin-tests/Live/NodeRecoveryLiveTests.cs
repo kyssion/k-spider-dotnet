@@ -165,7 +165,13 @@ public sealed class NodeRecoveryLiveTests
                 var timeout = probe.ProbeAsync(a, 43, ct);
                 var missed = (await ReadAsync(first, ct)).ProbeRequest;
                 Assert.AreEqual("43", missed.TaskId);
-                Assert.IsFalse((await timeout).Alive);
+                var unknown = await timeout;
+                Assert.IsFalse(unknown.Alive);
+                Assert.IsFalse(unknown.NotHeld);
+                var negative = probe.ProbeAsync(a, 44, ct);
+                var check = (await ReadAsync(first, ct)).ProbeRequest;
+                await first.RequestStream.WriteAsync(new NodeMessage { ProbeReply = new ProbeReply { RequestId = check.RequestId, Alive = false } }, ct);
+                Assert.IsTrue((await negative).NotHeld);
                 await first.RequestStream.WriteAsync(new NodeMessage { ProbeReply = new ProbeReply { RequestId = missed.RequestId, Alive = true } }, ct);
 
                 var tasks = app.Services.GetRequiredService<IAdminTaskService>();

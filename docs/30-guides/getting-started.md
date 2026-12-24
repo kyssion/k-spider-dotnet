@@ -1,7 +1,7 @@
 # 首次跑通
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 本文范围：环境准备、数据库初始化、启动与首次验证；日常命令见 [dev-workflow.md](dev-workflow.md)。
 
 让新加入的人在最短时间内把仓库跑起来，并能判断「跑起来了」与「业务已实现」不是一回事。
@@ -33,12 +33,10 @@ dotnet build k-spider-dotnet.sln
 
 ```bash
 createdb k_spider
-psql -d k_spider -f db/001_business_tables.sql
-psql -d k_spider -f db/002_sys_tables.sql
-psql -d k_spider -f db/003_auth_tables.sql
+psql -X -v ON_ERROR_STOP=1 -1 -d k_spider -f db/001_business_tables.sql -f db/002_sys_tables.sql -f db/003_auth_tables.sql
 ```
 
-升级已有实例时先停写、备份，依次重跑最新的 001、002。系统基线依赖业务渠道表，升级时从尚存的任务历史补入调度进度。已清除的记录无法补回。
+升级已有实例时先停写、备份，用同一条 psql 命令只指定最新的 001、002，事务报错立即停止升级。重放扩展的兼容与回退见 [0027-recovery-and-observability.md](../20-adr/0027-recovery-and-observability.md)。系统基线依赖业务渠道表，升级时从尚存的任务历史补入调度进度。已清除的记录无法补回。
 
 物理结构以 DDL 为唯一权威；业务语义、系统设施表分别见
 [data-model.md](../10-architecture/data-model.md)、[distributed.md](../10-architecture/distributed.md)；
@@ -89,7 +87,7 @@ export K_SPIDER__Crawler__AllowedHosts__3=www.nbd.com.cn
 
 ## 加工已入库的文章
 
-为 process 单独注入 `K_SPIDER__Database__ConnectionString`，指向与 admin 相同的数据库。按 [dev-workflow.md](dev-workflow.md)「常用命令」启动持续加工。在「运行保障」检查心跳、待办和失败数，在「文章」搜索并核对正文和原文。重放前确认详情编号范围，已有结果会被覆盖。独立命令、周期行为及退出码见 [process.md](../10-architecture/process.md)。
+为 process 单独注入 `K_SPIDER__Database__ConnectionString`，指向与 admin 相同的数据库。按 [dev-workflow.md](dev-workflow.md)「常用命令」启动持续加工。在「运行保障」检查心跳、待办和失败数，在「文章」搜索并核对正文和原文。重放前确认详情编号范围，已有结果会被覆盖。入队后保留作业筛选链接。遇到存储告警时核对故障详情和数据库日志，排除原因后在「运行保障」按编号找到暂停的重放，确认恢复位置。独立命令、周期行为及退出码见 [process.md](../10-architecture/process.md)。
 
 ```sql
 SELECT detail_id, status, title, source_url, fail_count, next_retry_at

@@ -130,11 +130,40 @@ public sealed class ArticleTests
             Assert.AreEqual(0L, await Sql("SELECT last_id FROM sys_article_job WHERE status='queued'"));
             Assert.AreEqual("old", await Sql("SELECT title FROM processed_article WHERE detail_id=1"));
             Assert.AreEqual(3L, await Sql("SELECT count(*) FROM data_detail WHERE exec_status='success'"));
-            // 同一重放仍失败时，新到文章由独立的增量事务提交。
+            var broken = (long)(await Sql("SELECT id FROM sys_article_job WHERE status='queued'"))!;
+            Assert.AreEqual(true, await Sql($"SELECT next_attempt_at>now() AND storage_failures=1 AND last_error='重放存储失败（23514）' FROM sys_article_job WHERE id={broken}"));
+            await Sql("INSERT INTO sys_article_job(kind,status,from_id,to_id) VALUES ('replay','queued',2,2)");
+            await new ArticleRepository(options.ConnectionString).RunCycleAsync(10, default);
+            Assert.AreEqual(1L, await Sql("SELECT succeeded FROM sys_article_job WHERE from_id=2 AND to_id=2 AND status='completed'"));
+            // 拒写详情同时属于增量候选时，不能回滚同批的健康文章。新的原文版本不继承隔离。
+            await Sql("UPDATE data_detail SET update_time=clock_timestamp() WHERE id=3");
+            // 推进数据库里的重试时刻，无需依赖墙钟等待。新到文章由独立的增量事务提交。
+            await Sql($"UPDATE sys_article_job SET next_attempt_at=now() WHERE id={broken}");
             await AddAsync(db, raw);
             await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(10, default));
             Assert.AreEqual(0L, await Sql("SELECT last_id FROM sys_article_job WHERE status='queued'"));
             Assert.AreEqual("success", await Sql("SELECT status FROM processed_article WHERE detail_id=4"));
+            for (var i = 3; i <= 5; i++)
+            {
+                await Sql($"UPDATE sys_article_job SET next_attempt_at=now() WHERE id={broken}");
+                await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(10, default));
+                Assert.AreEqual(i, await Sql($"SELECT storage_failures FROM sys_article_job WHERE id={broken}"));
+            }
+            Assert.AreEqual(3L, await Sql($"SELECT storage_detail_id FROM sys_article_job WHERE id={broken}"));
+            Assert.AreEqual(true, await Sql($"SELECT status='paused' AND last_id=0 AND next_attempt_at IS NULL FROM sys_article_job WHERE id={broken}"));
+            Assert.AreEqual(0, await Sql("SELECT fail_count FROM processed_article WHERE detail_id=3"));
+            await Sql("""
+                UPDATE data_detail SET adapter='unknown' WHERE id=4;
+                INSERT INTO sys_article_job(kind,status,from_id,to_id) VALUES ('replay','queued',4,4),('replay','queued',5,6)
+                """);
+            // 两个进程各取一条。跳过的详情推进游标，空范围保持零。
+            await Task.WhenAll(store.RunCycleAsync(1, default),
+                new ArticleRepository(options.ConnectionString).RunCycleAsync(1, default));
+            Assert.AreEqual(true, await Sql("SELECT skipped=1 AND last_id=4 AND succeeded=0 AND failed=0 FROM sys_article_job WHERE from_id=4 AND status='completed'"));
+            Assert.AreEqual(true, await Sql("SELECT skipped=0 AND last_id=0 FROM sys_article_job WHERE from_id=5 AND status='completed'"));
+            Assert.AreEqual(1L, await Sql("SELECT count(*) FROM sys_article_job WHERE status='paused'"));
+            await Sql("UPDATE data_detail SET update_time=clock_timestamp() WHERE id=3");
+            await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(1, default));
         }
         finally
         {

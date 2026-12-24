@@ -13,7 +13,7 @@ namespace KSpider.Admin.Grpc;
 ///         超时、发送失败或取消都会清理等待项，避免字典无限增长。
 ///     </para>
 ///     <para>
-///         探测只回答“节点连接是否仍可用”，不判断任务本身是否健康；任务超时与重派策略在
+///         探测只回答节点是否仍持有该任务，不能证明它仍在推进；任务超时与重派策略在
 ///         <see cref="Reconciliation.ReconciliationService" /> 中。
 ///     </para>
 /// </remarks>
@@ -32,7 +32,7 @@ public sealed class GrpcProbeService(
     /// <param name="nodeId">目标节点。</param>
     /// <param name="taskId">待探测任务；用于日志与节点侧定位。</param>
     /// <param name="cancellationToken">调用方取消令牌。</param>
-    /// <returns>节点应答存活为 true；发送失败、超时或取消为 false。</returns>
+    /// <returns>节点明确否认与无响应分开返回。调用方取消原样传播。</returns>
     public async Task<ProbeResult> ProbeAsync(
         Guid nodeId,
         long taskId,
@@ -79,7 +79,7 @@ public sealed class GrpcProbeService(
     {
         if (_pending.TryRemove((nodeId, requestId), out var completion))
         {
-            completion.TrySetResult(new ProbeResult(alive));
+            completion.TrySetResult(new ProbeResult(alive, NotHeld: !alive));
         }
     }
 }

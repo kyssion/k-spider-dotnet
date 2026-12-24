@@ -1,7 +1,7 @@
 # k-spider-admin 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 本文定义 admin 服务的实现结构、调度/对账落点、REST/gRPC 与前端托管；调度语义与业务数据语义分别以
 [distributed.md](distributed.md)、[data-model.md](data-model.md) 为准。模块状态以根
@@ -56,16 +56,16 @@ k-spider-admin/
 
 ### 调度
 
-调度循环按 [distributed.md](distributed.md)「渠道调度」「渠道任务执行配置」规划 active 渠道。到期时复核已有任务是否终结或已被清理，补偿完成通知丢失。
+调度循环按 [distributed.md](distributed.md)「渠道调度」「渠道任务执行配置」规划 active 渠道。到期时复核已有任务是否终结或已被清理，补偿完成通知丢失。定时扫描隔离渠道配置、单行写入及下发异常，日志只记渠道、阶段和错误类型。连接不可用等全库故障结束本轮，宿主取消立即退出。建单结果不明时，在同一渠道锁内复核持久化进度和非终态占用后才允许再次建单。
 
 ### 对账与节点判死
 
-扫描按 `update_time`、`id` 升序续读，每个节拍最多处理一批。遍历期间固定首次读取的数据库截止时间，到末页再从头扫描，避免新增过期任务使早先跳过的记录一直得不到复核。游标只存在于进程内，重启重新扫描。任务包或失败计数无法解析时记录任务编号并跳过该行。
+扫描按 `update_time`、`id` 升序续读，每个节拍最多处理一批。遍历期间固定首次读取的数据库截止时间，到末页再从头扫描，避免新增过期任务使早先跳过的记录一直得不到复核。游标只存在于进程内，重启重新扫描。页内按探测轮次并行等待，单次最多同时等待 8 个应答，连接下行仍串行。先处理整轮到期项，其余状态迁移按扫描顺序执行。单条异常单独记录，全库异常保留游标供下一轮重试。任务包或失败计数无法解析时记录任务编号并跳过该行。
 
 调度、对账和清理的时钟来源见 [distributed.md](distributed.md)「时间基准」。
 
-`ReconciliationLoop` 扫描非终态且 `update_time` 超时的任务；`pushed` / `running` 先探测，探测失败才按
-`MaxFailCount` 重派或转 `abandoned`。`NodeHealthMonitor` 按心跳超时把节点写为 offline 墓碑并重派其名下任务；
+`ReconciliationLoop` 按 [distributed.md](distributed.md)「对账」处理失联和超期。
+`NodeHealthMonitor` 按心跳超时把节点写为 offline 墓碑并重派其名下任务。
 `TaskCleanupLoop` 分批删除终态任务与过期 offline 节点，非终态行永不清理。
 
 ### gRPC 节点通道
@@ -126,14 +126,16 @@ REST 分组和实现状态见本文「REST 端点状态」。
 ### 文章与运行保障
 
 - `POST /api/channels/{id}/run` 遵循 [distributed.md](distributed.md)「手动触发」，成功建单返回 202 和 taskId。渠道不存在返回 404 not_found。非启用、版本变化、已有任务或节点不匹配返回 409 conflict，配置非法返回 400 validation。实际执行状态以任务详情为准。
-- `GET /api/articles` 接受 page、pageSize（默认 1、20，上限 100）、channelId、status（success 或 failed）、q（最多 200 字）。标题和正文按字面子串匹配，按更新时间、编号倒序，返回 items、page、pageSize、total。条目包含 id、detailId、sourceId、channelId、channelName、title、sourceUrl、status、failCount、lastError、nextRetryAt、updatedAt。`GET /api/articles/{id}` 另含 body，缺失返回 404。
-- `POST /api/article-jobs` 接受 fromId、toId 正整数闭区间，返回 202 和作业 id。非法范围或筛选返回 400 validation。`GET /api/article-jobs` 最多返回 100 项，待执行优先，再按最近更新和编号降序，字段为 id、kind、status、fromId、toId、lastId、succeeded、failed、updatedAt。执行边界见 [process.md](process.md)「周期与重放作业」。
-- `GET /api/operations` 返回 onlineNodes、pending、lastCycleAt、failedArticles、queuedJobs、channels 和 alerts。在线数以当前采集连接为准，加工待办和最近周期时间在首次巡检前为空。每个渠道包含 channelId、name、lastSourceAt、retentionDays、expiredSources、affectedDetails、affectedArticles、stale、repeatedFailure。到期影响的只读统计口径见 [data-model.md](data-model.md)「保留与归档」。
-- 保持 `/api/health` 探活含义。admin 在监听前检查必要表和写入用的唯一索引，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
+- `GET /api/articles` 接受 page、pageSize（默认 1、20，上限 100）、channelId、status（success 或 failed）、q（最多 200 字）。标题和正文按字面子串匹配，按更新时间、编号倒序，返回 items、page、pageSize、total。条目包含 id、detailId、sourceId、channelId、channelName、title、sourceUrl、status、failCount、lastError、nextRetryAt、updatedAt、inputState。status 是上次加工结果。inputState 取 current（成功详情的来源、解析器、版本及输入更新时间均匹配）、pending（支持但待更新）或 unsupported（当前输入不可加工）。无结果的详情只进入监控统计。`GET /api/articles/{id}` 另含 body，缺失返回 404。
+- `POST /api/article-jobs` 接受 fromId、toId 正整数闭区间，返回 202 和作业 id。非法范围或筛选返回 400 validation。`GET /api/article-jobs` 最多返回 100 项，待执行优先，再按最近更新和编号降序，字段为 id、kind、status、fromId、toId、lastId、succeeded、failed、updatedAt、createdAt、skipped、storageFailures、storageDetailId、lastError、nextAttemptAt。执行边界见 [process.md](process.md)「周期与重放作业」。
+- `GET /api/article-jobs/history` 返回分页对象，分页参数同文章列表。可组合 id（正整数）、kind（incremental / replay）、status（queued / paused / completed），先筛选再按编号倒序分页。`POST /api/article-jobs/{id}/resume` 仅将暂停的重放重新排队，成功 204，编号非法 400，不存在 404，状态冲突 409。
+- `GET /api/operations` 返回 onlineNodes、pending、lastCycleAt、failedArticles、queuedJobs、pausedJobs、retryingJobs、oldestQueuedAt、waitingArticles、unsupportedDetails、channels 和 alerts。在线数以当前采集连接为准。待办和最近周期时间在首次巡检前为空。失败文章只计匹配当前输入的失败，等待加工统计成功详情中可解析但缺少当前结果的数量，未支持统计其余无解析器的成功详情。排队含退避中的作业，最早等待时间取排队作业的最早创建时间。
+- 渠道包含 channelId、name、lastSourceAt（原资源更新时间）、lastAttemptAt（最近建单或资源操作）、lastSuccessAt（最近成功详情写入）、lastAddedAt（最近新增详情）、lastSuccessfulRoundAt（保留历史内最近成功轮次，含无新增）、inactiveTaskId（无进展任务）、abandonedTaskId（最近一轮放弃时的任务）、retentionDays、expiredSources、affectedDetails、affectedArticles、stale、repeatedFailure。到期影响见 [data-model.md](data-model.md)「保留与归档」。
+- 保持 `/api/health` 探活含义。admin 在监听前检查必要表、采集调度与加工查询依赖的列及写入用的唯一索引，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
 
 ## 配置
 
-`Admin:Monitoring` 下的 `IntervalSeconds`（默认 60）控制告警巡检间隔。`ProcessTimeoutSeconds`（300）判定周期加工超时，须长于实际加工周期。`SourceStaleHours`（24）以启用定时渠道的最近资源写入或配置时间判断新鲜度。`BacklogThreshold`（100）触发待办告警。`FailureThreshold`（3）判定连续采集失败，按渠道最近的成功或失败轮次计数。无在线采集节点、存在失败文章也会提示。日志只写告警变化和恢复，控制台读取当前快照。
+`Admin:Monitoring` 下的 `IntervalSeconds`（默认 60）控制巡检间隔。`ProcessTimeoutSeconds`（300）判定加工心跳超时及最久排队告警，须长于加工周期。`SourceStaleHours`（24）为成功详情的宽限时间。启用的渠道在成功基准之后至少有一次计划已超过宽限才标记过期。无成功时取渠道创建与最早资源的较早时间。编辑、失败、无新增且无详情写入均不刷新基准。`BacklogThreshold`（100）触发待办告警。`FailureThreshold`（3）判定最近连续失败轮次。无节点、当前解析失败、重放故障或暂停、无活动和最近一轮放弃也提示。日志只写告警变化及恢复。
 
 | 配置键 | 默认值 | 说明 |
 | --- | --- | --- |
@@ -145,6 +147,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 | `Admin:Endpoints:RestPort` | `5094` | REST HTTP/1.1 端口 |
 | `Admin:Endpoints:GrpcPort` | `5095` | gRPC HTTP/2 端口 |
 | `Admin:Scheduler:TickSeconds` | `5` | 调度循环周期 |
+| `Admin:Scheduler:MaxRuntimeSeconds` | `86400` | 新任务整轮时限，1–604800 秒 |
 | `Admin:Scheduler:DefaultBatchLimit` | `1000` | 任务包默认批量上限 |
 | `Admin:Reconciliation:*` | 见 `appsettings.json` | 对账、探测、重派、心跳与清理参数 |
 | `Admin:Grpc:SendTimeoutSeconds` | `5` | 下行写入超时 |

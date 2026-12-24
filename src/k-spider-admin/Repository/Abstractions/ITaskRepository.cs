@@ -34,6 +34,9 @@ public interface ITaskRepository
     /// <returns>任务记录；不存在时返回 null。</returns>
     Task<SysTaskRecord?> GetAsync(long id, CancellationToken cancellationToken);
 
+    /// <summary>等待结果不明的建单事务结束，读取本渠道进度和仍在执行的任务。</summary>
+    Task<(DateTime? LastRunAt, long? ActiveId)> RecoverRoundAsync(long channelId, CancellationToken ct);
+
     /// <summary>
     ///     读取全部非终态任务；启动时用于恢复同渠道互斥。
     /// </summary>
@@ -56,11 +59,12 @@ public interface ITaskRepository
     /// <param name="limit">单批上限。</param>
     /// <param name="cancellationToken">取消令牌。</param>
     /// <param name="after">上次已检查的末行双键，首批为空。</param>
+    /// <param name="observedAt">可选的数据库扫描时刻，同时纳入超过整轮时限的任务。</param>
     Task<IReadOnlyList<SysTaskRecord>> FindStaleAsync(
         DateTime beforeUtc,
         int limit,
         CancellationToken cancellationToken,
-        (DateTime UpdatedAt, long Id)? after = null);
+        (DateTime UpdatedAt, long Id)? after = null, DateTime? observedAt = null);
 
     /// <summary>
     ///     读取每个渠道最近一次任务创建时间；用于恢复调度到期计算。

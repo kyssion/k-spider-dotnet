@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -32,7 +32,7 @@
 - Playwright（页面 E2E）。
 
 不引入运行时 UI 组件库、表格库或表单库：基础组件用原生 HTML + Tailwind + `clsx` / `tailwind-merge`
-与自建 Icon 组件；表格用自定义 DataTable，大列表由服务端分页，最近作业在已返回的记录内翻页；表单用受控组件 + 轻量校验。决策见
+与自建 Icon 组件；表格用自定义 DataTable，大列表和作业历史均由服务端分页；表单用受控组件 + 轻量校验。决策见
 [0012-web-minimal-stack-and-component-tests.md](../20-adr/0012-web-minimal-stack-and-component-tests.md)。
 
 ### 目录结构
@@ -88,7 +88,7 @@ app → pages → features → components
 | `*` | 404 | 无 | 本页 |
 
 - 用户系统暂缓期间全部页面匿名可访问（ADR 0014）；登录/账号路由已移除，未来回归时按 auth.md 重建。
-- 总览用 CSS 绘制环图，原始数据阅读页按路由延迟加载。
+- 总览用 CSS 绘制环图，原始数据、文章和运行保障路由共用延迟加载块，复用原文阅读器与加工查询。
 - 失败任务可从列表或抽屉确认重新执行。交互见 [0009-task-retry.md](../40-specs/0009-task-retry.md)。
 - `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
 
@@ -188,7 +188,7 @@ app → pages → features → components
 
 ### 文章和运行状态
 
-`/articles` 支持按渠道、关键词与加工状态筛选，详情只渲染文本，提供原文定位和重放确认。`/operations` 展示运行告警、加工进度、作业历史与只读保留期预览。接口见 [admin.md](admin.md)「文章与运行保障」。
+`/articles` 支持按渠道、关键词与加工状态筛选，列表与详情标明当前原文匹配状态，详情只渲染文本，提供原文定位和重放确认。`/operations` 展示运行告警、加工进度、采集时间与只读保留期预览，支持筛选作业、按入队编号追踪和恢复暂停的重放。接口见 [admin.md](admin.md)「文章与运行保障」。
 
 ## 配置
 

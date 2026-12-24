@@ -1,7 +1,7 @@
 # k-spider 分布式架构方案
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 
 本文定义系统设施表语义、状态机、调度、对账、取消与故障边界；物理结构以
 [002_sys_tables.sql](../../db/002_sys_tables.sql) 为唯一权威。业务表、平台架构与认证见本文「相关文档」。
@@ -48,7 +48,7 @@ admin 写推送系 / 取消 / 重派，节点写运行系与终态：
 | `running` 运行中 | 节点 | 执行中；每批回报进度，touch `update_time` |
 | `run_failed` 运行失败 | 节点 | 本轮执行失败，待 admin 重派 |
 | `success` 运行成功 | 节点 | **终态** |
-| `abandoned` 失败放弃 | admin | **终态**：重派达上限（`fail_count`） |
+| `abandoned` 失败放弃 | admin | **终态**：重派达上限、整轮到期或确认无人持有且无接手节点 |
 | `cancelled` 已取消 | admin | **终态**：取消任务。暂停渠道不隐式取消任务 |
 
 ### 防竞态写入
@@ -90,7 +90,7 @@ admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任�
 
 按 [0024-scheduling-recovery.md](../20-adr/0024-scheduling-recovery.md)，`sys_channel_schedule` 每个渠道一行，记录最近建单的数据库时间，随建单在同一语句中单调推进。取消、重试、终态清理均不回退。删除渠道才移除对应进度。升级时从可识别的现存任务回填，启动时兼读历史并取较新时间。升级前已清除的历史无法还原，切换前先核对长周期渠道。
 
-`sys_article_job` 属于独立加工进程，生命周期见 [process.md](process.md)「周期与重放作业」，不参与采集互斥或节点重派。
+`sys_article_job` 存储批次进度、跳过数、连续存储故障次数、失败详情及输入时间、脱敏错误与下次重试时间，属于独立加工进程，生命周期见 [process.md](process.md)「周期与重放作业」，不参与采集互斥或节点重派。
 
 ### 时间基准
 
@@ -98,11 +98,13 @@ admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任�
 
 ### 对账
 
-admin 周期扫描非终态任务，统一判据：`status` 非终态 AND `update_time < now() - 无活动超时`。节点跑批时每批回报进度 touch `update_time`，因此一个索引扫描同时覆盖“节点死了”与“任务卡死了”，健康长任务不会误杀。
+按 [0027-recovery-and-observability.md](../20-adr/0027-recovery-and-observability.md)，扫描超过无活动超时或整轮时限的非终态任务。新任务在 `task_detail.max_runtime_seconds` 冻结整轮时限，从原始建单时间起算，含排队、手动重试和重派，进度更新不延期。旧包缺省按 86400 秒对账。达到时限后直接尝试转 abandoned，优先于探测和选点。crawler 对含时限的任务在接单、每批写入和终态更新时核对数据库时钟。
 
 扫描续读与异常行处理见 [admin.md](admin.md)「对账与节点判死」。
 
-探测失败 ≠ 执行失败：对超时任务先在流上发 `probe_request`（单次探测 5s 超时、按节点和请求关联应答，不是给整条长连接设 deadline），按配置尝试探测，全部失败才进入重派判定，防网络抖动把正在跑的任务重发导致双跑。
+未到整轮时限的 pushing、pushed、running 逐次探测。任一应答仍持有就保留。发送失败、超时或断线均表示未知。所有尝试均明确答复未持有且至少两次，才确认任务无人持有。单次配置收到明确否定后追加一次复核。优先改派其他兼容节点，确认无人持有且没有接手节点则转 abandoned。其他状态沿用下节选点规则。
+
+终结必须匹配扫描时的状态、任务包、进度时间和派发代次。成功后释放对应渠道，记录原因并尽力通知原代次取消。失败表示先前快照已失效，禁止释放新持有者。后续由正常计划或手动采集另行建单。
 
 ### 重派与取消
 
@@ -117,7 +119,7 @@ admin 周期扫描非终态任务，统一判据：`status` 非终态 AND `updat
 
 ### 手动重试
 
-[0019-manual-task-retry.md](../20-adr/0019-manual-task-retry.md) 只允许 `push_failed`、`run_failed` 的渠道列表轮从原任务回到 `pushing`。渠道须处于 active，无同渠道其他非终态任务。手动重试不要求开启定时调度，按原任务能力要求选择负载最小的兼容节点，允许原节点。无匹配节点时原状返回。
+[0019-manual-task-retry.md](../20-adr/0019-manual-task-retry.md) 只允许 `push_failed`、`run_failed` 的渠道列表轮从原任务回到 `pushing`。渠道须处于 active，无同渠道其他非终态任务。手动重试须在整轮时限内，不要求开启定时调度，按原任务能力要求选择负载最小的兼容节点，允许原节点。无匹配节点时原状返回。
 
 保留 ID、创建时间、任务包、自动重派次数和已有资源的退避规则，更新归属、派发令牌与重派时间，清除上次错误。无快照旧任务仍走原兼容路径。人工操作、自动重派与放弃都以读取时的状态、更新时间和派发代次为条件，过期操作不再下发。重新推送失败仍回写 `push_failed`。所有终态保持不变。
 
@@ -145,7 +147,7 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 - HTTP/2 长连接：节点启动后主动 `Connect` 到 admin，按注册连接和心跳判定在线；**节点零入站端口**，admin 不需要直连节点；
 - [0023-schedule-v1.md](../20-adr/0023-schedule-v1.md) 固定 v1。消息、字段号和 oneof 以 [scheduler.proto](../../src/k-spider-grpc/Protos/scheduler.proto) 为准。仅允许向后兼容的新增字段，不复用编号。任务 ID 是十进制字符串，节点 ID 为非空 UUID。首帧必须是注册，确认前不接单。无效注册返回 InvalidArgument，认证失败返回 Unauthenticated，断线按重连流程处理。
 - 每端单写，单消息上限 4 MiB。节点上行队列最多 128 条，拥塞时等待可写，终态通知可丢失，由数据库复核补偿。探测回复只接受目标节点的当前连接。
-- 任务包以 snake_case JSON 传输。渠道列表轮要求正整数 `channel_id`、`batch_limit`，`round_type=list`，执行快照见本文「渠道任务执行配置」。`extra` 使用非空字符串 `dispatch_token`、非负整数 `fail_count`，可选 `last_error` 和各迁移的 `*_at` 时间，保留未知扩展。
+- 任务包以 snake_case JSON 传输。渠道列表轮要求正整数 `channel_id`、`batch_limit`，`round_type=list`，时限见本文「对账」，执行快照见本文「渠道任务执行配置」。`extra` 使用非空字符串 `dispatch_token`、非负整数 `fail_count`，可选 `last_error` 和各迁移的 `*_at` 时间，保留未知扩展。
 - 上行：`register` / `heartbeat`（10s，负载快照）/ `task_result`（终态唤醒）/ `probe_reply`；
 - 下行：`register_ack` / `task_dispatch` / `task_cancel` / `probe_request`；
 - 每连接写操作加锁序列化下行；节点断线后指数退避重连（1/2/5/10/30s），重连成功即重新绑定 `node_id`。
@@ -162,7 +164,7 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 ### 渠道任务执行配置
 
-新任务在 `task_detail.execution` 写入 version（1）、source_adapter、detail_adapter、write_mode 及可选 crawl（见 [crawler.md](crawler.md)「渠道采集规则」），batch_limit 为本次实际上限。其他扩展字段不随任务分发。建立任务时复核渠道更新时间。任务重派沿用已保存的 JSON，不重新读取渠道参数，crawler 只复核渠道状态、归属及代次。
+新任务在 `task_detail.execution` 写入 version（1）、source_adapter、detail_adapter、write_mode 及可选 crawl（见 [crawler.md](crawler.md)「渠道采集规则」），batch_limit 为本次实际上限。其他扩展字段不随任务分发。建立任务时复核渠道更新时间。任务重派沿用已保存的 JSON，不重新读取渠道参数，crawler 复核渠道状态、归属、代次与执行期限。
 
 首次派发和重派要求同一在线节点声明对应执行版本、两种适配器及所需域名。筛选后仍按运行任务数、节点 ID 排序。无匹配则等待，首次不建空单，重派不消耗额度。发送前复核当前连接。原有无 execution 的存量任务走原选点和渠道读取路径。
 
@@ -176,7 +178,7 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 ## 配置
 
-- 对账参数：探测重试 K/T、无活动超时、对账周期、重派上限是 admin 循环级参数，走 admin 配置；运行上限可按渠道 / 任务类型覆盖，派发时算好快照进 `task_detail`。**不放 `sys_task.extra`**——每行复制循环参数既冗余又改不动；
+- 探测与重派参数由 admin 循环读取。整轮时限来自建单时的调度配置，参数入口见 [admin.md](admin.md)「配置」。
 - 任务表保留天数（默认 7 天）走 admin 配置；
 - 全局限速数值归 crawler 抓取配置（源/渠道级令牌桶），不在 admin 调度层，避免两处限流口径。
 

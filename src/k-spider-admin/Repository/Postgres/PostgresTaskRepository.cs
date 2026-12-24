@@ -20,6 +20,12 @@ namespace KSpider.Admin.Repository.Postgres;
 internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory)
     : PostgresRepositoryBase(connectionFactory), ITaskRepository
 {
+    // 旧包使用固定兜底。格式损坏的历史 JSON 不能使整页 SQL 的类型转换失败。
+    private const string Deadline = """
+        create_time + make_interval(secs=>CASE WHEN task_detail->>'max_runtime_seconds' ~ '^[1-9][0-9]{0,5}$'
+            THEN (task_detail->>'max_runtime_seconds')::int ELSE 86400 END)
+        """;
+
     private const string TaskColumns =
         "id, node_id, task_type, task_detail::text AS task_detail, status, extra::text AS extra, create_time, update_time";
 
@@ -105,6 +111,33 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         }, cancellationToken);
     }
 
+    /// <inheritdoc />
+    public Task<(DateTime? LastRunAt, long? ActiveId)> RecoverRoundAsync(long channelId, CancellationToken ct) =>
+        ExecuteAsync(async db =>
+        {
+            await using var transaction = await db.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, ct);
+            try
+            {
+                // 建单持有渠道共享锁。应答丢失时先与其互斥，再用下一条语句的新快照复核提交结果。
+                await db.ExecuteAsync("SET LOCAL lock_timeout='2s'", ct);
+                await db.ExecuteAsync("SELECT id FROM channel WHERE id=@channel FOR UPDATE", ct, Parameter("channel", channelId));
+                var state = (await db.QueryToListAsync(r => (
+                    LastRunAt: r.IsDBNull(0) ? (DateTime?)null : GetDateTime(r, 0),
+                    ActiveId: r.IsDBNull(1) ? (long?)null : r.GetInt64(1)), $"""
+                    SELECT (SELECT last_run_at FROM sys_channel_schedule WHERE channel_id=@channel),
+                        (SELECT min(id) FROM sys_task WHERE status IN ({NonTerminalStatuses})
+                          AND task_detail->>'channel_id'=@channel::text)
+                    """, ct, Parameter("channel", channelId))).Single();
+                await transaction.CommitAsync(ct);
+                return state;
+            }
+            catch
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+                throw;
+            }
+        }, ct);
+
     public Task<IReadOnlyList<SysTaskRecord>> FindNonTerminalAsync(CancellationToken cancellationToken)
     {
         var sql = $"SELECT {TaskColumns} FROM sys_task WHERE status IN ({NonTerminalStatuses}) ORDER BY id";
@@ -141,13 +174,14 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         DateTime beforeUtc,
         int limit,
         CancellationToken cancellationToken,
-        (DateTime UpdatedAt, long Id)? after = null)
+        (DateTime UpdatedAt, long Id)? after = null, DateTime? observedAt = null)
     {
         var sql = $"""
             SELECT {TaskColumns}
             FROM sys_task
             WHERE status IN ({NonTerminalStatuses})
-              AND update_time < @before::timestamptz
+              AND (update_time < @before::timestamptz OR
+                {Deadline} <= @observedAt::timestamptz)
               AND (@updated::timestamptz IS NULL OR (update_time, id) > (@updated::timestamptz, @lastId::bigint))
             ORDER BY update_time, id
             LIMIT @limit::int
@@ -158,6 +192,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                 ReadTask,
                 sql,
                 cancellationToken,
+                Parameter("observedAt", observedAt?.ToString("O", CultureInfo.InvariantCulture)),
                 Parameter("updated", after?.UpdatedAt.ToString("O", CultureInfo.InvariantCulture)),
                 Parameter("lastId", after?.Id),
                 Parameter("before", beforeUtc.ToString("O", CultureInfo.InvariantCulture)),
@@ -299,7 +334,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                         jsonb_build_object('dispatch_token', @token::text, 'redispatched_at', to_jsonb(now())) ||
                         CASE WHEN @manual::boolean THEN jsonb_build_object()
                              ELSE jsonb_build_object('fail_count', COALESCE((extra->>'fail_count')::int, 0) + 1) END
-            WHERE {SameAttempt} AND {eligible}
+            WHERE {SameAttempt} AND {eligible} AND {Deadline}>clock_timestamp()
             """;
 
         return ExecuteAffectedAsync(sql, cancellationToken,

@@ -1,5 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import type { Article } from '../../api/endpoints/operations'
+import { Badge } from '../../components/ui/Badge'
 import { useArticle } from './queries'
 import { PayloadPanel } from '../raw-data/Reader'
 import { Button } from '../../components/ui/Button'
@@ -7,6 +9,21 @@ import { Dialog } from '../../components/ui/Dialog'
 import { TableTime } from '../../components/data/DataTable'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { ErrorState } from '../../components/feedback/ErrorState'
+
+/** 以输入状态优先标记历史结果，避免把旧的成功或重试计划误当作当前结果。 */
+export function ArticleState({ row }: { row: Article }) {
+  if (row.inputState !== 'current')
+    return (
+      <Badge tone="warning">
+        {row.inputState === 'unsupported' ? '当前原文暂不支持' : '原文待加工'} · 历史结果
+      </Badge>
+    )
+  return row.status === 'success' ? (
+    <Badge tone="success">成功</Badge>
+  ) : (
+    <Badge tone="danger">失败 {row.failCount} 次</Badge>
+  )
+}
 
 /** 正文和原文共用已核实的详情编号，不信任历史链接中的非网页协议。 */
 export function ArticleDrawer({ id, onClose }: { id: number; onClose: () => void }) {
@@ -21,6 +38,7 @@ export function ArticleDrawer({ id, onClose }: { id: number; onClose: () => void
         <LoadingState />
       ) : (
         <div className="space-y-4 text-sm">
+          <ArticleState row={article} />
           <h2 className="text-xl font-semibold break-words">{article.title || '解析失败'}</h2>
           <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
             <Link to={'/channels/' + article.channelId} className="panel-link">
@@ -51,7 +69,7 @@ export function ArticleDrawer({ id, onClose }: { id: number; onClose: () => void
               <p className="text-destructive">
                 {article.lastError} · 失败 {article.failCount} 次
               </p>
-              {article.nextRetryAt && (
+              {article.inputState === 'current' && article.nextRetryAt && (
                 <p>
                   下次可重试 <TableTime value={article.nextRetryAt} absolute />
                 </p>

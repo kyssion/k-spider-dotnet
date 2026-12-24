@@ -55,6 +55,9 @@ internal sealed class AdminApiHarness : IAsyncDisposable
 
     public NodeConnectionRegistry Registry => _app.Services.GetRequiredService<NodeConnectionRegistry>();
 
+    /// <summary>显式驱动单轮调度，避免在测试中依赖后台节拍。</summary>
+    public SchedulerLoop Scheduler => _app.Services.GetRequiredService<SchedulerLoop>();
+
     /// <summary>手动建单后核对与定时调度共用的内存基准。</summary>
     public ChannelRuntimeCache Runtime => _app.Services.GetRequiredService<ChannelRuntimeCache>();
 

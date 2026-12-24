@@ -6,12 +6,14 @@ namespace KSpider.Process;
 /// <summary>按详情实际来源选择正文容器，避免依赖当前渠道配置或 crawler 实体。</summary>
 internal sealed record ArticleParser(string Host, string Code, int Version, string BodyPath)
 {
-    internal static readonly ArticleParser[] All =
-    [
-        new("www.stats.gov.cn", "stats.zxfb", 1, "//*[contains(concat(' ', normalize-space(@class), ' '), ' trs_editor_view ')]"),
-        new("finance.sina.com.cn", "sina.finance", 1, "//*[@id='artibody']"),
-        new("www.nbd.com.cn", "nbd.news", 1, "//*[contains(concat(' ', normalize-space(@class), ' '), ' g-articl-text ')]"),
-    ];
+    internal static readonly ArticleParser[] All = ArticleInputs.Parsers.Select(p =>
+        new ArticleParser(p.Host, p.Code, p.Version, p.Code switch
+        {
+            "stats.zxfb" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' trs_editor_view ')]",
+            "sina.finance" => "//*[@id='artibody']",
+            "nbd.news" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' g-articl-text ')]",
+            _ => throw new InvalidOperationException("文章解析器未登记正文路径"),
+        })).ToArray();
 
     private static readonly UTF8Encoding Utf8 = new(false, true);
 

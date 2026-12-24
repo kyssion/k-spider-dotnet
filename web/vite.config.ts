@@ -5,6 +5,22 @@ import tailwindcss from '@tailwindcss/vite'
 // 开发期 /api 代理到本地 k-spider-admin ( 5094 , 见 launchSettings ) ; 生产同源无需代理
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // 三个数据页面共用原文阅读器和加工查询，合并延迟块减少重复导入与压缩字典开销。
+  build: {
+    rollupOptions: {
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          if (
+            /\/src\/(pages\/(Articles|Operations|RawData)Page|features\/(operations\/|raw-data\/Reader))/.test(
+              id,
+            )
+          )
+            return 'data-pages'
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

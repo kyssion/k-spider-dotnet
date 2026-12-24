@@ -180,22 +180,7 @@ public sealed class AdminTaskService(
         }
 
         var channelId = ChannelIdOf(task);
-        var extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);
-        if (extra?.DispatchToken is not null)
-        {
-            try
-            {
-                await dispatcher.CancelAsync(
-                    task.NodeId,
-                    new CancelRequest(taskId, DispatchToken.From(extra.DispatchToken)),
-                    CancellationToken.None);
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                AdminLog.TaskCancelSendFailed(logger, taskId, task.NodeId);
-            }
-        }
-
+        await SendCancellationAsync(task);
         await NotifyTerminalAsync(task);
         AdminLog.TaskTransitionApplied(logger, taskId, channelId, "cancelled", reason);
         return new TaskTransitionResult(TaskTransitionOutcome.Applied, task);
@@ -282,7 +267,29 @@ public sealed class AdminTaskService(
         var channelId = ChannelIdOf(task);
         await NotifyTerminalAsync(task);
         AdminLog.ReconciliationAbandoned(logger, taskId, channelId, reason);
+        if (current is AdminTaskStatus.Pushing or AdminTaskStatus.Pushed or AdminTaskStatus.Running)
+        {
+            await SendCancellationAsync(task);
+        }
         return new TaskTransitionResult(TaskTransitionOutcome.Applied, task);
+    }
+
+    // 只在条件更新成功后通知旧代次，传输失败或历史令牌损坏不能撤销已提交的终态。
+    private async Task SendCancellationAsync(SysTaskRecord task)
+    {
+        try
+        {
+            var token = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson)?.DispatchToken;
+            if (!string.IsNullOrWhiteSpace(token) && !await dispatcher.CancelAsync(task.NodeId,
+                new CancelRequest(task.Id, DispatchToken.From(token)), CancellationToken.None))
+            {
+                AdminLog.TaskCancelSendFailed(logger, task.Id, task.NodeId);
+            }
+        }
+        catch (Exception)
+        {
+            AdminLog.TaskCancelSendFailed(logger, task.Id, task.NodeId);
+        }
     }
 
     /// <summary>

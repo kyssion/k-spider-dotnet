@@ -11,6 +11,7 @@ export interface Article {
   title: string | null
   sourceUrl: string
   status: 'success' | 'failed'
+  inputState: 'current' | 'pending' | 'unsupported'
   failCount: number
   lastError: string | null
   nextRetryAt: string | null
@@ -30,7 +31,13 @@ export interface ArticleFilters {
 export interface ArticleJob {
   id: number
   kind: 'incremental' | 'replay'
-  status: 'queued' | 'completed'
+  status: 'queued' | 'paused' | 'completed'
+  createdAt: string
+  skipped: number | null
+  storageFailures: number
+  storageDetailId: number | null
+  lastError: string | null
+  nextAttemptAt: string | null
   fromId: number | null
   toId: number | null
   lastId: number
@@ -44,6 +51,12 @@ export interface ChannelHealth {
   channelId: number
   name: string
   lastSourceAt: string | null
+  lastAttemptAt: string | null
+  lastSuccessAt: string | null
+  lastSuccessfulRoundAt: string | null
+  lastAddedAt: string | null
+  inactiveTaskId: number | null
+  abandonedTaskId: number | null
   retentionDays: number | null
   expiredSources: number
   affectedDetails: number
@@ -59,6 +72,11 @@ export interface Operations {
   lastCycleAt: string | null
   failedArticles: number
   queuedJobs: number
+  pausedJobs: number
+  retryingJobs: number
+  oldestQueuedAt: string | null
+  waitingArticles: number
+  unsupportedDetails: number
   channels: ChannelHealth[]
   alerts: string[]
 }
@@ -83,11 +101,30 @@ export function getArticle(id: number) {
   return apiRequest<Article>('/api/articles/' + id)
 }
 
-/** 读取增量和重放的最近记录。
- * @returns 作业列表。
+/** 作业过滤字段和页码同步写入地址栏，支持刷新后继续追踪。 */
+export interface JobFilters {
+  id: string
+  kind: string
+  status: string
+  page: number
+}
+
+/** 服务端先筛选再分页，避免增量记录挤出重放。
+ * @param filters 当前作业筛选条件。
+ * @returns 保留范围内的作业页。
  */
-export function listArticleJobs() {
-  return apiRequest<ArticleJob[]>('/api/article-jobs')
+export function listArticleJobs(filters: JobFilters) {
+  return apiRequest<PageResponse<ArticleJob>>(
+    '/api/article-jobs/history' + buildQuery({ ...filters, pageSize: 10 }),
+  )
+}
+
+/** 从已提交游标恢复暂停作业。
+ * @param id 原重放作业编号。
+ * @returns 恢复请求的完成信号。
+ */
+export function resumeArticleJob(id: number) {
+  return apiRequest<void>('/api/article-jobs/' + id + '/resume', { method: 'POST' })
 }
 
 /** 读取保留期影响和告警，不触发任何治理写操作。

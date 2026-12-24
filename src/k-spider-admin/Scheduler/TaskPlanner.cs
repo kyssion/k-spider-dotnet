@@ -29,7 +29,8 @@ public sealed class TaskPlanner(IOptions<SchedulerOptions> options)
         var detail = new TaskDetail(
             channel.Id,
             RoundTypes.List,
-            execution.Crawl?.BatchLimit ?? _options.DefaultBatchLimit, Execution: execution);
+            execution.Crawl?.BatchLimit ?? _options.DefaultBatchLimit, Execution: execution,
+            MaxRuntimeSeconds: _options.MaxRuntimeSeconds);
 
         return new TaskPlan(channel.Id, TaskTypes.ChannelRound, detail, channel.UpdateTime);
     }

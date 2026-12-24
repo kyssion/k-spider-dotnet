@@ -8,26 +8,29 @@ namespace KSpider.Admin.Repository.Postgres;
 /// <summary>控制台只查询文本结果并登记重放，文章写入仍由独立进程负责。</summary>
 internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factory) : PostgresRepositoryBase(factory)
 {
-    private const string Columns = """
+    private static readonly string Columns = $"""
         a.id,a.detail_id,d.source_id,d.channel_id,c.channel_name,a.title,a.source_url,a.status,
-        a.fail_count,a.last_error,a.next_retry_at,a.update_time
+        a.fail_count,a.last_error,a.next_retry_at,a.update_time,
+        CASE WHEN p.code IS NULL THEN 'unsupported' WHEN {ArticleInputs.Current} THEN 'current'
+            ELSE 'pending' END
         """;
 
-    private const string Tables = """
+    private static readonly string Tables = $"""
         FROM processed_article a JOIN data_detail d ON d.id=a.detail_id JOIN channel c ON c.id=d.channel_id
+        {ArticleInputs.Join}
         """;
 
     internal Task<PageResult<ArticleView>> ListAsync(int page, int size, long? channel, string? status, string? text,
         CancellationToken ct) => ExecuteAsync(async db =>
     {
         // strpos 保留百分号和下划线的字面含义，关键词不能改变 SQL 或意外匹配全部记录。
-        const string filter = Tables + " " + """
+        var filter = Tables + " " + """
             WHERE (@channel::bigint IS NULL OR d.channel_id=@channel)
               AND (@status::text IS NULL OR a.status=@status)
               AND (@keyword::text IS NULL OR strpos(lower(a.title),lower(@keyword))>0
                   OR strpos(lower(a.body),lower(@keyword))>0)
             """;
-        DataParameter[] Filters() => [Parameter("channel", channel), Parameter("status", status), Parameter("keyword", text)];
+        DataParameter[] Filters() => [.. ArticleInputs.Parameters(), Parameter("channel", channel), Parameter("status", status), Parameter("keyword", text)];
         var total = await db.ExecuteAsync<long>("SELECT count(*) " + filter, ct, Filters());
         var items = await db.QueryToListAsync(Read, "SELECT " + Columns + ", NULL::text " + filter +
             " ORDER BY a.update_time DESC,a.id DESC LIMIT @size OFFSET @skip", ct,
@@ -37,7 +40,7 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
 
     internal Task<ArticleView?> GetAsync(long id, CancellationToken ct) =>
         ExecuteAsync(async db => (await db.QueryToListAsync(Read,
-            "SELECT " + Columns + ",a.body " + Tables + " WHERE a.id=@id", ct, Parameter("id", id))).SingleOrDefault(), ct);
+            "SELECT " + Columns + ",a.body " + Tables + " WHERE a.id=@id", ct, [.. ArticleInputs.Parameters(), Parameter("id", id)])).SingleOrDefault(), ct);
 
     internal Task<long> EnqueueAsync(long fromId, long toId, CancellationToken ct) =>
         ExecuteAsync(async db => await db.ExecuteAsync<long>("""
@@ -45,15 +48,48 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
             RETURNING id
             """, ct, Parameter("start", fromId), Parameter("finish", toId)), ct);
 
+    private const string Jobs = """
+        SELECT id,kind,status,from_id,to_id,last_id,succeeded,failed,update_time,create_time,
+            skipped,storage_failures,last_error,next_attempt_at,storage_detail_id FROM sys_article_job
+        """;
+
+    private static ArticleJobView ReadJob(DbDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2),
+        r.IsDBNull(3) ? null : r.GetInt64(3), r.IsDBNull(4) ? null : r.GetInt64(4), r.GetInt64(5),
+        r.GetInt64(6), r.GetInt64(7), GetDateTime(r, 8), GetDateTime(r, 9), r.IsDBNull(10) ? null : r.GetInt64(10),
+        r.GetInt32(11), GetNullableString(r, 12), r.IsDBNull(13) ? null : GetDateTime(r, 13), r.IsDBNull(14) ? null : r.GetInt64(14));
+
+    /// <summary>兼容原有数组调用，控制台按编号跟踪使用独立的分页查询。</summary>
     internal Task<List<ArticleJobView>> JobsAsync(CancellationToken ct) => ExecuteAsync(db =>
-        db.QueryToListAsync(r => new ArticleJobView(r.GetInt64(0), r.GetString(1), r.GetString(2),
-            r.IsDBNull(3) ? null : r.GetInt64(3), r.IsDBNull(4) ? null : r.GetInt64(4), r.GetInt64(5),
-            r.GetInt64(6), r.GetInt64(7), GetDateTime(r, 8)), """
-            SELECT id,kind,status,from_id,to_id,last_id,succeeded,failed,update_time
-            FROM sys_article_job ORDER BY (status='queued') DESC, update_time DESC,id DESC LIMIT 100
-            """, ct), ct);
+        db.QueryToListAsync(ReadJob, Jobs + " ORDER BY (status='queued') DESC,update_time DESC,id DESC LIMIT 100", ct), ct);
+
+    /// <summary>先在所有保留记录中筛选，再按不可变编号排序，避免游标推进引起跨页移动。</summary>
+    internal Task<PageResult<ArticleJobView>> HistoryAsync(int page, int size, long? id, string? kind, string? status,
+        CancellationToken ct) => ExecuteAsync(async db =>
+    {
+        const string where = """
+            WHERE (@id::bigint IS NULL OR id=@id) AND (@kind::text IS NULL OR kind=@kind)
+                AND (@status::text IS NULL OR status=@status)
+            """;
+        DataParameter[] Filters() => [Parameter("id", id), Parameter("kind", kind), Parameter("status", status)];
+        var total = await db.ExecuteAsync<long>("SELECT count(*) FROM sys_article_job " + where, ct, Filters());
+        var items = await db.QueryToListAsync(ReadJob, Jobs + " " + where + " ORDER BY id DESC LIMIT @size OFFSET @skip",
+            ct, [.. Filters(), Parameter("size", size), Parameter("skip", (page - 1L) * size)]);
+        return new PageResult<ArticleJobView>(items, page, size, total);
+    }, ct);
+
+    /// <summary>只复位暂停状态，保留已提交的区间、游标和计数。并发恢复只有一个请求成功。</summary>
+    internal Task<int> ResumeAsync(long id, CancellationToken ct) => ExecuteAsync(async db =>
+        await db.ExecuteAsync<int>("""
+            WITH resumed AS (
+                UPDATE sys_article_job SET status='queued',storage_failures=0,last_error=NULL,storage_detail_id=NULL,storage_input_time=NULL,
+                    next_attempt_at=NULL,update_time=clock_timestamp()
+                WHERE id=@id AND kind='replay' AND status='paused' RETURNING id
+            )
+            SELECT CASE WHEN EXISTS(SELECT FROM resumed) THEN 1
+                WHEN EXISTS(SELECT FROM sys_article_job WHERE id=@id) THEN 0 ELSE -1 END
+            """, ct, Parameter("id", id)), ct);
 
     private static ArticleView Read(DbDataReader r) => new(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3),
         r.GetString(4), GetNullableString(r, 5), r.GetString(6), r.GetString(7), r.GetInt32(8),
-        GetNullableString(r, 9), r.IsDBNull(10) ? null : GetDateTime(r, 10), GetDateTime(r, 11), GetNullableString(r, 12));
+        GetNullableString(r, 9), r.IsDBNull(10) ? null : GetDateTime(r, 10), GetDateTime(r, 11), GetNullableString(r, 13), r.GetString(12));
 }

@@ -12,6 +12,9 @@ internal sealed record Dispatch(long Id, Guid Node, string Token);
 internal sealed record ChannelRound(Dispatch Dispatch, DateTime Created, long ChannelId, int Limit,
     string Source, string Detail, string Mode, CrawlRule? Crawl = null)
 {
+    /// <summary>从数据库读出的剩余执行窗口。无时限快照的存量任务由 admin 兜底。</summary>
+    internal TimeSpan? Remaining { get; init; }
+
     /// <summary>同一轮的所有条目共用任务窗口，重派不引入新的采样时间。</summary>
     internal string Key(string prefix, Uri address)
     {

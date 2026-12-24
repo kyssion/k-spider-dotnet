@@ -6,7 +6,7 @@ namespace KSpider.Admin.Reconciliation;
 public interface IReconciliationService
 {
     /// <summary>
-    ///     扫描并处理超过无活动超时的非终态任务。
+    ///     扫描并处理无活动超时或整轮到期的非终态任务。
     /// </summary>
     /// <param name="cancellationToken">取消令牌。</param>
     Task ReconcileStaleTasksAsync(CancellationToken cancellationToken);

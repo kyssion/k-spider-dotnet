@@ -5,6 +5,8 @@ import {
   getOperations,
   listArticleJobs,
   replayArticles,
+  resumeArticleJob,
+  type JobFilters,
   type ArticleFilters,
 } from '../../api/endpoints/operations'
 import { queryKeys } from '../../lib/query-keys'
@@ -32,23 +34,34 @@ export function useOperations() {
 }
 
 /** 作业执行时间不确定，展示最新已提交批次。 */
-export function useArticleJobs() {
+export function useArticleJobs(filters: JobFilters) {
   return useQuery({
-    queryKey: queryKeys.articles.jobs,
-    queryFn: listArticleJobs,
+    queryKey: queryKeys.articles.history(filters),
+    queryFn: () => listArticleJobs(filters),
     refetchInterval: 10000,
   })
 }
 
 /** 禁止自动重发写请求，提交成功后只刷新作业与监控。 */
-export function useReplay() {
+function useJobMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: replayArticles,
+    mutationFn,
+    retry: false,
     onSuccess: () =>
       Promise.all([
         client.invalidateQueries({ queryKey: queryKeys.articles.jobs }),
         client.invalidateQueries({ queryKey: queryKeys.operations }),
       ]),
   })
+}
+
+/** 新建范围重放，保留返回的作业编号。 */
+export function useReplay() {
+  return useJobMutation(replayArticles)
+}
+
+/** 恢复原作业，冲突时提示重新核对。 */
+export function useResumeJob() {
+  return useJobMutation(resumeArticleJob)
 }

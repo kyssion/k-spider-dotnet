@@ -1,11 +1,15 @@
 import { useState } from 'react'
+import { Input } from '../components/ui/Input'
+import { Select } from '../components/ui/Select'
+import { Dialog } from '../components/ui/Dialog'
+import type { ArticleJob } from '../api/endpoints/operations'
 import { Pagination } from '../components/data/Pagination'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useOperations, useArticleJobs } from '../features/operations/queries'
+import { useOperations, useArticleJobs, useResumeJob } from '../features/operations/queries'
 import { ReplayPanel } from '../features/operations/ReplayPanel'
 import { PageHeader } from '../components/layout/PageHeader'
 import { DataTable, TableTime, TableToolbar } from '../components/data/DataTable'
-import { RefreshButton } from '../components/ui/Button'
+import { Button, RefreshButton } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { LoadingState } from '../components/feedback/LoadingState'
@@ -14,14 +18,20 @@ import { ErrorState } from '../components/feedback/ErrorState'
 /** 监控与作业独立刷新，单侧异常仍可使用另一侧排查。 */
 export default function OperationsPage() {
   const query = useOperations()
-  const jobs = useArticleJobs()
-  const [params] = useSearchParams()
-  // 周期作业频繁刷新，限制每页行数，保留期预览始终可达。
-  const [jobPage, setJobPage] = useState(1)
-  const pageSize = 10
-  const total = jobs.data?.length ?? 0
-  const page = Math.min(jobPage, Math.max(1, Math.ceil(total / pageSize)))
+  const [params, setParams] = useSearchParams()
   const initial = params.get('detail') ?? ''
+  const filters = {
+    id: params.get('id') ?? '',
+    kind: params.get('kind') ?? '',
+    status: params.get('status') ?? '',
+    page: Number(params.get('page') || 1),
+  }
+  const jobs = useArticleJobs(filters)
+  const resume = useResumeJob()
+  const [selected, setSelected] = useState<ArticleJob>()
+  // 保留原文预填编号，筛选不清空提交结果。切换条件时从第一页开始。
+  const filter = (values: Record<string, string>) =>
+    setParams(initial ? { ...values, detail: initial } : values)
   const data = query.data
   return (
     <div className="space-y-4 xl:space-y-5">
@@ -52,9 +62,13 @@ export default function OperationsPage() {
           <section aria-label="运行指标" className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:gap-5">
             {[
               ['在线采集节点', data.onlineNodes],
-              ['加工待办', data.pending ?? '—'],
+              ['上轮可执行待办', data.pending ?? '—'],
               ['失败文章', data.failedArticles],
               ['待处理重放', data.queuedJobs],
+              ['重放等待重试', data.retryingJobs],
+              ['暂停重放', data.pausedJobs],
+              ['当前待加工原文', data.waitingArticles],
+              ['不支持的原文', data.unsupportedDetails],
             ].map(([name, value]) => (
               <Card key={name} className="p-4">
                 <p className="text-sm text-muted-foreground">{name}</p>
@@ -75,12 +89,24 @@ export default function OperationsPage() {
                 {data.lastCycleAt ? <TableTime value={data.lastCycleAt} absolute /> : '尚无记录'}
               </span>
             </div>
+            {data.oldestQueuedAt && (
+              <p className="p-4 text-sm">
+                最早排队 <TableTime value={data.oldestQueuedAt} absolute />
+              </p>
+            )}
             {data.alerts.length > 0 && (
               <ul className="space-y-2 p-4 text-sm">
                 {data.alerts.map((alert) => (
                   <li key={alert}>{alert}</li>
                 ))}
               </ul>
+            )}
+            {data.pausedJobs > 0 && (
+              <div className="p-4">
+                <Link className="panel-link" to="/operations?kind=replay&status=paused">
+                  查看暂停作业
+                </Link>
+              </div>
             )}
             {data.failedArticles > 0 && (
               <div className="p-4">
@@ -92,18 +118,50 @@ export default function OperationsPage() {
           </Card>
         </>
       )}
-      <ReplayPanel key={initial} initial={initial} />
+      <ReplayPanel key={initial} initial={initial} onQueued={(id) => filter({ id: String(id) })} />
       <Card>
-        <TableToolbar icon="clock" label="加工作业" total={jobs.data?.length} />
+        <TableToolbar icon="clock" label="加工作业" total={jobs.data?.total} />
+        <form
+          key={params.toString()}
+          className="flex flex-wrap items-end gap-3 border-b p-4"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const fields = new FormData(e.currentTarget)
+            filter(
+              Object.fromEntries(
+                ['id', 'kind', 'status']
+                  .map((k) => [k, String(fields.get(k))])
+                  .filter(([, v]) => v),
+              ),
+            )
+          }}
+        >
+          <Input name="id" label="作业编号" type="number" min={1} defaultValue={filters.id} />
+          <Select name="kind" label="作业类型" defaultValue={filters.kind}>
+            <option value="">全部类型</option>
+            <option value="replay">重放</option>
+            <option value="incremental">增量</option>
+          </Select>
+          <Select name="status" label="作业状态" defaultValue={filters.status}>
+            <option value="">全部状态</option>
+            <option value="queued">排队</option>
+            <option value="paused">暂停</option>
+            <option value="completed">完成</option>
+          </Select>
+          <Button type="submit">筛选作业</Button>
+          <Button variant="outline" type="reset" onClick={() => filter({})}>
+            重置
+          </Button>
+        </form>
         {jobs.isError ? (
           <ErrorState message={jobs.error.message} onRetry={() => void jobs.refetch()} />
         ) : (
           <DataTable
             ariaLabel="加工作业"
-            rows={jobs.data?.slice((page - 1) * pageSize, page * pageSize) ?? []}
+            rows={jobs.data?.items ?? []}
             loading={jobs.isPending}
             rowKey={(job) => job.id}
-            emptyTitle="尚无加工作业"
+            emptyTitle="没有匹配的作业"
             columns={[
               {
                 key: 'job',
@@ -119,19 +177,54 @@ export default function OperationsPage() {
                 header: '状态',
                 slot: 'status',
                 render: (job) =>
-                  job.status === 'queued' ? (
-                    <Badge tone="running">等待处理</Badge>
+                  job.status === 'paused' ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        resume.reset()
+                        setSelected(job)
+                      }}
+                    >
+                      恢复暂停作业
+                    </Button>
+                  ) : job.status === 'queued' ? (
+                    <Badge tone="running">{job.nextAttemptAt ? '等待重试' : '等待处理'}</Badge>
                   ) : (
-                    <Badge tone={job.failed ? 'warning' : 'success'}>
-                      {job.failed ? '完成含失败' : '已完成'}
+                    <Badge tone={job.failed || job.skipped ? 'warning' : 'success'}>
+                      {job.failed
+                        ? '完成含失败'
+                        : job.kind === 'replay' && !job.succeeded && job.skipped === 0
+                          ? '区间无记录'
+                          : job.skipped
+                            ? '完成含跳过'
+                            : '已完成'}
                     </Badge>
                   ),
               },
               { key: 'cursor', header: '最后详情', render: (job) => job.lastId || '—' },
               {
                 key: 'counts',
-                header: '成功 / 失败',
-                render: (job) => job.succeeded + ' / ' + job.failed,
+                header: '成功 / 失败 / 跳过',
+                render: (job) => job.succeeded + ' / ' + job.failed + ' / ' + (job.skipped ?? '—'),
+              },
+              {
+                key: 'error',
+                header: '存储故障',
+                render: (job) =>
+                  job.lastError ? (
+                    <div>
+                      {job.lastError} × {job.storageFailures}
+                      {job.storageDetailId && <p>详情 #{job.storageDetailId}</p>}
+                      {job.nextAttemptAt && (
+                        <p>
+                          下次重试 <TableTime value={job.nextAttemptAt} absolute />
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    '—'
+                  ),
               },
               {
                 key: 'time',
@@ -142,10 +235,42 @@ export default function OperationsPage() {
             ]}
           />
         )}
-        {!jobs.isError && total > pageSize && (
-          <Pagination page={page} pageSize={pageSize} total={total} onPageChange={setJobPage} />
-        )}
+        {!jobs.isError &&
+          jobs.data &&
+          (jobs.data.total > jobs.data.pageSize || filters.page > 1) && (
+            <Pagination
+              {...jobs.data}
+              onPageChange={(page) => {
+                params.set('page', String(page))
+                setParams(params)
+              }}
+            />
+          )}
       </Card>
+      {selected && (
+        <Dialog
+          open
+          title="恢复重放"
+          busy={resume.isPending}
+          onClose={() => setSelected(undefined)}
+          footer={
+            <Button
+              loading={resume.isPending}
+              onClick={() =>
+                resume.mutate(selected.id, { onSuccess: () => setSelected(undefined) })
+              }
+            >
+              确认恢复
+            </Button>
+          }
+        >
+          <p>
+            请先排除存储故障。作业 #{selected.id} 将从详情 #
+            {Math.max(selected.fromId ?? 1, selected.lastId + 1)} 继续。
+          </p>
+          {resume.error && <p role="alert">{resume.error.message}</p>}
+        </Dialog>
+      )}
       {data && !query.isError && (
         <Card>
           <TableToolbar icon="layers" label="渠道新鲜度与保留期预览" />
@@ -163,17 +288,36 @@ export default function OperationsPage() {
                 header: '渠道',
                 slot: 'title',
                 render: (c) => (
-                  <Link to={'/channels/' + c.channelId} className="panel-link">
-                    {c.name} #{c.channelId}
-                  </Link>
+                  <div>
+                    <Link to={'/channels/' + c.channelId} className="panel-link">
+                      {c.name} #{c.channelId}
+                    </Link>
+                    {c.stale && <Badge tone="warning">已过期</Badge>}
+                  </div>
                 ),
               },
               {
-                key: 'time',
-                header: '最近资源更新',
-                slot: 'time',
-                render: (c) => (c.lastSourceAt ? <TableTime value={c.lastSourceAt} /> : '暂无资源'),
+                key: 'review',
+                header: '任务复核',
+                render: (c) => {
+                  const id = c.inactiveTaskId ?? c.abandonedTaskId
+                  return id ? (
+                    <Link className="panel-link" to={'/tasks?task=' + id}>
+                      {c.inactiveTaskId ? '无进展' : '已放弃'} #{id}
+                    </Link>
+                  ) : (
+                    '—'
+                  )
+                },
               },
+              ...(
+                ['lastAttemptAt', 'lastSuccessfulRoundAt', 'lastSuccessAt', 'lastAddedAt'] as const
+              ).map((key, i) => ({
+                key,
+                header: ['最近尝试', '最近成功轮次', '最近成功详情', '最近新增详情'][i],
+                render: (c: (typeof data.channels)[number]) =>
+                  c[key] ? <TableTime value={c[key]} /> : '—',
+              })),
               {
                 key: 'days',
                 header: '保留期',

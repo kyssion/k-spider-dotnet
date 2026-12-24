@@ -1,7 +1,7 @@
 # 日常开发流程
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-24
 本文范围：常用命令、端口、脚本行为、脚本选型、进程收尾、提交与推送、环境排错。首次环境准备见
 [getting-started.md](getting-started.md)。
 
@@ -45,9 +45,9 @@
 | v2 全部数据库联调 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test k-spider-dotnet.sln -c Release --filter "TestCategory=Live"` |
 | crawler 离线测试 | `dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory!=Live"` |
 | crawler 目录与抓取 PostgreSQL 联调 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory=Live"` |
-| 初始化业务表 | `psql -d k_spider -f db/001_business_tables.sql` |
-| 初始化系统设施表 | `psql -d k_spider -f db/002_sys_tables.sql` |
-| 初始化认证表（预留，用户系统待定） | `psql -d k_spider -f db/003_auth_tables.sql` |
+| 初始化业务表 | `psql -X -v ON_ERROR_STOP=1 -1 -d k_spider -f db/001_business_tables.sql` |
+| 初始化系统设施表 | `psql -X -v ON_ERROR_STOP=1 -1 -d k_spider -f db/002_sys_tables.sql` |
+| 初始化认证表（预留，用户系统待定） | `psql -X -v ON_ERROR_STOP=1 -1 -d k_spider -f db/003_auth_tables.sql` |
 
 ## 端口
 
@@ -104,7 +104,7 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 
 在 `/etc/k-spider/` 按角色准备 `admin.env`、`crawler.env`、`process.env`，root 持有且权限 0600。每行写一个 `键=值`，不加 export。三者的 `K_SPIDER__Database__ConnectionString` 必须指向同一目标库。远程节点另见本文「远程节点接入」。证书放在服务可读的受控路径。按 [admin.md](../10-architecture/admin.md)「配置」核对加工超时和巡检频率。
 
-升级前暂停管理写入并排空重放。已有服务先执行下方停机命令，首次安装跳过停机。备份并按 [getting-started.md](getting-started.md)「初始化数据库」顺序应用目标版本的业务和系统基线。以下操作串行执行，遇错停止。
+升级前暂停管理写入并排空重放，包括排障后恢复暂停的作业。已有服务先执行下方停机命令，首次安装跳过停机。备份并按 [getting-started.md](getting-started.md)「初始化数据库」顺序应用目标版本的业务和系统基线。以下操作串行执行，遇错停止。
 
 ```bash
 set -e

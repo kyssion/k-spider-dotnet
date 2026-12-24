@@ -7,7 +7,13 @@ import { Input } from '../../components/ui/Input'
 import { Dialog } from '../../components/ui/Dialog'
 
 /** 地址携带的详情号仅用于预填，写操作始终需要用户再次核对区间。 */
-export function ReplayPanel({ initial }: { initial: string }) {
+export function ReplayPanel({
+  initial,
+  onQueued,
+}: {
+  initial: string
+  onQueued: (id: number) => void
+}) {
   const replay = useReplay()
   const [range, setRange] = useState<{ fromId: number; toId: number }>()
   const [error, setError] = useState('')
@@ -80,7 +86,14 @@ export function ReplayPanel({ initial }: { initial: string }) {
               </Button>
               <Button
                 loading={replay.isPending}
-                onClick={() => replay.mutate(range, { onSuccess: () => setRange(undefined) })}
+                onClick={() =>
+                  replay.mutate(range, {
+                    onSuccess: ({ id }) => {
+                      setRange(undefined)
+                      onQueued(id)
+                    },
+                  })
+                }
               >
                 确认重放
               </Button>
