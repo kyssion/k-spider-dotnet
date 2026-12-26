@@ -40,7 +40,15 @@ internal sealed partial class RoundRepository(string connectionString)
     /// <summary>下行流可能先于 admin 的 pushed 更新到达。只对同一代的 pushing 短暂等待。</summary>
     internal async Task<bool> ClaimAsync(Dispatch task, CancellationToken ct)
     {
-        const string claim = "UPDATE sys_task SET status='running',extra=extra-'completed_pages'-'failed_page'-'list_complete'-'list_stop_reason',update_time=now() WHERE " + Owner + " AND status='pushed'";
+        // 格隆汇重派接续已提交的页，其他列表仍从头开始。仅保留与原任务断点一致的进度。
+        const string claim = """
+            UPDATE sys_task SET status='running',extra=CASE
+                WHEN extra ? 'live_cursor' AND task_detail->'execution'->>'source_adapter'='glh.live.list'
+                THEN (extra-'failed_page'-'list_stop_reason') || CASE WHEN extra->>'live_cursor'='0'
+                    THEN '{"list_complete":true,"list_stop_reason":"completed"}'::jsonb ELSE '{}'::jsonb END
+                ELSE extra-'completed_pages'-'failed_page'-'list_complete'-'list_stop_reason' END,
+                update_time=now() WHERE
+            """ + " " + Owner + " AND status='pushed'";
         const string state = "SELECT status FROM sys_task WHERE " + Owner;
         for (var attempt = 0; attempt < 50; attempt++)
         {
@@ -68,7 +76,8 @@ internal sealed partial class RoundRepository(string connectionString)
             SELECT t.create_time,c.id,(t.task_detail->>'batch_limit')::int,
                    c.source_adapter,c.detail_adapter,c.write_mode,(t.task_detail->'execution')::text,
                    CASE WHEN t.task_detail->>'max_runtime_seconds' IS NOT NULL THEN
-                       t.create_time + make_interval(secs=>(t.task_detail->>'max_runtime_seconds')::int) - clock_timestamp() END
+                       t.create_time + make_interval(secs=>(t.task_detail->>'max_runtime_seconds')::int) - clock_timestamp() END,
+                   t.extra->>'live_cursor'
             FROM sys_task t JOIN channel c ON c.id=(t.task_detail->>'channel_id')::bigint
             WHERE t.id=@id AND t.node_id=@node AND t.extra->>'dispatch_token'=@token
               AND t.status='running' AND t.task_type='channel_round'
@@ -80,8 +89,8 @@ internal sealed partial class RoundRepository(string connectionString)
             {
                 Remaining = reader.IsDBNull(7) ? null : reader.GetFieldValue<TimeSpan>(7),
             },
-                Snapshot: reader.IsDBNull(6) ? null : reader.GetString(6)), sql, ct, Identity(task)), ct);
-        var (round, snapshot) = rows.SingleOrDefault();
+                Snapshot: reader.IsDBNull(6) ? null : reader.GetString(6), Cursor: reader.IsDBNull(8) ? null : reader.GetString(8)), sql, ct, Identity(task)), ct);
+        var (round, snapshot, cursor) = rows.SingleOrDefault();
         if (round is not { Limit: > 0 })
         {
             throw new InvalidOperationException("任务或渠道当前不可执行");
@@ -97,6 +106,14 @@ internal sealed partial class RoundRepository(string connectionString)
         if (execution.Crawl?.BatchLimit is { } limit && limit != round.Limit)
         {
             throw new InvalidOperationException("任务上限与规则不一致");
+        }
+        if (execution.SourceAdapter == "glh.live.list" && cursor is not null)
+        {
+            if (!long.TryParse(cursor, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value))
+            {
+                throw new InvalidOperationException("快讯断点无效");
+            }
+            round = round with { LiveCursor = value };
         }
         return round with
         {

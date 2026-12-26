@@ -14,6 +14,9 @@ internal abstract class RuleParser : ICrawlerParser
     internal abstract Uri Resolve(byte[] item, CrawlRule rule);
     internal abstract void Validate(byte[] raw, string path);
 
+    // 只为需要核对响应身份的来源传入地址，旧解析器保持原有路径检查。
+    internal virtual void ValidateAt(byte[] raw, string path, Uri address) => Validate(raw, path);
+
     protected virtual Uri? Normalize(Uri address) => address.Fragment.Length == 0
         ? address : new Uri(address.GetLeftPart(UriPartial.Query));
 

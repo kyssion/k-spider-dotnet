@@ -11,6 +11,8 @@
         <PackageReference Include="linq2db" />
         <PackageReference Include="Npgsql" />
         <Compile Include="../ArticleInputs.cs" Link="ArticleInputs.cs" />
+        <Compile Include="../InlineFlash.cs" Link="InlineFlash.cs" />
+        <Compile Include="../JsonArticle.cs" Link="JsonArticle.cs" />
         <InternalsVisibleTo Include="k-spider-process-tests" />
     </ItemGroup>
 </Project>

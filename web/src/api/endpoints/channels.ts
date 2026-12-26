@@ -81,7 +81,7 @@ export type ConfigurationWrite =
   | {
       resource: 'channels'
       id?: number
-      input: Omit<ChannelView, 'id' | 'createTime' | 'updateTime'>
+      input: Omit<ChannelView, 'id' | 'createTime' | 'updateTime'> & { expectedUpdateTime?: string }
     }
   | { resource: 'channels' | 'channel-categories'; id: number; remove: true; input?: never }
 
@@ -112,6 +112,8 @@ export interface AdapterCatalog {
   onlineCount: number
   reportedCount: number
   items: AdapterItem[]
+  /** 注册即进入负载列表，缺少能力声明时仍可排查该节点任务。 */
+  nodeLoads?: Array<{ nodeId: string; runningTasks: number; maxInFlight: number; lastSeen: string }>
   executionNodes?: Array<{ nodeId: string; executionVersion: number; allowedHosts: string[] }>
 }
 

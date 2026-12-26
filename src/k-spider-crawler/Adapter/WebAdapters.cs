@@ -31,3 +31,43 @@ internal sealed class HtmlDetail : IDetailAdapter;
 [CrawlerAdapter(Code = "web.json.detail", Type = AdapterType.Detail, Name = "通用 JSON 详情",
     ParserCode = JsonRuleParser.Code, ParameterHelp = "填写非空内容路径，例如 $.data.content。")]
 internal sealed class JsonDetail : IDetailAdapter;
+
+/// <summary>两段各自声明能力，避免任一通用 JSON 节点接到未实现的身份校验。</summary>
+[CrawlerAdapter(Code = "wscn.article.list", Type = AdapterType.Source, Name = "华尔街见闻 · 免费文章列表",
+    ParserCode = JsonArticle.Wscn, ParameterHelp = "限免费文章预设，按稿号去重。")]
+internal sealed class WscnList : ISourceAdapter;
+
+/// <summary>回填时仍核对公开状态和申请的稿号。</summary>
+[CrawlerAdapter(Code = "wscn.article.detail", Type = AdapterType.Detail, Name = "华尔街见闻 · 免费文章详情",
+    ParserCode = JsonArticle.Wscn)]
+internal sealed class WscnDetail : IDetailAdapter;
+
+/// <summary>财经导读只从列表取稿号，详情主机独立授权。</summary>
+[CrawlerAdapter(Code = "eastmoney.news.list", Type = AdapterType.Source, Name = "东方财富 · 财经导读列表",
+    ParserCode = JsonArticle.Eastmoney, ParameterHelp = "限财经导读栏目，节点须同时允许列表与正文接口。")]
+internal sealed class EastmoneyList : ISourceAdapter;
+
+/// <summary>详情使用独立的 JSON 接口响应判据。</summary>
+[CrawlerAdapter(Code = "eastmoney.news.detail", Type = AdapterType.Detail, Name = "东方财富 · 财经导读详情",
+    ParserCode = JsonArticle.Eastmoney)]
+internal sealed class EastmoneyDetail : IDetailAdapter;
+
+/// <summary>格隆汇快讯列表使用同页原文，仅已实现整页写入的节点声明该能力。</summary>
+[CrawlerAdapter(Code = "glh.live.list", Type = AdapterType.Source, Name = "格隆汇 · 快讯列表",
+    ParserCode = InlineFlash.Glh, ParameterHelp = "快讯预设仅支持跳过重复，列表已含全文，无需请求详情。")]
+internal sealed class GlhLiveList : ISourceAdapter;
+
+/// <summary>格隆汇快讯原文使用同页原文，仅已实现整页写入的节点声明该能力。</summary>
+[CrawlerAdapter(Code = "glh.live.detail", Type = AdapterType.Detail, Name = "格隆汇 · 快讯原文",
+    ParserCode = InlineFlash.Glh, ParameterHelp = "快讯预设仅支持跳过重复，列表已含全文，无需请求详情。")]
+internal sealed class GlhLiveDetail : IDetailAdapter;
+
+/// <summary>同花顺快讯列表使用同页原文，仅已实现整页写入的节点声明该能力。</summary>
+[CrawlerAdapter(Code = "ths.flash.list", Type = AdapterType.Source, Name = "同花顺 · 快讯列表",
+    ParserCode = InlineFlash.Ths, ParameterHelp = "快讯预设仅支持跳过重复，列表已含全文，无需请求详情。")]
+internal sealed class ThsFlashList : ISourceAdapter;
+
+/// <summary>同花顺快讯原文使用同页原文，仅已实现整页写入的节点声明该能力。</summary>
+[CrawlerAdapter(Code = "ths.flash.detail", Type = AdapterType.Detail, Name = "同花顺 · 快讯原文",
+    ParserCode = InlineFlash.Ths, ParameterHelp = "快讯预设仅支持跳过重复，列表已含全文，无需请求详情。")]
+internal sealed class ThsFlashDetail : IDetailAdapter;

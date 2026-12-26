@@ -10,9 +10,11 @@
         <PackageReference Include="MSTest.TestAdapter" />
         <PackageReference Include="MSTest.TestFramework" />
         <ProjectReference Include="../../src/k-spider-process/k-spider-process.csproj" />
+        <None Include="../../src/k-spider-test/TestData/wscn_article_detail.json;../../src/k-spider-test/TestData/wscn_article_detail_paid.json;../../src/k-spider-test/TestData/df_article_real.json"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/csrc_policy_detail.html;../../src/k-spider-test/TestData/ths_article_detail.html"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="../../src/k-spider-test/TestData/stats_policy_detail.html;../../src/k-spider-test/TestData/sina_article_detail.html;../../src/k-spider-test/TestData/nbd_article_detail.html;../../db/001_business_tables.sql;../../db/002_sys_tables.sql"
+        <None Include="../../src/k-spider-test/TestData/stats_policy_detail.html;../../src/k-spider-test/TestData/sina_article_detail.html;../../src/k-spider-test/TestData/sina_article_detail_rich.html;../../src/k-spider-test/TestData/nbd_article_detail.html;../../db/001_business_tables.sql;../../db/002_sys_tables.sql"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

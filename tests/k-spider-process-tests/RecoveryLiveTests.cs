@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text;
 using HtmlAgilityPack;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -7,6 +8,46 @@ namespace KSpider.Process.Tests;
 
 public sealed partial class ArticleTests
 {
+    /// <summary>锁定优化前版本 2 的完整标题、段落换行和正文。摘要分隔符使用解析器已拒绝的空字符。</summary>
+    [TestMethod]
+    [DataRow("stats.zxfb", "stats_policy", "CA064589DC398AED42F827A412CFCB18C8E21D7621EC3A0E867A4CAD1987F711")]
+    [DataRow("csrc.news", "csrc_policy", "BA0000F9E2693E5434B47CEC6FD078E83596905753A6224B7120B3E8C3215E0E")]
+    [DataRow("ths.today", "ths_article", "3E46FBFE7679016A27F6F262464683151BB579750D772B421CC3F604F2753FD8")]
+    [DataRow("nbd.news", "nbd_article", "DFC537F8BBEF24BE9186BB2D830C641C2D4D6194F11F7DE636F791D81BE043D8")]
+    [DataRow("sina.finance", "sina_article", "D1C54484B0A21126FDEAF1C9F67FD6C5CE5E8A552E689740FFF7A3AF1FF8DD0C")]
+    public void ArticleTextMatchesVersionTwo(string code, string name, string digest)
+    {
+        // 保留新浪旧版全文摘要，明确锁定升级前的对照结果。
+        var parser = ArticleParser.All.Single(p => p.Code == code);
+        var result = (code == "sina.finance" ? parser with { Version = 2 } : parser).Parse(Fixture(name));
+        Assert.IsNotNull(result);
+        var bytes = Encoding.UTF8.GetBytes(result.Value.Title + '\0' + result.Value.Body);
+        Assert.AreEqual(digest, Convert.ToHexString(SHA256.HashData(bytes)));
+    }
+
+    /// <summary>用同篇长文派生连续隐藏节点、实体编码和大量不同样式。跨越复用上限后仍按原声明优先级判定。</summary>
+    [TestMethod]
+    public void HiddenSiblingsAndRepeatedStylesKeepOrder()
+    {
+        var parser = ArticleParser.All.Single(p => p.Code == "stats.zxfb");
+        var doc = new HtmlDocument();
+        doc.LoadHtml(Encoding.UTF8.GetString(Fixture("stats_policy")));
+        var body = doc.DocumentNode.SelectSingleNode(parser.BodyPath);
+        var markup = new StringBuilder("<p>起点&amp;正文</p>");
+        for (var i = 0; i < 300; i++)
+        {
+            markup.Append(System.FormattableString.Invariant(
+                $"<div style='margin:{i}px;display:no&#110;e!important;display:block'><span hidden>内部</span>忽略</div>"));
+        }
+        markup.Append("<span hidden>忽略</span><template>忽略</template><span style='visibility:collapse'>忽略</span>");
+        markup.Append("<p style='display:none;DISPLAY:block'>末尾</p>");
+        body.InnerHtml = markup.ToString();
+        var content = Encoding.UTF8.GetBytes(doc.DocumentNode.OuterHtml);
+        var result = parser.Parse(content);
+        Assert.IsNotNull(result);
+        Assert.AreEqual("起点&正文\n末尾", result.Value.Body);
+    }
+
     /// <summary>仅锁文章结果，详情仍可领取。空闲名额给新输入，持锁者不计错且释放后可重试。</summary>
     [TestMethod]
     [TestCategory("Live")]
@@ -97,6 +138,6 @@ public sealed partial class ArticleTests
             candidate.ParentNode.SetAttributeValue("style", "display:none");
         }
         Assert.IsNull(parser.Parse(Html()));
-        Assert.AreEqual(2, parser.Version);
+        Assert.AreEqual(code == "sina.finance" ? 3 : 2, parser.Version);
     }
 }

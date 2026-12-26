@@ -52,5 +52,59 @@
             "detail_path": "div.news-content-parsed",
             "batch_limit": 1
         }
+    },
+    "wscn": {
+        "name": "华尔街见闻免费文章",
+        "source": "wscn.article.list",
+        "detail": "wscn.article.detail",
+        "rule": {
+            "list_url": "https://api-one-wscn.awtmt.com/apiv1/content/articles?limit=30",
+            "item_path": "$.data.items",
+            "link_path": "id",
+            "detail_host": "api-one-wscn.awtmt.com",
+            "detail_path": "$.data.content",
+            "batch_limit": 1
+        }
+    },
+    "eastmoney": {
+        "name": "东方财富财经导读",
+        "source": "eastmoney.news.list",
+        "detail": "eastmoney.news.detail",
+        "rule": {
+            "list_url": "https://np-listapi.eastmoney.com/comm/web/getNewsByColumns?client=web&biz=web_news_col&column=344&order=2&page_index=1&page_size=20&req_trace=1&fields=code,showTime,title,mediaName,summary,image,url,uniqueUrl,Np_dst",
+            "item_path": "$.data.list",
+            "link_path": "code",
+            "detail_host": "newsinfo.eastmoney.com",
+            "detail_path": "$.data.Art_Content",
+            "batch_limit": 1
+        }
+    },
+    "glh": {
+        "name": "格隆汇快讯",
+        "source": "glh.live.list",
+        "detail": "glh.live.detail",
+        "rule": {
+            "list_url": "https://www.gelonghui.com/api/live-channels/all/lives/v4?category=all&liveId=&limit=15",
+            "page_url": "https://www.gelonghui.com/api/live-channels/all/lives/v4?category=all&liveId={page}&limit=15",
+            "max_pages": 2,
+            "item_path": "$.result",
+            "link_path": "route",
+            "detail_path": "content",
+            "batch_limit": 30
+        }
+    },
+    "thsFlash": {
+        "name": "同花顺快讯",
+        "source": "ths.flash.list",
+        "detail": "ths.flash.detail",
+        "rule": {
+            "list_url": "https://news.10jqka.com.cn/tapp/news/push/stock/?page=1&pagesize=50&track=website&tag=",
+            "page_url": "https://news.10jqka.com.cn/tapp/news/push/stock/?page={page}&pagesize=50&track=website&tag=",
+            "max_pages": 2,
+            "item_path": "$.data.list",
+            "link_path": "url",
+            "detail_path": "digest",
+            "batch_limit": 100
+        }
     }
 }

@@ -174,7 +174,9 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     {
         try
         {
-            return await repository.SaveListAsync(round, prefix, items, ct, discovered, progress);
+            return progress.Inline
+                ? await repository.SaveFlashAsync(round, items, discovered, progress, ct)
+                : await repository.SaveListAsync(round, prefix, items, ct, discovered, progress);
         }
         catch (KDbException ex) when (!ct.IsCancellationRequested)
         {
@@ -183,11 +185,60 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
     }
 
+    /// <summary>一页快讯在主机许可内校验，在许可外原子落库。前页提交后才能请求下一页。</summary>
+    private async Task DiscoverFlashAsync(ChannelRound round, CrawlRule rule, FlashParser parser, CancellationToken ct)
+    {
+        var cursor = round.LiveCursor;
+        if (cursor == 0)
+        {
+            return;
+        }
+        var seen = new HashSet<Uri>();
+        for (var page = cursor is null ? 1 : 2; page <= rule.MaxPages; page++)
+        {
+            var address = parser.Page(rule, page, cursor);
+            var parsing = false;
+            List<Listing> rows = [];
+            long? next = null;
+            try
+            {
+                await gateway.GetAsync(address, ct, rule, repository, raw =>
+                {
+                    parsing = true;
+                    (rows, next) = parser.ReadPage(raw, address, cursor);
+                    if (page == 1 && rows.Count == 0)
+                    {
+                        throw new InvalidDataException("快讯首页没有有效记录");
+                    }
+                }, round.Dispatch);
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+            {
+                await repository.RecordFailedPageAsync(round.Dispatch, page, ct, parsing ? "parse_error" : "read_error");
+                throw;
+            }
+            var complete = next is null || page == rule.MaxPages;
+            var entries = rows.Where(row => seen.Add(row.Address)).ToList();
+            await CommitPageAsync(round, "web", entries, rows.Count, new PageProgress(page, round.Limit, false,
+                complete, parser.UsesCursor ? complete ? 0 : next : null, Inline: true), ct);
+            if (complete)
+            {
+                break;
+            }
+            cursor = next;
+        }
+    }
+
     /// <summary>追新逐页提交，去重和预算覆盖整个派发。覆盖与追加保持原来的整批窗口。</summary>
     private async Task DiscoverAsync(ChannelRound round, CrawlRule rule, CancellationToken ct)
     {
         var parser = bindings.Rules(round.Source);
         bindings.Rules(round.Detail);
+        if (parser is FlashParser flash)
+        {
+            await DiscoverFlashAsync(round, rule, flash, ct);
+            return;
+        }
         var prefix = round.Source == "stats.zxfb.list" ? "stats.zxfb" : "web";
         var skip = round.Mode == "skip";
         var remaining = rule.DiscoveryLimit ?? round.Limit;
@@ -314,7 +365,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         new ChannelExecution(ChannelExecution.CurrentVersion, source.Source, source.Detail, source.Mode, rule).Validate();
         var address = bindings.Rules(source.Source).Resolve(source.Raw, rule);
         var raw = await FetchAllowedAsync(task, address, blocked, bytes =>
-            bindings.Rules(source.Detail).Validate(bytes, rule.DetailPath), ct, rule);
+            bindings.Rules(source.Detail).ValidateAt(bytes, rule.DetailPath, address), ct, rule);
         ct.ThrowIfCancellationRequested();
         return (address, raw);
     }

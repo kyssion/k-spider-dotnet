@@ -13,7 +13,7 @@ internal sealed record Resource(long Id, long ChannelId, string Key, string Deta
     string Source, string? RuleJson, DateTimeOffset QueuedAt, DateTimeOffset Cutoff);
 
 /// <summary>页进度仅在对应资源提交时生效，剩余配额按本次派发累计。</summary>
-internal sealed record PageProgress(int Number, int Remaining, bool Capped, bool Complete);
+internal sealed record PageProgress(int Number, int Remaining, bool Capped, bool Complete, long? LiveCursor = null, bool Inline = false);
 
 internal sealed partial class RoundRepository
 {
@@ -78,8 +78,49 @@ internal sealed partial class RoundRepository
                     """, ct, new DataParameter("channel", round.ChannelId), new DataParameter("keys", keys));
             }
             var hit = round.Mode == "skip" && eligible > 0 && eligible >= limit;
-            // 任务行已在批次入口按代次锁定。重派保留前次已提交的产出，失败批次不增加任何计数。
-            await db.ExecuteAsync("""
+            await ReportAsync(db, round, discovered ?? rows.Count, rows.Count, changed, hit ? eligible - limit : 0, hit, progress, false, ct);
+            return changed;
+        }, ct);
+    }
+
+    /// <summary>用新资源的 RETURNING 行写入同键详情，重复键不重复加工。进度只随整页事务一起提交。</summary>
+    internal Task<int> SaveFlashAsync(ChannelRound round, IReadOnlyList<Listing> rows, int discovered,
+        PageProgress progress, CancellationToken ct) => BatchAsync(round.Dispatch, async db =>
+    {
+        const string sql = """
+            WITH inserted AS (
+                INSERT INTO data_source(channel_id,record_key,adapter,raw,detail_adapter,write_mode,exec_status,extra)
+                SELECT @channel,k,@source,raw,@detail,'skip','success',@snapshot::jsonb
+                FROM unnest(@keys::text[],@payloads::bytea[]) WITH ORDINALITY AS incoming(k,raw,pos)
+                ORDER BY pos ON CONFLICT (channel_id,record_key) DO NOTHING
+                RETURNING id,record_key,raw
+            ), details AS (
+                INSERT INTO data_detail(channel_id,source_id,record_key,fetch_url,adapter,raw,write_mode,exec_status)
+                SELECT @channel,id,record_key,@url,@detail,raw,'skip','success' FROM inserted ORDER BY id
+                RETURNING 1
+            )
+            SELECT (SELECT count(*)::int FROM inserted),count(*)::int FROM details
+            """;
+        var address = rows.Count > 0 ? rows[0].Page!.AbsoluteUri : round.Crawl!.ListUrl;
+        var snapshot = JsonSerializer.Serialize(new { crawl = round.Crawl }, ChannelExecution.Json);
+        var (sources, details) = (await db.QueryToListAsync(r => (r.GetInt32(0), r.GetInt32(1)), sql, ct,
+            new DataParameter("channel", round.ChannelId), new DataParameter("source", round.Source),
+            new DataParameter("detail", round.Detail), new DataParameter("snapshot", snapshot), new DataParameter("url", address),
+            new DataParameter("keys", rows.Select(row => round.Key("web", row.Address)).ToArray()),
+            new DataParameter("payloads", rows.Select(row => row.Raw).ToArray()))).Single();
+        if (sources != details)
+        {
+            throw new InvalidOperationException("快讯资源与原文写入数量不同");
+        }
+        await ReportAsync(db, round, discovered, rows.Count, sources, 0, false, progress, true, ct);
+        return sources;
+    }, ct);
+
+    /// <summary>重派保留已提交产出。快讯没有后续回填步骤，新增详情在本页计入。</summary>
+    private static async Task ReportAsync(DataConnection db, ChannelRound round, int discovered, int links,
+        int changed, int unlisted, bool hit, PageProgress? progress, bool inline, CancellationToken ct)
+    {
+        await db.ExecuteAsync("""
                 UPDATE sys_task SET extra=extra || jsonb_build_object(
                     'discovered',coalesce((extra->>'discovered')::bigint,0)+@seen,
                     'unique_links',coalesce((extra->>'unique_links')::bigint,0)+@links,
@@ -91,14 +132,16 @@ internal sealed partial class RoundRepository
                          'list_complete',@complete AND NOT @capped,'list_stop_reason',
                          CASE WHEN @capped THEN 'scan_limit' WHEN @complete THEN 'completed' END)
                         ELSE jsonb_build_object() END
+                    || CASE WHEN @inline THEN jsonb_build_object('added',coalesce((extra->>'added')::bigint,0)+@changed)
+                         ELSE '{}'::jsonb END
+                    || CASE WHEN @cursor::bigint IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('live_cursor',@cursor::bigint) END
                 WHERE id=@id
-                """, ct, new DataParameter("id", round.Dispatch.Id), new DataParameter("seen", discovered ?? rows.Count),
-                new DataParameter("links", rows.Count), new DataParameter("changed", changed),
-                new DataParameter("unlisted", hit ? eligible - limit : 0), new DataParameter("hit", hit),
-                new DataParameter("capped", progress?.Capped ?? rows.Count >= ChannelRound.ScanLimit),
+                """, ct, new DataParameter("id", round.Dispatch.Id), new DataParameter("inline", inline),
+                new DataParameter("cursor", progress?.LiveCursor), new DataParameter("seen", discovered),
+                new DataParameter("links", links), new DataParameter("changed", changed),
+                new DataParameter("unlisted", unlisted), new DataParameter("hit", hit),
+                new DataParameter("capped", progress?.Capped ?? links >= ChannelRound.ScanLimit),
                 new DataParameter("page", progress?.Number ?? 0), new DataParameter("complete", progress?.Complete ?? false));
-            return changed;
-        }, ct);
     }
 
     /// <summary>包括首屏失败，保留此前已提交的计数并记录本代的中断位置。</summary>
@@ -136,7 +179,8 @@ internal sealed partial class RoundRepository
               AND (NOT (extra ? 'wait_host') OR
                 (adapter=ANY(@adapters::text[]) AND detail_adapter=ANY(@adapters::text[]) AND
                 (extra->>'wait_host'='' OR extra->>'wait_host'=ANY(@hosts::text[]))))
-              ORDER BY {DetailInputs.QueueTime},id LIMIT 1 FOR UPDATE)
+              -- 已持有任务行锁，不能再排队等资源锁而阻塞取消。跳过的行保留原位置，后续轮次补领。
+              ORDER BY {DetailInputs.QueueTime},id LIMIT 1 FOR UPDATE OF s SKIP LOCKED)
             RETURNING id,channel_id,record_key,detail_adapter,write_mode,raw,adapter,(extra->'crawl')::text,
                 coalesce(retry_queued_at,pending_since,create_time),coalesce(@cutoff::timestamptz,statement_timestamp())
             """;

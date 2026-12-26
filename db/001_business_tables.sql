@@ -236,6 +236,9 @@ CREATE TABLE IF NOT EXISTS processed_article (
            (status='failed' AND title IS NULL AND body IS NULL AND fail_count>0
             AND next_retry_at IS NOT NULL AND last_error IS NOT NULL))
 );
+-- 已有结果只在重放或重新加工时补齐，禁止拿最近更新时间代替发布时间。
+ALTER TABLE processed_article ADD COLUMN IF NOT EXISTS published_at timestamptz;
+COMMENT ON COLUMN processed_article.published_at IS '源站发布时间，旧文未重放、来源缺失或加工失败时为空';
 COMMENT ON TABLE processed_article IS '按详情保存的文章及当前加工进度';
 COMMENT ON COLUMN processed_article.id IS '加工记录主键';
 COMMENT ON COLUMN processed_article.detail_id IS '原始详情主键';

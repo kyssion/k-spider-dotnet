@@ -8,6 +8,10 @@
     </PropertyGroup>
     <ItemGroup>
         <!-- 复用已登记的同篇列表与详情响应，Live 用例在隔离命名空间中加载正式基线。 -->
+        <None Include="../../src/k-spider-test/TestData/glh_live_page*.json;../../src/k-spider-test/TestData/ths_flash_page*.json"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../../src/k-spider-test/TestData/wscn_article_list_page1.json;../../src/k-spider-test/TestData/wscn_article_detail_paid.json;../../src/k-spider-test/TestData/df_article_real.json;../../src/k-spider-test/TestData/df_list_344.json"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/verify_*.html"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/csrc_policy_*.html;../../src/k-spider-test/TestData/ths_article_*.html"
@@ -16,7 +20,7 @@
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/wscn_article_detail.json"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="../../src/k-spider-test/TestData/sina_article_roll_page*.json;../../src/k-spider-test/TestData/sina_article_detail.html"
+        <None Include="../../src/k-spider-test/TestData/sina_article_roll_page*.json;../../src/k-spider-test/TestData/sina_article_detail.html;../../src/k-spider-test/TestData/sina_article_detail_rich.html"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/stats_policy_*.html;../../db/001_business_tables.sql;../../db/002_sys_tables.sql"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
@@ -26,5 +30,8 @@
         <PackageReference Include="MSTest.TestAdapter" />
         <PackageReference Include="MSTest.TestFramework" />
         <ProjectReference Include="../../src/k-spider-crawler/k-spider-crawler.csproj" />
+        <!-- 隔离演练仅启动独立进程，测试程序集不引用另外两个服务的实现。 -->
+        <ProjectReference Include="../../src/k-spider-admin/k-spider-admin.csproj" ReferenceOutputAssembly="false" />
+        <ProjectReference Include="../../src/k-spider-process/k-spider-process.csproj" ReferenceOutputAssembly="false" />
     </ItemGroup>
 </Project>

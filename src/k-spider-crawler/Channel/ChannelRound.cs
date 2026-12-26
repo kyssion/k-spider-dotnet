@@ -15,6 +15,9 @@ internal sealed record ChannelRound(Dispatch Dispatch, DateTime Created, long Ch
     /// <summary>发现阶段的硬上限同时用于截断和报告，不能随详情预算变化。</summary>
     internal const int ScanLimit = 10000;
 
+    /// <summary>仅格隆汇同一任务的提交进度可恢复，零表示窗口完成。</summary>
+    internal long? LiveCursor { get; init; }
+
     /// <summary>从数据库读出的剩余执行窗口。无时限快照的存量任务由 admin 兜底。</summary>
     internal TimeSpan? Remaining { get; init; }
 

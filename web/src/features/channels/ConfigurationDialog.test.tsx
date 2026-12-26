@@ -291,3 +291,75 @@ it.each(['skip', 'overwrite', 'append'])('回显已保存的列表预算并按 %
   expect(rule.batch_limit).toBe(2)
   expect(rule.discovery_limit).toBe(mode === 'skip' ? 100 : undefined)
 })
+
+it.each([
+  ['华尔街见闻免费文章', 'wscn.article', 'api-one-wscn.awtmt.com', 'id', '$.data.content'],
+  ['东方财富财经导读', 'eastmoney.news', 'newsinfo.eastmoney.com', 'code', '$.data.Art_Content'],
+])('保存%s的固定 JSON 规则时保留预算和原有扩展', async (name, code, host, key, path) => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const { user, write, saved } = openEditor({ kind: 'channel', item: channel }, [
+    { code: code + '.list', name: '专用列表', type: 'source' },
+    { code: code + '.detail', name: '配套详情', type: 'detail' },
+    { code: 'web.json.detail', name: '通用详情', type: 'detail' },
+  ])
+  await user.click(await screen.findByRole('button', { name }))
+  expect(screen.queryByText('通用详情')).toBeNull()
+  expect(screen.getByLabelText('稿件编号字段')).toHaveAttribute('readonly')
+  expect(screen.getByLabelText('详情域名')).toHaveValue(host)
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[0][0]
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  expect(change.input).toMatchObject({
+    sourceAdapter: code + '.list',
+    detailAdapter: code + '.detail',
+  })
+  expect(change.input.extraJson).toContain('9223372036854775807')
+  expect(JSON.parse(change.input.extraJson).crawl).toMatchObject({
+    detail_host: host,
+    link_path: key,
+    detail_path: path,
+    max_pages: 1,
+    batch_limit: 1,
+  })
+})
+
+it.each([
+  ['格隆汇快讯', 'glh.live', 30, 'content'],
+  ['同花顺快讯', 'ths.flash', 100, 'digest'],
+] as const)('保存%s时固定双页与跳过重复，不能截断半页', async (name, code, limit, field) => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const { user, write, saved } = openEditor({ kind: 'channel', item: channel }, [
+    { code: code + '.list', name: '快讯列表', type: 'source' },
+    { code: code + '.detail', name: '快讯全文', type: 'detail' },
+  ])
+  await user.click(await screen.findByRole('button', { name }))
+  expect(screen.queryByText('单条试采')).toBeNull()
+  expect(screen.getByLabelText('写入模式')).toHaveValue('skip')
+  expect(screen.getByLabelText('每轮批量上限')).toHaveAttribute('readonly')
+  expect(screen.getByLabelText('分页地址模板')).toHaveAttribute('readonly')
+  expect(screen.queryByLabelText('列表保存上限')).toBeNull()
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[0][0]
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  expect(change.input).toMatchObject({
+    writeMode: 'skip',
+    sourceAdapter: code + '.list',
+    detailAdapter: code + '.detail',
+  })
+  expect(JSON.parse(change.input.extraJson).crawl).toMatchObject({
+    max_pages: 2,
+    batch_limit: limit,
+    detail_path: field,
+  })
+  expect(JSON.parse(change.input.extraJson).crawl.discovery_limit).toBeUndefined()
+})

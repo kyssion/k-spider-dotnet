@@ -87,10 +87,18 @@ export function splitExtra(raw: string): { rule?: CrawlRule; extra: string } {
   }
 }
 
+/** 快讯只按完整窗口写入，禁止套用会截断一页的普通试采方案。 */
+export function flashPreset(source: string) {
+  return [presets.glh, presets.thsFlash].find((preset) => preset.source === source)
+}
+
 /** 列表和详情格式可混用。首次选择时优先配套同种格式，避免误选列表即全文。 */
 export function defaultDetail(source: string) {
-  // 专用列表与后端能力编码配对，沿用预设里的 HTML 详情。
-  if (source === presets.csrc.source || source === presets.ths.source) return presets.csrc.detail
+  // 专用能力必须成对使用，通用 JSON 列表仍允许选择 HTML 详情。
+  if (!source.startsWith('web.')) {
+    const known = Object.values(presets).find((item) => item.source === source)
+    if (known) return known.detail
+  }
   return ['stats.zxfb.list', 'web.html.list', 'web.json.list'].includes(source)
     ? source.replace(/\.list$/, '.detail')
     : ''

@@ -6,7 +6,14 @@ import { Dialog } from '../../components/ui/Dialog'
 import { Input } from '../../components/ui/Input'
 import { Select } from '../../components/ui/Select'
 import presets from './news-presets.json'
-import { type CrawlRule, type TrackingBudget, defaultDetail, splitExtra, mergeExtra } from './crawl'
+import {
+  type CrawlRule,
+  type TrackingBudget,
+  flashPreset,
+  defaultDetail,
+  splitExtra,
+  mergeExtra,
+} from './crawl'
 import { CrawlFields } from './CrawlFields'
 import { useAdapters, useWriteConfiguration } from './queries'
 
@@ -252,6 +259,7 @@ function ChannelFields({
       : defaultDetail(source),
   )
   const { rule, extra } = splitExtra(item?.extraJson ?? '{}')
+  const flash = flashPreset(source)
   const configured = !!defaultDetail(source)
   const compatible = configured
     ? details.filter((a) =>
@@ -302,7 +310,12 @@ function ChannelFields({
           ))}
         </div>
       )}
-      {preset && (
+      {flash && (
+        <p className="text-sm text-muted-foreground">
+          快讯每轮最多两页，跳过重复稿件，整页保存原文。请单独确认调度。
+        </p>
+      )}
+      {preset && !flash && (
         <div className="space-y-2 rounded-md border p-3">
           <div className="flex flex-wrap gap-2">
             <Button
@@ -376,8 +389,8 @@ function ChannelFields({
           source={source}
           detail={detail}
           legacy={source === item?.sourceAdapter}
-          writeMode={mode}
-          tracking={preset ? tracking : undefined}
+          writeMode={flash ? 'skip' : mode}
+          tracking={preset && !flash ? tracking : undefined}
           initial={preset?.rule ?? (source === item?.sourceAdapter ? rule : undefined)}
         />
       )}
@@ -385,12 +398,12 @@ function ChannelFields({
         <Select
           label="写入模式"
           name="mode"
-          value={mode}
+          value={flash ? 'skip' : mode}
           onChange={(event) => setMode(event.target.value)}
         >
           <option value="skip">跳过重复</option>
-          <option value="overwrite">覆盖</option>
-          <option value="append">追加</option>
+          {!flash && <option value="overwrite">覆盖</option>}
+          {!flash && <option value="append">追加</option>}
         </Select>
         <Input
           type="number"
@@ -525,6 +538,8 @@ function readChange(editor: Editor, data: FormData): ConfigurationWrite {
     resource: 'channels',
     id,
     input: {
+      // 使用打开窗口时的原始时间串，经过 Date 转换会丢失 PostgreSQL 微秒精度。
+      expectedUpdateTime: editor.item?.updateTime,
       channelName: name,
       status,
       categoryId: Number(field('category')),

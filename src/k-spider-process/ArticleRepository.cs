@@ -12,23 +12,24 @@ internal sealed class KDbException(Exception inner, int isolatedCount = 0) : Exc
 /// <summary>逐条记录输入版本代替单一高水位。晚提交、锁冲突或取消均可在下一批重新发现。</summary>
 internal sealed class ArticleRepository(string connection)
 {
-    private sealed record Input(long Id, string? Code, int Failures, DateTime UpdatedAt);
+    private sealed record Input(long Id, string? Code, int Failures, DateTime UpdatedAt, string Address);
     private readonly DataOptions _options = new DataOptions().UsePostgreSQL(connection);
 
     // 只锁定主键，逐条加载大字段，避免把整批原始载荷同时放进内存。
-    private static readonly string Candidates = $"""
+    private static string CandidateQuery(string pairs) => $"""
         SELECT d.id,p.code,CASE WHEN {ArticleInputs.Current} THEN a.fail_count ELSE 0 END,d.update_time,a.id AS article_id,
             CASE WHEN {ArticleInputs.Current} THEN 1
-                WHEN a.input_update_time=d.update_time AND a.source_url=d.fetch_url THEN 2 ELSE 0 END AS lane,
-            CASE WHEN {ArticleInputs.Current} THEN a.next_retry_at ELSE d.update_time END AS ready_at
-        FROM data_detail d
-        LEFT JOIN processed_article a ON a.detail_id=d.id
+                WHEN {ArticleInputs.SameSource} THEN 2 ELSE 0 END AS lane,
+            CASE WHEN {ArticleInputs.Current} THEN a.next_retry_at ELSE d.update_time END AS ready_at,d.fetch_url
+        FROM {pairs}
         {ArticleInputs.Join}
+        -- 重放保留未匹配行。增量在外连接后排除它们，避免按稀疏主机匹配估算行数，逐篇回查文章。
         WHERE CASE WHEN @start::bigint IS NOT NULL THEN d.id BETWEEN @start AND @finish::bigint
-            ELSE p.code IS NOT NULL AND (a.id IS NULL OR NOT {ArticleInputs.Current} OR a.next_retry_at<=now()) END
+            WHEN p.code IS NULL THEN false
+            ELSE a.id IS NULL OR NOT {ArticleInputs.Current} OR a.next_retry_at<=now() END
         """;
     // 只隔离同一条已确认拒写的输入版本。独立命令不依赖作业表，其他重放仍按显式闭区间扫描。
-    private static readonly string Incremental = Candidates + $"""
+    private static readonly string Exclusions = $"""
 
         AND NOT EXISTS (SELECT 1 FROM sys_article_fault f WHERE {ArticleInputs.ActiveFault}
             AND (f.next_attempt_at IS NULL OR f.next_attempt_at>now()))
@@ -36,6 +37,25 @@ internal sealed class ArticleRepository(string connection)
             WHERE blocked.storage_failures>0 AND blocked.status IN ('queued','paused')
               AND blocked.storage_detail_id=d.id AND blocked.storage_input_time=d.update_time)
         """;
+    // 区间重放、独立命令和锁后复核保留直接主键访问，避免每次复核都扫描全库。
+    private static readonly string Candidates = CandidateQuery("data_detail d LEFT JOIN processed_article a ON a.detail_id=d.id");
+    private static readonly string Incremental = Candidates + Exclusions;
+
+    // 沿已有主键和唯一键归并。OFFSET 0 保留预筛边界，避免先为全库匹配解析器再丢掉绝大多数行。
+    // 新增详情的外连接结果可为 NULL，只有明确匹配且不应重试的行可以提前排除。
+    private static readonly string Scan = CandidateQuery($"""
+        (
+            SELECT d.id AS input_id,d.update_time AS input_time,d.fetch_url,d.adapter,d.exec_status,
+                a.id,a.next_retry_at,a.source_url,a.fail_count,a.input_update_time,a.parser_code,a.parser_version,a.status
+            FROM data_detail d LEFT JOIN processed_article a ON a.detail_id=d.id
+            WHERE {ArticleInputs.NotDue} IS NOT TRUE
+            ORDER BY d.id OFFSET 0
+        ) a
+        CROSS JOIN LATERAL (
+            SELECT a.input_id AS id,a.input_time AS update_time,a.fetch_url,a.adapter,a.exec_status
+        ) d
+        """) + Exclusions;
+
     private const string OrderAndLock = """
 
         ORDER BY CASE WHEN @start::bigint IS NULL THEN d.update_time END,d.id
@@ -53,7 +73,7 @@ internal sealed class ArticleRepository(string connection)
         // 每类至多锁一个批量。先锁详情，再核对结果与故障行，避免删除旧故障时连带阻塞整批。
         // 仅真正没有候选才返回空标记。全部受锁时仍须统计原待办。
         var sql = $"""
-            WITH work AS MATERIALIZED ({Incremental}), available AS (
+            WITH work AS MATERIALIZED ({Scan}), available AS (
                 SELECT picked.id,l.lane,row_number() OVER (PARTITION BY l.lane ORDER BY picked.ready_at,picked.id) AS rank
                 FROM (VALUES(0),(1),(2)) l(lane) CROSS JOIN LATERAL (
                     WITH locked AS MATERIALIZED (
@@ -86,7 +106,7 @@ internal sealed class ArticleRepository(string connection)
     // 空队列使用本轮候选快照。其他周期在写入后复核，避免误减受锁、退避或换版项。
     private static string Heartbeat(bool empty)
     {
-        var remaining = empty ? "SELECT 0 AS lane, NULL::timestamptz AS ready_at WHERE false" : Incremental;
+        var remaining = empty ? "SELECT 0 AS lane, NULL::timestamptz AS ready_at WHERE false" : Scan;
         return $"""
             WITH previous AS (
                 SELECT upgrade_since,last_success_at FROM sys_article_job WHERE kind='incremental'
@@ -111,8 +131,8 @@ internal sealed class ArticleRepository(string connection)
     // 等锁时间不应抵扣退避时长，用同一写入语句的时间作为结果时间和重试基准。
     private const string Save = """
         INSERT INTO processed_article
-            (detail_id,input_update_time,parser_code,parser_version,source_url,title,body,status,fail_count,next_retry_at,last_error,update_time)
-        SELECT id,update_time,@code,@version,fetch_url,@title::text,@body::text,
+            (detail_id,input_update_time,parser_code,parser_version,source_url,title,body,published_at,status,fail_count,next_retry_at,last_error,update_time)
+        SELECT id,update_time,@code,@version,fetch_url,@title::text,@body::text,@published::timestamptz,
             CASE WHEN @count=0 THEN 'success' ELSE 'failed' END,@count,
             CASE WHEN @count>0 THEN statement_timestamp()+interval '1 minute'*least(60,power(2,least(6,@count-1))) END,
             CASE WHEN @count>0 THEN '标题或正文无效' END,statement_timestamp()
@@ -120,9 +140,15 @@ internal sealed class ArticleRepository(string connection)
         ON CONFLICT (detail_id) DO UPDATE SET
             input_update_time=excluded.input_update_time, parser_code=excluded.parser_code,
             parser_version=excluded.parser_version, source_url=excluded.source_url,
-            title=excluded.title,body=excluded.body,status=excluded.status,fail_count=excluded.fail_count,
+            title=excluded.title,body=excluded.body,published_at=excluded.published_at,status=excluded.status,fail_count=excluded.fail_count,
             next_retry_at=excluded.next_retry_at,last_error=excluded.last_error,update_time=excluded.update_time
         """;
+
+    // 每条增量仍有独立保存点。将相邻语句同送，成功路径减少两次往返。
+    // 清理和释放必须在文章拒写的捕获范围之外，任一失败仍回滚整批。
+    private const string SaveIncremental = "SAVEPOINT article_write;\n" + Save;
+    private const string ClearFault = "DELETE FROM sys_article_fault WHERE detail_id=@id";
+    private const string FinishIncremental = ClearFault + "; RELEASE SAVEPOINT article_write";
 
     // 详情行已经 FOR UPDATE。新版本先移除旧记录，保证旧的人工恢复请求不能作用于新故障。
     private const string Isolate = """
@@ -244,7 +270,7 @@ internal sealed class ArticleRepository(string connection)
                     // 详情锁不刷新联表快照。重放可能等锁，跳锁增量也可能恰逢另一事务提交。
                     // 重新核对同版失败次数与增量资格，只处理本批已锁定的行，保留原选取顺序。
                     var current = await db.QueryToListAsync(r => new Input(r.GetInt64(0),
-                        r.IsDBNull(1) ? null : r.GetString(1), r.GetInt32(2), r.GetDateTime(3)),
+                        r.IsDBNull(1) ? null : r.GetString(1), r.GetInt32(2), r.GetDateTime(3), r.GetString(7)),
                         (incremental ? Incremental : Candidates) + " AND d.id=ANY(@locked::bigint[])", ct,
                         [.. ArticleInputs.Parameters(), new DataParameter("start", batch.From),
                             new DataParameter("finish", batch.To), new DataParameter("locked", locked.ToArray())]);
@@ -264,16 +290,13 @@ internal sealed class ArticleRepository(string connection)
                     var parser = parsers.Single(p => p.Code == row.Code);
                     var id = new DataParameter("id", row.Id);
                     var raw = await db.ExecuteAsync<byte[]>("SELECT raw FROM data_detail WHERE id=@id", ct, id);
-                    var article = parser.Parse(raw);
+                    var article = parser.Parse(raw, row.Address);
                     writing = row;
-                    if (incremental)
-                    {
-                        await db.ExecuteAsync("SAVEPOINT article_write", ct);
-                    }
                     try
                     {
-                        await db.ExecuteAsync(Save, ct, id, new DataParameter("code", parser.Code),
+                        await db.ExecuteAsync(incremental ? SaveIncremental : Save, ct, id, new DataParameter("code", parser.Code),
                             new DataParameter("version", parser.Version), new DataParameter("title", article?.Title),
+                            new DataParameter("published", article?.PublishedAt?.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
                             new DataParameter("body", article?.Body), new DataParameter("count", article is null ? row.Failures + 1 : 0));
                         if (article is null)
                         {
@@ -294,11 +317,7 @@ internal sealed class ArticleRepository(string connection)
                     }
                     if (incremental || queued)
                     {
-                        await db.ExecuteAsync("DELETE FROM sys_article_fault WHERE detail_id=@id", ct, id);
-                    }
-                    if (incremental)
-                    {
-                        await db.ExecuteAsync("RELEASE SAVEPOINT article_write", ct);
+                        await db.ExecuteAsync(incremental ? FinishIncremental : ClearFault, ct, id);
                     }
                     writing = null;
                 }

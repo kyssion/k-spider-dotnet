@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { useAdapterCatalog } from './queries'
-import { statsPreset, type CrawlRule, type TrackingBudget } from './crawl'
+import presets from './news-presets.json'
+import { flashPreset, statsPreset, type CrawlRule, type TrackingBudget } from './crawl'
 
 /** 同一连接须兼容两段请求，不能把不同节点的能力相加。 */
 interface Target {
@@ -36,22 +37,40 @@ export function ExecutionHint({ source, detail, url, host }: Target) {
   const lists = new Set(ids(source))
   const details = new Set(ids(detail))
   const required = [...new Set([address.hostname, host.trim().toLowerCase() || address.hostname])]
-  const count =
-    data.executionNodes?.filter((node) => {
-      const allowed = new Set(node.allowedHosts.map((value) => value.toLowerCase()))
-      return (
-        node.executionVersion === 1 &&
-        lists.has(node.nodeId) &&
-        details.has(node.nodeId) &&
-        required.every((name) => allowed.has(name))
-      )
-    }).length ?? 0
+  // 在线数明确为零时无需能力明细。老目录有在线连接但缺少版本或域名时不能判定匹配结果。
+  if (!data.executionNodes && data.onlineCount !== 0)
+    return <p>当前目录缺少执行能力明细，无法核对节点。</p>
+  const checks = (data.executionNodes ?? []).map((node) => {
+    const allowed = new Set(node.allowedHosts.map((value) => value.toLowerCase()))
+    const missing = [
+      node.executionVersion !== 1 && '执行版本 v' + node.executionVersion + ' 不匹配',
+      !lists.has(node.nodeId) && '缺列表适配器 ' + source,
+      !details.has(node.nodeId) && '缺详情适配器 ' + detail,
+      ...required.filter((name) => !allowed.has(name)).map((name) => '未允许 ' + name),
+    ].filter(Boolean)
+    return { id: node.nodeId, reason: missing.join('、') }
+  })
+  const count = checks.filter((node) => !node.reason).length
   return (
     <div className="space-y-1 break-all" role="status">
       <p className="font-medium">
         {count ? `${count} 个在线节点可执行` : '暂无匹配节点，可先保存，调度将等待'}
       </p>
       <p className="text-xs text-muted-foreground">所需域名 · {required.join('、')}</p>
+      {data.onlineCount > checks.length && (
+        <p>另有 {data.onlineCount - checks.length} 个在线节点未上报能力</p>
+      )}
+      {checks.length > 0 && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-primary">逐节点核对能力</summary>
+          {checks.map(({ id, reason }) => (
+            <p className="mt-2" key={id}>
+              <span className="font-mono">{id}</span> · {reason || '能力匹配'}
+            </p>
+          ))}
+          <p className="mt-2 text-muted-foreground">仅核对能力，派发时还需检查节点余量。</p>
+        </details>
+      )}
       {!count && (
         <p className="text-xs text-muted-foreground">
           请核对同一 crawler 的版本、两种适配器和 Crawler:AllowedHosts。
@@ -74,11 +93,15 @@ interface Props extends Pick<Target, 'source' | 'detail'> {
 /** 采集规则随列表来源切换，切换详情格式时保留已填的列表和分页参数。 */
 export function CrawlFields({ source, detail, initial, legacy, tracking, writeMode }: Props) {
   const stats = source === 'stats.zxfb.list'
-  const jsonList = source === 'web.json.list'
-  const jsonDetail = detail === 'web.json.detail'
+  // 专用接口只允许修改投递预算与时间参数，初次手动选择时也要装入完整预设。
+  const flash = flashPreset(source)
+  const fixed = flash ?? [presets.wscn, presets.eastmoney].find((p) => p.source === source)
+  const jsonList = !!fixed || source === 'web.json.list'
+  const jsonDetail = !!fixed || detail === 'web.json.detail'
   const [enabled, setEnabled] = useState(!stats || !legacy || !!initial)
   const [preset, setPreset] = useState(0)
-  const defaults = preset === 0 && initial ? initial : stats ? statsPreset : undefined
+  const defaults: Partial<CrawlRule> | undefined =
+    preset === 0 && initial ? initial : (fixed?.rule ?? (stats ? statsPreset : undefined))
   const [url, setUrl] = useState(defaults?.list_url ?? '')
   const [host, setHost] = useState(defaults?.detail_host ?? '')
   const [pages, setPages] = useState(String(defaults?.max_pages ?? 1))
@@ -114,6 +137,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
         <div className="space-y-3" key={preset}>
           <Input
             name="list_url"
+            readOnly={!!fixed}
             type="url"
             required
             label="列表入口 URL"
@@ -124,6 +148,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
           />
           <Input
             name="item_path"
+            readOnly={!!fixed}
             required
             label={jsonList ? '列表数组路径' : '列表条目选择器'}
             defaultValue={defaults?.item_path}
@@ -137,8 +162,17 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
           <div className={jsonList ? '' : 'grid grid-cols-2 gap-3'}>
             <Input
               name="link_path"
+              readOnly={!!fixed}
               required
-              label={jsonList ? '详情链接字段' : '条目内链接选择器'}
+              label={
+                flash
+                  ? '稿件地址字段'
+                  : fixed
+                    ? '稿件编号字段'
+                    : jsonList
+                      ? '详情链接字段'
+                      : '条目内链接选择器'
+              }
               defaultValue={defaults?.link_path}
               placeholder={jsonList ? 'url' : 'a'}
               hint={jsonList ? '相对条目取值' : '条目本身是链接时填 .'}
@@ -154,6 +188,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
           </div>
           <Input
             name="detail_host"
+            readOnly={!!fixed}
             label="详情域名"
             value={host}
             onChange={(e) => setHost(e.target.value)}
@@ -162,15 +197,17 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
           />
           <Input
             name="detail_path"
+            readOnly={!!fixed}
             required
-            label={jsonDetail ? '详情正文路径' : '详情正文选择器'}
+            label={flash ? '快讯正文字段' : jsonDetail ? '详情正文路径' : '详情正文选择器'}
             placeholder={jsonDetail ? '$.data.content' : 'div.content'}
             defaultValue={defaults?.detail_path}
-            hint="匹配到非空正文后保存完整详情原文。"
+            hint={flash ? '原始条目同时作为资源和详情保存。' : '匹配到非空正文后保存完整详情原文。'}
           />
           <div className="grid grid-cols-2 gap-3">
             <Input
               name="max_pages"
+              readOnly={!!fixed}
               label="最多页数"
               type="number"
               required
@@ -182,6 +219,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
             <Input
               key={tracking?.revision}
               name="batch_limit"
+              readOnly={!!flash}
               type="number"
               min={1}
               max={10000}
@@ -189,10 +227,14 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
               placeholder="沿用调度默认值"
               defaultValue={tracking?.batch ?? defaults?.batch_limit}
               hint={
-                writeMode === 'skip' ? '每轮最多请求的详情数。' : '列表写入和详情请求各自的上限。'
+                flash
+                  ? '只保存列表内全文，不请求详情页。'
+                  : writeMode === 'skip'
+                    ? '每轮最多请求的详情数。'
+                    : '列表写入和详情请求各自的上限。'
               }
             />
-            {writeMode === 'skip' && (
+            {!flash && writeMode === 'skip' && (
               <Input
                 key={'discovery-' + tracking?.revision}
                 name="discovery_limit"
@@ -209,11 +251,16 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
           {Number(pages) > 1 && (
             <Input
               name="page_url"
+              readOnly={!!flash}
               required
               label="分页地址模板"
               defaultValue={defaults?.page_url}
               placeholder="https://example.org/news/?page={page}"
-              hint="从第二页起替换 {page}，域名必须与列表入口一致。"
+              hint={
+                flash === presets.glh
+                  ? '第二页使用已提交的最老稿号，时间参数由节点添加。'
+                  : '从第二页起替换 {page}，域名必须与列表入口一致。'
+              }
             />
           )}
           <div className="grid grid-cols-2 gap-3">
