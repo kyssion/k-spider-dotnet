@@ -31,7 +31,7 @@ public sealed class NodeSelector(IOptions<SchedulerOptions>? options = null)
     /// <summary>心跳尚未反映已派任务时，允许另选节点。仅当原任务完全未变且数据库确认未写入时才可换点。</summary>
     internal async Task<(NodeSnapshot Node, TaskTransitionResult Result)> AssignRetryAsync(
         SysTaskRecord task, ChannelExecution? execution, NodeSnapshot first, IReadOnlyList<NodeSnapshot> candidates,
-        Func<Guid, Task<TaskTransitionResult>> assign)
+        Func<Guid, Task<TaskTransitionResult>> assign, NodeSnapshot? fallback = null)
     {
         var node = first;
         var result = await assign(node.NodeId);
@@ -41,7 +41,13 @@ public sealed class NodeSelector(IOptions<SchedulerOptions>? options = null)
             candidates = candidates.Where(n => n.NodeId != node.NodeId).ToList();
             if (Select(candidates, execution) is not { } alternative)
             {
-                break;
+                // 其他节点可能只支持本轮列表，最后再给能回填异域详情的原节点一次机会。
+                if (fallback is null || fallback.NodeId == node.NodeId)
+                {
+                    break;
+                }
+                alternative = fallback;
+                fallback = null;
             }
             node = alternative;
             result = await assign(node.NodeId);

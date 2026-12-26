@@ -45,6 +45,7 @@ public sealed partial class ConsoleLiveTests
         Assert.AreEqual(2L, view.OldestReadyReplay.Id);
         Assert.AreEqual(2L, view.OldestReadyReplay.LastId);
         Assert.AreEqual(view.OldestReadyReplay.LastProgressAt, view.OldestReadyReplay.ReadySince);
+        Assert.AreEqual(2L, view.AlertItems.Single(item => item.Code == "stalled").JobId);
         Assert.IsTrue(view.Alerts.Any(a => a.Contains("#2 游标长时间未推进", StringComparison.Ordinal)));
         Assert.IsFalse(view.Alerts.Any(a => a.Contains("心跳超时", StringComparison.Ordinal)));
         var jobs = await client.GetFromJsonAsync<ArticleJobView[]>("/api/article-jobs", ct);

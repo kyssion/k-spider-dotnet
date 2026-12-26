@@ -4,8 +4,10 @@ using System.Text;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
-using KSpider.Admin.Tasks;
 using KSpider.Admin.Scheduler;
+using KSpider.Admin.Tasks;
+using KSpider.Admin.Tasks.Abstractions;
+using KSpider.Grpc.Execution;
 using LinqToDB;
 using LinqToDB.Data;
 using Microsoft.Extensions.Options;
@@ -19,7 +21,8 @@ namespace KSpider.Admin.Repository.Postgres;
 ///     SQL 中的状态集合从 <see cref="AdminTaskStatus" /> 枚举派生，与状态机共用同一事实源，
 ///     避免 WHERE 状态集合与状态机漂移（曾导致 running 任务无法重派/放弃，见 issue-tracker S）。
 /// </remarks>
-internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory, IOptions<SchedulerOptions>? options = null)
+internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory, IOptions<SchedulerOptions>? options = null,
+    INodeDirectory? nodes = null)
     : PostgresRepositoryBase(connectionFactory), ITaskRepository
 {
     private readonly int _capacity = (options?.Value ?? new SchedulerOptions()).MaxInFlightPerNode;
@@ -365,6 +368,25 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         Parameter("observedTime", task.UpdateTime.ToString("O", CultureInfo.InvariantCulture)),
     ];
 
+    /// <summary>只在列表被阻断时检查异域回填。覆盖和追加依赖本轮列表成功，不得借历史待办提前换代。</summary>
+    private static readonly string RetryDuringHostWait = $"""
+        AND CASE WHEN EXISTS (
+            SELECT FROM sys_host_cooldown WHERE host=@listHost
+              -- 过期不代表请求已结束。短时占用仍由网关等待，未确认释放时只允许有实际产出的异域回填。
+              AND (cooldown_until>statement_timestamp()
+                   OR (lease_token IS NOT NULL AND lease_until<=statement_timestamp()))
+        ) THEN @canBackfill AND EXISTS (
+            SELECT FROM data_source s
+            CROSS JOIN LATERAL (SELECT {DetailInputs.TargetHost} AS host) h
+            WHERE s.channel_id=@channel AND s.exec_status<>'success' AND h.host<>@listHost
+              AND h.host=ANY(@hosts::text[]) AND s.adapter=ANY(@codes::text[]) AND s.detail_adapter=ANY(@codes::text[])
+              AND (NOT (s.extra ? 'wait_host') OR s.extra->>'wait_host'='' OR s.extra->>'wait_host'=ANY(@hosts::text[]))
+              AND {DetailInputs.Eligible("statement_timestamp()")}
+              AND NOT EXISTS (SELECT FROM sys_host_cooldown c WHERE c.host=h.host
+                  AND (c.lease_token IS NOT NULL OR c.cooldown_until>statement_timestamp()))
+        ) ELSE true END
+        """;
+
     public Task<bool> TryRedispatchAsync(
         SysTaskRecord expected,
         Guid nodeId,
@@ -378,6 +400,11 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
         {
             return Task.FromResult(false);
         }
+        // 任务快照不可变，换源后不能按新渠道的域名决定旧任务是否重派。旧包没有可靠域名时沿用原判据。
+        var execution = !manual && expected.Status == AdminTaskStatus.RunFailed.ToDbValue()
+            ? TaskDetail.ReadForDispatch(expected.TaskDetailJson)?.Execution : null;
+        var listHost = execution?.Crawl?.Page(1).Host ??
+            (execution?.SourceAdapter == "stats.zxfb.list" ? ChannelExecution.StatsHost : null);
         var eligible = manual ? $"""
             status IN ({ManualRetryStatuses}) AND task_type='channel_round'
             AND task_detail->>'round_type'='list'
@@ -386,6 +413,21 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
             status IN ({NonTerminalStatuses})
             AND NOT EXISTS (SELECT 1 FROM channel c WHERE c.id=@channel AND c.status<>'active')
             """;
+        var parameters = new List<DataParameter>(Observed(expected))
+        {
+            Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual), Parameter("channel", channelId),
+        };
+        if (listHost is not null)
+        {
+            // 等待期间没有明确上报能力的节点不能接手历史回填。最终请求许可仍由 crawler 领取。
+            var target = execution?.WriteMode == "skip" && nodes?.TryGet(nodeId, out var node) == true && node.CanExecute(execution)
+                ? node : null;
+            eligible += "\n" + RetryDuringHostWait;
+            parameters.Add(Parameter("listHost", listHost));
+            parameters.Add(Parameter("canBackfill", target is not null));
+            parameters.Add(Parameter("hosts", target?.AllowedHosts?.Select(h => h.ToLowerInvariant()).ToArray() ?? Array.Empty<string>()));
+            parameters.Add(Parameter("codes", target?.AdapterCodes?.ToArray() ?? Array.Empty<string>()));
+        }
         var sql = $"""
             UPDATE sys_task
             SET node_id=@nodeId::uuid,
@@ -403,8 +445,7 @@ internal sealed class PostgresTaskRepository(IAdminDbConnectionFactory connectio
                       AND other.task_detail->>'channel_id'=@channel::text)
             """;
 
-        return ApplyUnderChannelLockAsync(channelId, sql, (nodeId, expected.Id), cancellationToken, [.. Observed(expected),
-            Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual), Parameter("channel", channelId)]);
+        return ApplyUnderChannelLockAsync(channelId, sql, (nodeId, expected.Id), cancellationToken, parameters.ToArray());
     }
 
     // 建单、重派和放弃按同一渠道锁排序。锁后独立语句读取新快照，不能提前轮换代次或递增次数。

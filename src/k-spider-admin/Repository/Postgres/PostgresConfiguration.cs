@@ -1,3 +1,4 @@
+using System.Globalization;
 using KSpider.Admin.Repository.Models;
 using LinqToDB;
 using LinqToDB.Data;
@@ -139,18 +140,20 @@ internal sealed partial class PostgresChannelRepository
                 return new WriteResult(WriteStatus.Applied, created);
             }
 
+            // 在行锁内核对读版本。时钟回拨或同一微秒连续操作时也要让旧版本失效。
             const string update = """
                 UPDATE channel SET category_id=@category, channel_name=@name,
                     source_adapter=@source, detail_adapter=@detail, write_mode=@mode,
                     retention_days=@days::int, status=@status, schedule=@schedule::jsonb,
-                    extra=@extra::jsonb, update_time=now()
-                WHERE id=@id AND status <> 'retired'
+                    extra=@extra::jsonb, update_time=greatest(clock_timestamp(),update_time+interval '1 microsecond')
+                WHERE id=@id AND status <> 'retired' AND (@expected::timestamptz IS NULL OR update_time=@expected::timestamptz)
                 """;
+            parameters.Add(Parameter("expected", input.ExpectedUpdateTime?.ToString("O", CultureInfo.InvariantCulture)));
             parameters.Add(Parameter("id", id.Value));
             var count = await db.ExecuteAsync(update, cancellationToken, parameters.ToArray());
             return count == 1
                 ? new WriteResult(WriteStatus.Applied, id)
-                : WriteResult.Conflict("渠道已退役或已被删除");
+                : WriteResult.Conflict("渠道已更改、退役或删除，请保留输入并刷新核对");
         }, cancellationToken);
 
     public Task<WriteResult> DeleteChannelAsync(long id, CancellationToken cancellationToken) =>

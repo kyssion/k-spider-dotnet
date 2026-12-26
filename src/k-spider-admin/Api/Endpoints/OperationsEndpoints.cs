@@ -1,6 +1,7 @@
 using KSpider.Admin.Api.Contracts;
 using KSpider.Admin.Api.Queries;
 using KSpider.Admin.Reconciliation;
+using KSpider.Admin.Repository.Models;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -13,8 +14,9 @@ internal static class OperationsEndpoints
     internal static void MapOperationsEndpoints(this RouteGroupBuilder group)
     {
         group.MapGet("/articles", async (ArticleService articles, CancellationToken ct, int page = 1,
-            int pageSize = 20, long? channelId = null, string? status = null, string? q = null) =>
-            await articles.ListAsync(page, pageSize, channelId, status, q, ct) is { } result
+            int pageSize = 20, long? channelId = null, string? status = null, string? q = null,
+            string? publishedFrom = null, string? publishedTo = null) =>
+            await articles.ListAsync(page, pageSize, channelId, status, q, ct, publishedFrom, publishedTo) is { } result
                 ? Results.Ok(result)
                 : Results.BadRequest(new ApiError("validation")));
         group.MapGet("/articles/{id:long}", async (long id, ArticleService articles, CancellationToken ct) =>
@@ -38,10 +40,16 @@ internal static class OperationsEndpoints
                 _ => Results.NotFound(new ApiError("not_found")),
             };
         });
-        group.MapPost("/article-jobs", async (ReplayRequest input, ArticleService articles, CancellationToken ct) =>
-            await articles.EnqueueAsync(input, ct) is long id
-                ? Results.Json(new { id }, statusCode: StatusCodes.Status202Accepted)
-                : Results.BadRequest(new ApiError("validation")));
+        group.MapPost("/article-jobs", async Task<IResult> (ReplayRequest input, ArticleService articles, CancellationToken ct) =>
+        {
+            var result = await articles.EnqueueAsync(input, ct);
+            return result.Status switch
+            {
+                WriteStatus.Applied => Results.Json(new { id = result.Id }, statusCode: StatusCodes.Status202Accepted),
+                WriteStatus.Conflict => Results.Conflict(new ApiError("conflict", result.Message)),
+                _ => Results.BadRequest(new ApiError("validation")),
+            };
+        });
         group.MapGet("/article-faults", async Task<IResult> (ArticleService articles, CancellationToken ct, long after = 0) =>
             after < 0 ? Results.BadRequest(new ApiError("validation")) : Results.Ok(await articles.FaultsAsync(after, ct)));
         group.MapPost("/article-faults/{id:long}/resume", async Task<IResult> (long id, ArticleService articles, CancellationToken ct) =>
@@ -74,6 +82,10 @@ internal static class OperationsEndpoints
             return await query.ResumeHostAsync(review, ct) == 1 ? Results.NoContent()
                 : Results.Conflict(new ApiError("conflict", "许可已变化、未到期或仍在冷却，请刷新后核对"));
         });
+        group.MapGet("/operations/article-quality", (OperationsQuery query, CancellationToken ct) => query.ArticleQualityAsync(ct));
+        group.MapGet("/operations/trends", async Task<IResult> (OperationsQuery query, CancellationToken ct, string window = "24h") =>
+            window is "24h" or "7d" ? Results.Ok(await query.TrendsAsync(window == "7d", ct))
+                : Results.BadRequest(new ApiError("validation")));
         group.MapGet("/operations", (OperationsQuery query, CancellationToken ct) => query.ReadAsync(ct));
     }
 }

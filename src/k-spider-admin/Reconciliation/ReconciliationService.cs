@@ -208,10 +208,19 @@ public sealed class ReconciliationService(
             .ToList();
         var selected = nodeSelector.Select(candidates, detail.Execution);
         // 只有明确失败才说明上一轮已经结束。探测超时和判死均不能作为原节点重跑的依据。
-        if (selected is null && cooled && status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed
+        NodeSnapshot? fallback = null;
+        if (cooled && status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed
             && nodeDirectory.TryGet(task.NodeId, out var previous) && previous.NodeType == NodeTypes.Crawler)
         {
-            selected = nodeSelector.Select([previous], detail.Execution);
+            var original = nodeSelector.Select([previous], detail.Execution);
+            if (selected is null)
+            {
+                selected = original;
+            }
+            else if (status == AdminTaskStatus.RunFailed && detail.Execution?.WriteMode == "skip")
+            {
+                fallback = original;
+            }
         }
         if (selected is null)
         {
@@ -234,7 +243,7 @@ public sealed class ReconciliationService(
         }
 
         var (target, result) = await nodeSelector.AssignRetryAsync(task, detail.Execution, selected, candidates,
-            id => adminTasks.TryRedispatchAsync(task, id, _options.MaxFailCount, cancellationToken));
+            id => adminTasks.TryRedispatchAsync(task, id, _options.MaxFailCount, cancellationToken), fallback);
 
         if (result.Outcome == TaskTransitionOutcome.FailLimitReached)
         {
@@ -244,7 +253,7 @@ public sealed class ReconciliationService(
 
         if (!result.Applied || result.Token is null)
         {
-            AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, "任务或渠道状态变化、节点满载或缺少新派发标识");
+            AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, "任务或渠道状态变化、主机冷却或许可待核对、节点满载或缺少新派发标识");
             return;
         }
 

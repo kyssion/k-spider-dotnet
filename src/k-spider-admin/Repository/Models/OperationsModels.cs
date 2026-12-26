@@ -3,7 +3,7 @@ namespace KSpider.Admin.Repository.Models;
 /// <summary>列表不取大字段，只有详情会填充正文。</summary>
 internal sealed record ArticleView(long Id, long DetailId, long SourceId, long ChannelId, string ChannelName,
     string? Title, string SourceUrl, string Status, int FailCount, string? LastError, DateTime? NextRetryAt,
-    DateTime UpdatedAt, string? Body, string InputState);
+    DateTime UpdatedAt, string? Body, string InputState, DateTime? PublishedAt, string? MatchContext);
 
 /// <summary>作业完成只表示区间已扫描，解析结果按累计计数查看。</summary>
 internal sealed record ArticleJobView(long Id, string Kind, string Status, long? FromId, long? ToId,
@@ -12,6 +12,14 @@ internal sealed record ArticleJobView(long Id, string Kind, string Status, long?
 
 /// <summary>仅跟踪可执行的排队重放。等待起点可晚于游标推进时间，退避中的作业不占位。</summary>
 internal sealed record ReadyReplayView(long Id, long LastId, DateTime? LastProgressAt, DateTime ReadySince);
+
+/// <summary>分渠道存量快照。详情四种结果互斥，比例无分母、延迟无有效样本时保持空值。</summary>
+internal sealed record ChannelArticleQuality(long ChannelId, string Name, long Sources, long SourceFailures, long Details,
+    long Readable, long Failed, long Waiting, long Unsupported, long? LagP95Ms, long? SampleSourceId, long? SampleDetailId)
+{
+    /// <summary>成功采集但尚无适配器的详情也计入分母，防止高估可读产出。</summary>
+    public decimal? ReadableRate => Details == 0 ? null : (decimal)Readable / Details;
+}
 
 /// <summary>渠道数据新鲜度与到期影响，所有指标均为只读。</summary>
 internal sealed record ChannelHealth(long ChannelId, string Name, DateTime? LastSourceAt, int? RetentionDays,
@@ -51,6 +59,18 @@ internal sealed record OperationsView(int OnlineNodes, long? Pending, DateTime? 
     long PausedJobs, long RetryingJobs, DateTime? OldestQueuedAt, long WaitingArticles, long UnsupportedDetails, long IncrementalFaults, long DetailFaults,
     IReadOnlyList<HostWaitView> HostWaits, ReadyReplayView? OldestReadyReplay, IncrementalView? Incremental = null)
 {
-    // 仅供后台巡检识别状态变化，HTTP 仍然返回原有字符串列表。
-    internal IReadOnlyDictionary<string, string> AlertStates { get; init; } = new Dictionary<string, string>();
+    /// <summary>与旧版字符串列表共用同一批判定，关联编号取自巡检对象。</summary>
+    public IReadOnlyList<MonitorAlert> AlertItems { get; init; } = [];
+
+    // 仅周期巡检写入汇总。时间取自同次数据库查询，避免跨时段漂移。
+    internal DateTime SampledAt { get; init; }
+    internal long RunningTasks { get; init; }
 }
+
+/// <summary>键用于识别告警状态变化，消息中的数量与编号变化不重新触发告警。</summary>
+internal sealed record MonitorAlert(string Key, string Code, string Severity, string Message,
+    long? ChannelId, IReadOnlyList<long>? TaskIds, long? JobId, long? SourceId, string? Host);
+
+/// <summary>缺测仅保留时段起点，待办未知与整段缺测由采样时间区分。</summary>
+internal sealed record MonitorPoint(DateTime Bucket, DateTime? SampledAt, int? Alerts, int? OnlineNodes,
+    long? RunningTasks, long? Pending, long? FailedArticles, long? QueuedJobs);

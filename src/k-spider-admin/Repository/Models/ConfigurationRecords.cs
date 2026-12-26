@@ -17,9 +17,11 @@ public sealed record CategoryInput(long? ParentId, string Name, int SortNo, stri
 /// <param name="Status">渠道生命周期状态。</param>
 /// <param name="ScheduleJson">沿用调度器解析规则。</param>
 /// <param name="ExtraJson">扩展参数原文，避免大整数经过前端转换。</param>
+/// <param name="ExpectedUpdateTime">编辑时原样携带读取版本，省略时兼容旧客户端。</param>
 public sealed record ChannelInput(
     long CategoryId, string ChannelName, string SourceAdapter, string DetailAdapter,
-    string WriteMode, int? RetentionDays, string Status, string ScheduleJson, string ExtraJson);
+    string WriteMode, int? RetentionDays, string Status, string ScheduleJson, string ExtraJson,
+    DateTimeOffset? ExpectedUpdateTime = null);
 
 /// <summary>使用已登记的适配器构建选项，不推测源站实现。</summary>
 /// <param name="Code">适配器编码。</param>

@@ -29,6 +29,36 @@ public sealed partial class ConsoleLiveTests
     private static readonly string[] InvalidJobFilters = ["id=0", "page=-1", "pageSize=101", "kind=other", "status=active"];
     private static readonly string[] TaskStatuses = ["pushing", "pushed", "running", "success", "cancelled", "push_failed", "run_failed", "abandoned"];
 
+    /// <summary>同一意图并发与回执丢失后的重试均不得创建第二条或重置已提交进度。</summary>
+    [TestMethod]
+    public Task ReplayRetriesKeepOneJobWithoutResettingProgress() => WithConsoleAsync(async (client, db, _, ct) =>
+    {
+        var request = new ReplayRequest(2, 9, Guid.NewGuid());
+        async Task<long> SubmitAsync(ReplayRequest body)
+        {
+            using var response = await client.PostAsJsonAsync("/api/article-jobs", body, ct);
+            Assert.AreEqual(HttpStatusCode.Accepted, response.StatusCode);
+            var result = await response.Content.ReadFromJsonAsync<Dictionary<string, long>>(ct);
+            return result!["id"];
+        }
+
+        var ids = await Task.WhenAll(SubmitAsync(request), SubmitAsync(request));
+        Assert.AreEqual(ids[0], ids[1]);
+        await using var progress = new NpgsqlCommand("UPDATE sys_article_job SET last_id=5,status='paused'", db);
+        Assert.AreEqual(1, await progress.ExecuteNonQueryAsync(ct));
+        Assert.AreEqual(ids[0], await SubmitAsync(request));
+        using var conflict = await client.PostAsJsonAsync("/api/article-jobs", request with { ToId = 10 }, ct);
+        Assert.AreEqual(HttpStatusCode.Conflict, conflict.StatusCode);
+        using var empty = await client.PostAsJsonAsync("/api/article-jobs", request with { RequestId = Guid.Empty }, ct);
+        Assert.AreEqual(HttpStatusCode.BadRequest, empty.StatusCode);
+        var saved = (await client.GetFromJsonAsync<ArticleJobView[]>("/api/article-jobs", ct))!.Single();
+        Assert.AreEqual(5L, saved.LastId);
+        Assert.AreEqual("paused", saved.Status);
+        Assert.AreNotEqual(ids[0], await SubmitAsync(request with { RequestId = Guid.NewGuid() }));
+        var legacy = request with { RequestId = null };
+        Assert.AreNotEqual(await SubmitAsync(legacy), await SubmitAsync(legacy));
+    });
+
     /// <summary>用不等量的状态分布区分聚合错误，包含同一时刻的失败和更晚的成功。</summary>
     [TestMethod]
     public Task OverviewCountsAndLatestFailuresAreReadOnly() => WithConsoleAsync(async (client, db, services, ct) =>
@@ -401,6 +431,7 @@ public sealed partial class ConsoleLiveTests
     [DataRow("ALTER TABLE data_source RENAME data_status TO obsolete", "data_source.data_status")]
     [DataRow("ALTER TABLE data_source RENAME pending_since TO obsolete", "data_source.pending_since")]
     [DataRow("ALTER TABLE data_source RENAME retry_queued_at TO obsolete", "data_source.retry_queued_at")]
+    [DataRow("ALTER TABLE processed_article DROP COLUMN published_at", "processed_article.published_at")]
     [DataRow("ALTER TABLE data_detail DROP COLUMN data_status", "data_detail.data_status")]
     [DataRow("ALTER TABLE channel_category ALTER COLUMN sort_no TYPE bigint", "channel_category.sort_no")]
     [DataRow("ALTER TABLE crawler_adapter DROP COLUMN parser_code", "crawler_adapter.parser_code")]

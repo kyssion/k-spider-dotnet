@@ -12,6 +12,37 @@ namespace KSpider.Admin.Scheduler;
 public sealed class ChannelRuntimeCache
 {
     private readonly ConcurrentDictionary<long, DateTimeOffset> _lastRuns = new();
+    // 只记录最近一次定时选点的失败原因。巡检只读，不参与到期计算或派发决策。
+    private readonly ConcurrentDictionary<long, string> _nodeWaits = new();
+
+    /// <summary>只有等待原因变化时才需要再次打印调度日志。同一渠道的选点操作已串行化。</summary>
+    internal bool RecordWait(long channelId, string reason)
+    {
+        if (GetWait(channelId) == reason)
+        {
+            return false;
+        }
+        _nodeWaits[channelId] = reason;
+        return true;
+    }
+
+    /// <summary>只读最近一次选点结论，未扫描或已解除时不推测原因。</summary>
+    internal string? GetWait(long channelId) => _nodeWaits.GetValueOrDefault(channelId);
+
+    /// <summary>渠道不再等待选点时清除旧提示，保留调度进度。</summary>
+    internal void ClearWait(long channelId) => _nodeWaits.TryRemove(channelId, out _);
+
+    /// <summary>不再参与扫描的渠道不能继续占用诊断缓存。</summary>
+    internal void ClearInactiveWaits(IEnumerable<long> active)
+    {
+        if (!_nodeWaits.IsEmpty)
+        {
+            foreach (var id in _nodeWaits.Keys.Except(active))
+            {
+                ClearWait(id);
+            }
+        }
+    }
 
     /// <summary>
     ///     用启动时读取的最近运行时间重置缓存。
@@ -20,6 +51,7 @@ public sealed class ChannelRuntimeCache
     public void Reset(IReadOnlyDictionary<long, DateTime> lastRuns)
     {
         _lastRuns.Clear();
+        _nodeWaits.Clear();
         foreach (var (channelId, lastRun) in lastRuns)
         {
             _lastRuns[channelId] = ToOffset(lastRun);
@@ -45,6 +77,7 @@ public sealed class ChannelRuntimeCache
     {
         // 数据库时钟回拨时与持久化更新的 greatest 保持一致。
         _lastRuns.AddOrUpdate(channelId, now, (_, previous) => previous > now ? previous : now);
+        ClearWait(channelId);
     }
 
     private static DateTimeOffset ToOffset(DateTime value)

@@ -9,6 +9,8 @@ SELECT 'channel', status, count(*) FROM channel GROUP BY status ORDER BY status;
 SELECT 'source', channel_id, count(*), sum(octet_length(raw)) FROM data_source GROUP BY channel_id ORDER BY channel_id;
 SELECT 'detail', channel_id, count(*), sum(octet_length(raw)) FROM data_detail GROUP BY channel_id ORDER BY channel_id;
 SELECT 'article', status, count(*), sum(octet_length(body)) FROM processed_article GROUP BY status ORDER BY status;
+SELECT 'monitor',bucket,sampled_at,alerts,online_nodes,running_tasks,pending,failed_articles,queued_jobs
+FROM sys_monitor_sample ORDER BY bucket;
 SELECT 'schedule', channel_id, last_run_at FROM sys_channel_schedule ORDER BY channel_id;
 SELECT 'job', id, kind, status, from_id, to_id, last_id, succeeded, failed, pending_count,
     next_lane, fresh_pending, upgrade_pending, retry_pending, oldest_ready_at, upgrade_since, last_success_at,

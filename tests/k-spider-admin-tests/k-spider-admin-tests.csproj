@@ -16,6 +16,8 @@
     </ItemGroup>
 
     <ItemGroup>
+        <None Include="../../web/src/features/channels/news-presets.json"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../db/001_business_tables.sql;../../db/002_sys_tables.sql"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <FrameworkReference Include="Microsoft.AspNetCore.App" />

@@ -85,6 +85,7 @@ public sealed class SchedulerLoop(
         var availableNodes = nodeDirectory.GetOnlineNodes(NodeTypes.Crawler).ToList();
         // 恢复的历史任务用数据库创建时间，首次调度与后续调度都按同一个时钟比较。
         var now = new DateTimeOffset(await tasks.GetDatabaseUtcNowAsync(cancellationToken));
+        runtimeCache.ClearInactiveWaits(activeChannels.Select(channel => channel.Id));
 
         // 有上限时按上次获派时间轮转，避免总是先扫描的短周期渠道占满名额。
         foreach (var channel in activeChannels.OrderBy(c => runtimeCache.GetLastRun(c.Id)))
@@ -98,6 +99,7 @@ public sealed class SchedulerLoop(
             catch (Exception exception) when (exception is JsonException or FormatException)
             {
                 // 单渠道配置错误不能拖垮整个调度循环；记录后跳过，等运维修正配置。
+                runtimeCache.ClearWait(channel.Id);
                 AdminLog.ScheduleInvalid(logger, channel.Id, exception.Message);
                 continue;
             }
@@ -158,10 +160,12 @@ public sealed class SchedulerLoop(
             }
             if (schedule is not null && !evaluator.IsDue(schedule, now, runtimeCache.GetLastRun(channel.Id), new DateTimeOffset(channel.UpdateTime)))
             {
+                runtimeCache.ClearWait(channel.Id);
                 return default;
             }
             if (await roundGuard.IsStillRunningAsync(channel.Id, tasks, ct))
             {
+                runtimeCache.ClearWait(channel.Id);
                 AdminLog.SchedulerSkipped(logger, channel.Id, "channel_round_in_progress");
                 return (null, null, "该渠道已有未结束任务");
             }
@@ -173,6 +177,7 @@ public sealed class SchedulerLoop(
             }
             catch (Exception ex) when (ex is JsonException or FormatException)
             {
+                runtimeCache.ClearWait(channel.Id);
                 AdminLog.ScheduleInvalid(logger, channel.Id, "采集规则无效");
                 return (null, null, "validation");
             }
@@ -180,8 +185,9 @@ public sealed class SchedulerLoop(
                 : NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting, nodeSelector.Capacity);
             if (node is null)
             {
-                AdminLog.SchedulerSkipped(logger, channel.Id, "no_compatible_crawler_node");
-                return (null, null, nodes.Any(n => n.CanExecute(plan.Detail.Execution))
+                var full = nodes.Any(n => n.CanExecute(plan.Detail.Execution));
+                ObserveWait(full ? "匹配节点已满载" : nodes.Count == 0 ? "无在线采集节点" : "在线节点能力不符，请核对适配器、执行版本和允许域名");
+                return (null, null, full
                     ? "匹配节点已满，请稍后重试" : "没有匹配的在线节点，请检查适配器和允许域名");
             }
 
@@ -205,6 +211,7 @@ public sealed class SchedulerLoop(
                         node = NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting, nodeSelector.Capacity);
                         if (node is null)
                         {
+                            ObserveWait("匹配节点已满载");
                             return (null, null, "匹配节点已满，请稍后重试");
                         }
                     }
@@ -212,6 +219,7 @@ public sealed class SchedulerLoop(
             }
             catch (ChannelUnavailableException)
             {
+                runtimeCache.ClearWait(channel.Id);
                 AdminLog.SchedulerSkipped(logger, channel.Id, "channel_unavailable");
                 // 另一管理端可能已推进进度。下次进入时先恢复缓存，避免反复用旧时间竞争。
                 _uncertain[channel.Id] = 0;
@@ -254,6 +262,15 @@ public sealed class SchedulerLoop(
         finally
         {
             gate.Release();
+        }
+
+        // 手动操作只能返回本次错误，不能让未启用计划的渠道产生长期等待告警。
+        void ObserveWait(string reason)
+        {
+            if (schedule is null || runtimeCache.RecordWait(channel.Id, reason))
+            {
+                AdminLog.SchedulerSkipped(logger, channel.Id, reason);
+            }
         }
     }
 

@@ -134,7 +134,7 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
     {
         const string sql = """
             UPDATE channel
-            SET status=@status::text, update_time=now()
+            SET status=@status::text, update_time=greatest(clock_timestamp(),update_time+interval '1 microsecond')
             WHERE id=@id::bigint AND status <> 'retired'
             """;
 

@@ -104,6 +104,18 @@ public sealed class PostgresRepositoryLiveTests
             await Assert.ThrowsExactlyAsync<ChannelUnavailableException>(() =>
                 tasks.InsertAsync(insert with { RequiredChannelUpdateTime = active.UpdateTime.AddSeconds(-1) }, ct));
             task = (await tasks.InsertAsync(insert with { RequiredChannelUpdateTime = active.UpdateTime }, ct)).Id;
+            // 编辑窗口仍持有启用版本。暂停后旧表单不得改名，也不能导致调度重新建单。
+            Assert.IsTrue(await channels.UpdateStatusAsync(channel.Value, "paused", ct));
+            var stale = input with { ExpectedUpdateTime = active.UpdateTime, ChannelName = "旧窗口" };
+            Assert.AreEqual(WriteStatus.Conflict, (await channels.SaveChannelAsync(channel, stale, ct)).Status);
+            var paused = await channels.GetAsync(channel.Value, ct);
+            Assert.IsNotNull(paused);
+            Assert.AreEqual("paused", paused.Status);
+            Assert.AreEqual(input.ChannelName, paused.ChannelName);
+            await Assert.ThrowsExactlyAsync<ChannelUnavailableException>(() => tasks.InsertAsync(insert, ct));
+            var current = stale with { ExpectedUpdateTime = paused.UpdateTime, Status = "paused" };
+            Assert.AreEqual(WriteStatus.Applied, (await channels.SaveChannelAsync(channel, current, ct)).Status);
+            Assert.AreEqual(WriteStatus.Conflict, (await channels.SaveChannelAsync(channel, current, ct)).Status);
             Assert.AreEqual(WriteStatus.Conflict, (await channels.DeleteChannelAsync(channel.Value, ct)).Status);
             Assert.AreEqual(WriteStatus.Applied, (await channels.SaveChannelAsync(channel, input with { Status = "retired" }, ct)).Status);
             Assert.IsFalse(await channels.UpdateStatusAsync(channel.Value, "active", ct));

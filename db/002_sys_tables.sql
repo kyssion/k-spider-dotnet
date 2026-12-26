@@ -175,6 +175,10 @@ COMMENT ON COLUMN sys_article_job.last_error IS '最近存储故障的脱敏摘�
 COMMENT ON COLUMN sys_article_job.pending_count IS '增量批次提交前可立即加工的剩余数';
 COMMENT ON COLUMN sys_article_job.create_time IS '入队时间';
 COMMENT ON COLUMN sys_article_job.update_time IS '最近批次提交时刻';
+-- 旧作业和未声明提交意图的请求均为空，独立重复重放同一范围仍然合法。
+ALTER TABLE sys_article_job ADD COLUMN IF NOT EXISTS request_id uuid;
+COMMENT ON COLUMN sys_article_job.request_id IS '控制台重放请求编号，作业保留期间唯一';
+CREATE UNIQUE INDEX IF NOT EXISTS sys_article_job_request_idx ON sys_article_job(request_id);
 CREATE INDEX IF NOT EXISTS sys_article_job_status_idx ON sys_article_job(status,id);
 CREATE INDEX IF NOT EXISTS sys_article_job_blocked_idx ON sys_article_job(storage_detail_id,storage_input_time)
     WHERE storage_failures>0 AND status IN ('queued','paused');
@@ -248,3 +252,24 @@ COMMENT ON COLUMN sys_host_cooldown.lease_token IS '仅允许当前请求释放�
 COMMENT ON COLUMN sys_host_cooldown.lease_until IS '释放未确认时最早允许人工核对的数据库时间';
 COMMENT ON COLUMN sys_host_cooldown.cooldown_until IS '主机允许再次请求的最早时间';
 COMMENT ON COLUMN sys_host_cooldown.last_error IS '触发冷却的脱敏原因';
+
+-- 只保留巡检汇总，时段主键同时限制重复写与历史读取范围。
+CREATE TABLE IF NOT EXISTS sys_monitor_sample (
+    bucket           timestamptz PRIMARY KEY,
+    sampled_at       timestamptz NOT NULL,
+    alerts           int NOT NULL,
+    online_nodes     int NOT NULL,
+    running_tasks    bigint NOT NULL,
+    pending          bigint,
+    failed_articles  bigint NOT NULL,
+    queued_jobs      bigint NOT NULL
+);
+COMMENT ON TABLE sys_monitor_sample IS '最近七天成功巡检的五分钟汇总';
+COMMENT ON COLUMN sys_monitor_sample.bucket IS '按数据库时钟对齐的 UTC 五分钟起点';
+COMMENT ON COLUMN sys_monitor_sample.sampled_at IS '该时段首次成功入库的巡检时间';
+COMMENT ON COLUMN sys_monitor_sample.alerts IS '当前触发的告警条数';
+COMMENT ON COLUMN sys_monitor_sample.online_nodes IS '在线采集连接数';
+COMMENT ON COLUMN sys_monitor_sample.running_tasks IS '在线采集节点自报在跑合计';
+COMMENT ON COLUMN sys_monitor_sample.pending IS '最近加工待办数，心跳缺失时为空';
+COMMENT ON COLUMN sys_monitor_sample.failed_articles IS '当前输入解析失败的文章数';
+COMMENT ON COLUMN sys_monitor_sample.queued_jobs IS '含退避等待的排队重放数';

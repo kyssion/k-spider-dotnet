@@ -49,6 +49,11 @@ public sealed partial class ConsoleLiveTests
             Assert.IsEmpty(dispatcher.Dispatches);
             var before = await client.GetFromJsonAsync<OperationsView>("/api/operations", ct);
             Assert.IsNotNull(before);
+            var conflict = before.AlertItems.Single(item => item.Key == "conflict:1");
+            Assert.AreEqual("critical", conflict.Severity);
+            Assert.AreEqual("conflict", conflict.Code);
+            Assert.AreEqual(1L, conflict.ChannelId);
+            CollectionAssert.AreEqual(new long[] { 1, 2 }, conflict.TaskIds!.ToArray());
             Assert.IsTrue(before.Alerts.Any(a => a.Contains("渠道 1 在途任务冲突 #1、#2", StringComparison.Ordinal)));
             // 模拟其他管理进程已取消原任务，本机只持有旧映射。
             sql.CommandText = "UPDATE sys_task SET status='cancelled' WHERE id=1";
