@@ -1,7 +1,7 @@
 # 功能与数据源清单
 
 > 状态：持续更新
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 / 现状 / 缺口"，不定义规则与机制；规则分别以 [data-model.md](../10-architecture/data-model.md)、[crawler.md](../10-architecture/crawler.md)、[distributed.md](../10-architecture/distributed.md)、[auth.md](../10-architecture/auth.md) 为准。
 
@@ -11,7 +11,7 @@ k-spider 的能力与数据源清单，按域组织。本文只描述"有什么 
 
 ### 数据源清单
 
-v2 的首条渠道为国家统计局最新发布，见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。新浪财经滚动和每日经济新闻头条预设见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。证监会要闻和同花顺财经要闻见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。下表只列 v1 曾实现的源。
+v2 的首条渠道为国家统计局最新发布，见 [0007-stats-channel.md](../40-specs/0007-stats-channel.md)。新浪财经滚动和每日经济新闻头条预设见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。证监会要闻和同花顺财经要闻见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。华尔街见闻免费文章和东方财富财经导读见 [0030-json-articles.md](../40-specs/0030-json-articles.md)。格隆汇和同花顺快讯见 [0033-inline-flashes.md](../40-specs/0033-inline-flashes.md)。下表只列 v1 曾实现的源。
 
 | 源 | 内容域 | 数据形态 | 管线表达 |
 |---|---|---|---|
@@ -52,7 +52,7 @@ v1 源知识与夹具登记见 [TestData/README.md](../../src/k-spider-test/Test
 
 ## 数据加工
 
-周期加工和控制台重放见 [0014-operations.md](../40-specs/0014-operations.md)，故障处理与结果核对见 [0015-recovery.md](../40-specs/0015-recovery.md)，异常隔离与队列推进见 [0022-queue-progress.md](../40-specs/0022-queue-progress.md)，请求保护与恢复验收见 [0023-request-and-recovery.md](../40-specs/0023-request-and-recovery.md)，独立命令见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
+周期加工和渠道编辑与重放保护见 [0025-scheduled-recovery.md](../40-specs/0025-scheduled-recovery.md)，控制台重放见 [0014-operations.md](../40-specs/0014-operations.md)，故障处理与结果核对见 [0015-recovery.md](../40-specs/0015-recovery.md)，异常隔离与队列推进见 [0022-queue-progress.md](../40-specs/0022-queue-progress.md)，请求保护与恢复验收见 [0023-request-and-recovery.md](../40-specs/0023-request-and-recovery.md)，独立命令见 [0010-article-batch.md](../40-specs/0010-article-batch.md)。
 
 ## 分析功能
 
@@ -79,7 +79,7 @@ v1 曾有总览 / 新闻 / 快讯 / 分析 / 任务 / 重放页面；前端代�
 - 任务控制：手动触发、取消、失败重试（[0009-task-retry.md](../40-specs/0009-task-retry.md)）；渠道暂停/恢复经 admin 调度接口受理（任务状态在 `sys_task`，见 [distributed.md](../10-architecture/distributed.md)）；
 - 派生表管理：定义/血缘/刷新触发（依赖分析层）；
 - 分析看板：视图驱动的图表（依赖分析层）；
-- 文章检索、原文核对与重放见本文「数据加工」。
+- 文章检索、原文核对与重放见本文「数据加工」。发布时间、检索与连续阅读见 [0032-article-reading.md](../40-specs/0032-article-reading.md)。分渠道产出与样例核对见 [0031-channel-quality.md](../40-specs/0031-channel-quality.md)。
 
 首期页面规格见 [0001-auth-login-users.md](../40-specs/0001-auth-login-users.md)、
 [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md)、
@@ -88,6 +88,7 @@ v1 曾有总览 / 新闻 / 快讯 / 分析 / 任务 / 重放页面；前端代�
 
 ## 运维功能
 
+- 控制台排查、负载与趋势入口见 [web.md](../10-architecture/web.md)「运行排查」。
 - 节点在途上限与文章积压诊断见 [admin.md](../10-architecture/admin.md)「加工积压和节点上限」。
 
 v1 有配置 / 部署 / 监控基础；以下为目标能力，部署与运维目标见 [roadmap.md](roadmap.md)「M6」，

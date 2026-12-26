@@ -1,7 +1,7 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 已发现但尚未处理的问题，以及**可复现步骤、当前影响、处理方向**。
 
@@ -16,6 +16,8 @@
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
 | 26 | 证监会要闻实站试采尚未通过 | 现站详情入库和加工缺少实证 | [testing.md](../30-guides/testing.md)「四站小批量实测」 | 核实官方公开直达入口与访问条件，取得授权后再小批量复测，保留跳转限制 |
+| 73 | 大库全文检索并发超时 | 偏载时共享名额可能拖慢轻载客户端。隔离测试按日期预留能缩短单日等待，仍有宽日期超期 | [testing.md](../30-guides/testing.md)「多客户端检索与日期预留」「检索排队和请求期限」及「隔离库文章检索索引对照」 | 对照固定预留和临时借用，核对后到请求的等待与取消，保留字面匹配和精确总数 |
+| 76 | 两页快讯任务完成仍可能漏稿 | 格隆汇突发超过窗口时缩短间隔仍会漏稿，额外页数受起点和批量影响。同花顺重派时页码移动也可能跳过旧稿 | [testing.md](../30-guides/testing.md)「格隆汇补读预算」「快讯轮询间隔与重派成本」及「快讯缺口的可辨识性」 | 核对预算不足及续读异常时的停止条件和时效，避免把未知缺口报成精确漏稿数 |
 
 ## 能力缺口（按 roadmap 推进）
 
@@ -25,6 +27,17 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 75 | 主机休眠时容量测量可能低估吞吐，原迟到检查仍通过 | [CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 新增墙钟偏差检查，异常样本与重跑见 [testing.md](../30-guides/testing.md)「部署模板与快速轮询」 |
+| 74 | 新浪财经稿件尾部推广和责任编辑进入正文，搜索推广词误命中 | [QualityTests.cs](../../tests/k-spider-process-tests/QualityTests.cs) 对照同一原稿升级前后的内容与重放。[CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 核对推广语零命中和原文字节，规则见 [process.md](../10-architecture/process.md)「结构与约定」 |
+| 69 | 渠道到期却没有任务时无法区分节点离线、能力和容量 | 按 [0042-schedule-wait.md](../20-adr/0042-schedule-wait.md) 补充诊断。[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 覆盖心跳与库内配额、原因切换、建单解除及去重，[diagnostics.spec.ts](../../web/tests/diagnostics.spec.ts) 核对告警定位 |
+| 70 | 列表主机许可过期未释放时，未发送请求仍触发自动重派 | 按 [0043-unreleased-host-retry.md](../20-adr/0043-unreleased-host-retry.md) 扩展保护。[RetryCooldownLiveTests.cs](../../tests/k-spider-admin-tests/Live/RetryCooldownLiveTests.cs) 核对三种写入模式、有效占用、整轮期限、推送失败和可执行的异域历史 |
+| 71 | 领取详情在队首资源行等待，期间占有任务锁 | [WorkloadLiveTests.cs](../../tests/k-spider-crawler-tests/WorkloadLiveTests.cs) 持有首行锁直到后项写入和独立连接取消成功，解锁后下一轮补齐 |
+| 72 | 重放回执丢失后刷新、离开页面或换区间会遗失原请求标识 | [operations.spec.ts](../../web/tests/operations.spec.ts) 核对重试、主动重放、取消确认与存储不可用时的提示 |
+| 67 | 新增巡检表后，旧守卫仍按七张系统表检查 | [DdlContractTests.cs](../../tests/k-spider-guards/DdlContractTests.cs) 用实际建表集合反查各基线清单，补入巡检表及其注释检查 |
+| 68 | 日常 CI 生成过渡测试报告后未核对逐例清单 | [ci.yml](../../.github/workflows/ci.yml) 的后端作业读取本次运行的指定报告，检查规则见 [testing.md](../30-guides/testing.md)「测试分层」 |
+| 66 | 列表主机冷却时空重派消耗次数 | [RetryCooldownLiveTests.cs](../../tests/k-spider-admin-tests/Live/RetryCooldownLiveTests.cs) 核对可执行待办和节点能力，跨进程恢复见 [0025-scheduled-recovery.md](../40-specs/0025-scheduled-recovery.md) |
+| 64 | 旧编辑表单可能覆盖其他窗口刚执行的暂停 | [real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 双窗口检查编辑冲突和刷新后状态 |
+| 65 | 重放回执丢失后再次提交可重复入队 | [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证并发去重、冲突与主动重放 |
 | 58 | 还原演练错误拒绝未配置计划的渠道 | 复现和阻断验证见 [testing.md](../30-guides/testing.md)「指定 Linux 测试机」 |
 | 59 | 换版大量积压拖延新稿，隔离记录与历史清理锁阻塞整批 | [WorkloadLiveTests.cs](../../tests/k-spider-process-tests/WorkloadLiveTests.cs) 复核轮转、单条批量重启、让锁与补偿 |
 | 60 | 告警随数量改变反复恢复，心跳无法辨别文章停滞 | [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 验证告警身份与积压年龄，展示回归见 [operations.spec.ts](../../web/tests/operations.spec.ts) |

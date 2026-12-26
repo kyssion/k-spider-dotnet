@@ -1,7 +1,7 @@
 # 首次跑通
 
 > 状态：持续更新
-> 最后更新：2026-12-24
+> 最后更新：2026-12-25
 本文范围：环境准备、数据库初始化、启动与首次验证；日常命令见 [dev-workflow.md](dev-workflow.md)。
 
 让新加入的人在最短时间内把仓库跑起来，并能判断「跑起来了」与「业务已实现」不是一回事。
@@ -117,7 +117,7 @@ FROM processed_article ORDER BY detail_id DESC LIMIT 10;
 
 ## 待确认事项
 
-- 生产网络与反向代理拓扑仍待确定，节点接入步骤见 [dev-workflow.md](dev-workflow.md)「远程节点接入」。
+- 生产部署见 [dev-workflow.md](dev-workflow.md)「生产环境待确认清单」「远程节点接入」。
 
 ## 相关文档
 

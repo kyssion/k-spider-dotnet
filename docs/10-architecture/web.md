@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -80,7 +80,7 @@ app → pages → features → components
 | `/channels/:id` | 渠道详情 | 渠道详情、暂停/恢复、手动采集 | [0003-channel-management.md](../40-specs/0003-channel-management.md) |
 | `/tasks` | 任务列表 | `GET /api/tasks` | 本页 |
 | `/tasks?task=:id` | 任务详情 Sheet | 任务详情、取消与重新执行 | 本页 |
-| `/nodes` | 节点状态 | `GET /api/nodes` | 本页 |
+| `/nodes` | 节点状态 | 持久镜像和采集连接的能力目录 | [0026-console-triage.md](../40-specs/0026-console-triage.md) |
 | `/raw-data` | 原始数据浏览 | `GET /api/raw-data/sources` | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
 | `/raw-data/sources/:id` | 原始数据详情 | 详情与 raw | [0002-raw-data-browser.md](../40-specs/0002-raw-data-browser.md) |
 | `/articles` | 文章 | 见本文「文章和运行状态」 | [0014-operations.md](../40-specs/0014-operations.md) |
@@ -91,6 +91,8 @@ app → pages → features → components
 - 总览用 CSS 绘制环图，原始数据、文章和运行保障路由共用延迟加载块，包含原文阅读器、加工查询及这些页面专用的 API，分块规则见 [vite.config.ts](../../web/vite.config.ts)。
 - 失败任务可从列表或抽屉确认重新执行。交互见 [0009-task-retry.md](../40-specs/0009-task-retry.md)。
 - `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
+
+渠道编辑绑定打开时的版本，冲突时保留输入，重新打开后再核对。重放确认后按详情区间在当前标签页会话中保留未确认的请求编号。刷新或离开后再次确认同一区间沿用原编号，收到回执后主动提交生成新编号。存储不可用时提示用户，仅保证当前面板的重试。服务端去重范围见 [admin.md](admin.md)「文章与运行保障」。
 
 渠道配置维护沿用渠道页，写入和目录接口见 [admin.md](admin.md)「配置维护」，交互见 [0005-channel-configuration.md](../40-specs/0005-channel-configuration.md)。
 渠道表单提供统计局预设与通用采集规则编辑、适配器组合和在线匹配数量。规格见 [0008-channel-execution.md](../40-specs/0008-channel-execution.md)。
@@ -138,7 +140,7 @@ app → pages → features → components
 - 动效 150–200ms，尊重 `prefers-reduced-motion`；不使用无意义动画。
 - 颜色对比度满足 WCAG AA；暗色主题单独检查。
 
-渠道表单允许选择间隔或日历模式。调度摘要保留输入的时区，规则见 [distributed.md](distributed.md)「渠道调度」。财经预设填入两个适配器和可编辑的规则，不改变调度开关、渠道状态或无关扩展。见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。专用列表仅在配套适配器已登记时提供预设，见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。
+渠道表单允许选择间隔或日历模式。调度摘要保留输入的时区，规则见 [distributed.md](distributed.md)「渠道调度」。财经预设填入两个适配器和可编辑的规则，不改变调度开关、渠道状态或无关扩展。见 [0013-news-presets.md](../40-specs/0013-news-presets.md)。专用列表仅在配套适配器已登记时提供预设，见 [0016-news-sources.md](../40-specs/0016-news-sources.md)。[0030-json-articles.md](../40-specs/0030-json-articles.md) 的专用 JSON 入口、主机和字段只读，仍可设置批量和请求间隔。
 
 ## 核心流程
 
@@ -188,15 +190,35 @@ app → pages → features → components
 
 ### 文章和运行状态
 
-`/articles` 支持按渠道、关键词与加工状态筛选，列表与详情标明当前原文匹配状态，详情只渲染文本，提供原文定位和重放确认。`/operations` 展示运行告警、加工进度、采集时间与只读保留期预览，支持筛选作业、按入队编号追踪和恢复暂停的重放。接口见 [admin.md](admin.md)「文章与运行保障」。
+运行保障按需查询 [admin.md](admin.md)「分渠道文章质量」，允许刷新、失败重试和按样例查看原文。无分母或延迟样本时显示缺测，区别于已知零值。
+
+文章列表把查询取消信号传到统一 HTTP 客户端，切换筛选或离开页面时停止无人订阅的旧请求，仍有其他订阅者的同条件请求继续。
+
+`/articles` 支持按渠道、关键词、发布时间和加工状态筛选，列表与详情标明当前原文匹配状态，详情只渲染文本，提供原文定位和重放确认。`/operations` 展示运行告警、加工进度、采集时间与只读保留期预览，支持筛选作业、按入队编号追踪和恢复暂停的重放。接口见 [admin.md](admin.md)「文章与运行保障」。
+
+### 运行排查
+
+[ChannelDiagnostics.tsx](../../web/src/features/operations/ChannelDiagnostics.tsx) 在运行保障的完整快照内按 `channel` 搜索名称，输入 `#编号` 精确定位。选项 `scope` 可限定待核对、有待回填或有到期资源。待核对汇集明确指向渠道的告警和异常字段，普通排队与到期预览单独筛选。该视图不改变告警口径。每页十条，`channelPage` 与作业页码独立，切换条件保留重放预填值。手动刷新同时重读监控、加工作业和当前显示的隔离批次。
+
+[diagnostics.ts](../../web/src/features/operations/diagnostics.ts) 优先使用 [admin.md](admin.md)「运行诊断」的结构化字段。级别筛选仅改变告警列表。关联渠道须在本次快照内，任务清单必须全部为有效编号。旧服务才使用文案匹配，无法确认时保留原文。异常样例走原始数据详情。从渠道或任务详情进入时定位到 `#diagnostics`。最新任务和带报告的任务分别显示，时间与影响范围按渠道汇总。
+
+[TrendPanel.tsx](../../web/src/features/operations/TrendPanel.tsx) 在展开时独立查询并每五分钟更新。切换指标复用相同窗口的数据，折叠后停止轮询。原生 SVG 保留时间间隔，可用指针或键盘滑块核对所选读数及控制台时区下的时间。峰值只统计窗口中实际返回的有效读数。
+
+[NodesPage.tsx](../../web/src/pages/NodesPage.tsx) 独立读取节点镜像和上报目录，只有后者用于能力排查。每十五秒刷新连接负载和最近联系时间，达到或超过配置上限时标记提示。旧服务缺少负载时只显示能力。[CrawlFields.tsx](../../web/src/features/channels/CrawlFields.tsx) 逐节点列出版本、适配器和域名缺口。能力匹配不表示节点有空位。任务页传递完整 UUID 到既有 `nodeId` 筛选，可叠加状态和页码。编号无效时不查询列表，切换条件不沿用旧行。
+
+[TaskHostReview.tsx](../../web/src/features/tasks/TaskHostReview.tsx) 在操作员主动核对时读取运行保障快照，依据 v1 任务包的列表入口显示该主机最近一次查询的等待信息。缺少可核对的地址时省略入口，未报告等待也不能据此断言重派会成功。判据见 [distributed.md](distributed.md)「采集故障与主机冷却」。
 
 ### 试采与持续运行
 
-新建财经渠道套用预设时默认持续追新（skip，列表保存上限 10000，详情每轮 20）。列表上限留空沿用详情上限，切换到覆盖、追加或单条试采时不提交独立列表预算。单条试采使用 overwrite、批量 1 并关闭定时调度。切换为持续追新不会主动启用调度。编辑旧渠道不会自动切换方案，重新套用预设会重填采集规则。
+新建非快讯财经渠道套用预设时默认持续追新（skip，列表保存上限 10000，详情每轮 20）。列表上限留空沿用详情上限，切换到覆盖、追加或单条试采时不提交独立列表预算。单条试采使用 overwrite、批量 1 并关闭定时调度。切换为持续追新不会主动启用调度。编辑旧渠道不会自动切换方案，重新套用预设会重填采集规则。
 
 运行保障并列展示最新任务与历史产出，单列主机冷却与待核对许可。操作员核对主机及等待要求后才能二次确认，冲突时刷新。渠道详情待办按原因展示，异常计数与异常时间分别给出条数和样例资源编号，旧响应缺少字段时省略对应提示。另展示最久未推进的可执行重放、等待起点与游标，旧响应缺项时不推算进度。
 
 运行保障按 [admin.md](admin.md)「持续运行接口」展示任务产出、追新已提交页、中断位置与停止原因，兼容旧版缺失原因的报告，区分详情存储拒写与文章增量拒写。恢复时核对渠道、资源与操作编号并二次确认，冲突后重新读取当前隔离记录。
+
+### 阅读和快讯入口
+
+文章页按 [admin.md](admin.md)「文章阅读筛选」保留日期、渠道、状态、关键词和页码。可在抽屉连续翻阅并核对当前原文，源站发布时间与最近加工分开显示。快讯预设按 [crawler.md](crawler.md)「列表全文快讯」锁定分页与写入方式，不主动开启调度。
 
 ## 配置
 
@@ -220,6 +242,32 @@ app → pages → features → components
 - 新增页面必须有路由级 E2E 或组件测试，至少覆盖主路径与错误态；不得用截图快照代替行为断言。
 - ESLint 同时启用 jsdoc 规则：导出成员必须有 JSDoc，且 `@param`/`@returns`/类型/标签与实际签名一致；C# 后端由 XML 文档编译检查参数名。
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
+
+### 全包体积优化
+
+[vite.config.ts](../../web/vite.config.ts) 按 [0041-web-minification.md](../20-adr/0041-web-minification.md) 仅在生产构建启用 Terser 两轮压缩。[Icon.tsx](../../web/src/components/ui/Icon.tsx) 用路径字符串表示单路径图标，保留特殊描边和独立形状。
+
+2026-12-25 增加 [0027-monitoring.md](../40-specs/0027-monitoring.md) 后，以 Vite 的 build API 在同一工作区分别执行默认压缩和两轮压缩，并对生产产物运行 `pnpm check:bundle --routes`。十条路由按实际发起 API 请求时已加载的文件计量，接口使用隔离响应。下表单位为字节。两组构建均未改变预算，CSS gzip 均为 7784。
+
+| 脚本 | 本轮起点 | 新功能与默认压缩 | 新功能与两轮压缩 |
+| --- | ---: | ---: | ---: |
+| 全包原始 | 435475 | 440167 | 435358 |
+| 全包 gzip | 137891 | 139729 | 136640 |
+| 入口 gzip | 125136 | 125469 | 122666 |
+
+[cn.ts](../../web/src/lib/cn.ts) 通过 tailwind-merge 的自定义配置合并组件使用的样式。新增工具类时应检查同前缀的不同属性和单向覆盖关系。[cn.test.ts](../../web/src/lib/cn.test.ts) 从 TSX 字符串提取静态工具类，两两对照完整默认配置。动态拼接的类名不在该扫描范围内。
+
+[index.css](../../web/src/index.css) 直接定义固定阴影、徽标内描边、输入焦点和悬停效果，排除合并规则表与非样式标识符 filter、outline。焦点样式与布局覆盖在 [configuration-reading.spec.ts](../../web/tests/configuration-reading.spec.ts) 通过浏览器的计算样式复核。
+
+2026-12-25 在加入运行排查功能前，同一工作区先后执行生产构建和 `pnpm check:bundle --routes`。十条路由中，六条只加载入口脚本，另四条还加载数据页面块。下表单位为字节。
+
+| 资源 | 优化前 | 优化后 |
+| --- | ---: | ---: |
+| 全包 JS 原始 | 443682 | 424649 |
+| 全包 JS gzip | 139954 | 134692 |
+| 入口 JS gzip | 128612 | 123351 |
+| 全包 CSS 原始 | 39688 | 35119 |
+| 全包 CSS gzip | 8276 | 7754 |
 
 ## 待确认事项
 

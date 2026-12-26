@@ -45,6 +45,8 @@ k-spider-dotnet/                     仓库根 = 解决方案根
 ├── web/                            前端项目（Node/pnpm，由 admin 托管构建产物）
 ├── src/
 │   ├── ArticleInputs.cs            加工和查询共用的输入版本判据
+│   ├── InlineFlash.cs              快讯原始条目的身份与全文判据
+│   ├── JsonArticle.cs              JSON 稿件身份与正文可见性校验
 │   ├── DetailInputs.cs             采集和故障恢复共用的资源版本判据
 │   ├── k-spider-crawler/           底层：原始数据抓取
 │   ├── k-spider-process/           中间层：数据加工

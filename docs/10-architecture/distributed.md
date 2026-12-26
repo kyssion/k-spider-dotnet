@@ -1,7 +1,7 @@
 # k-spider 分布式架构方案
 
 > 状态：持续更新
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 本文定义系统设施表语义、状态机、调度、对账、取消与故障边界；物理结构以
 [002_sys_tables.sql](../../db/002_sys_tables.sql) 为唯一权威。业务表、平台架构与认证见本文「相关文档」。
@@ -90,6 +90,8 @@ admin 读 `channel.schedule` 生成渠道轮任务包 → 按本文「渠道任�
 
 依据 [0033-crawl-continuity.md](../20-adr/0033-crawl-continuity.md)，进程内互斥和启动恢复仅作预检。首次建单在 PostgreSQL 读已提交事务中锁定渠道行，复核启用状态和配置版本。取得锁后用新语句检查同渠道非终态任务。自动建单还以最新持久进度和数据库时间复核原间隔或日历计划，防止其他管理端的任务已结束而本地缓存落后。手动建单免周期检查，仍互斥并推进同一进度。提交后才下行。重派不新建任务。按 [0034-operational-continuity.md](../20-adr/0034-operational-continuity.md)，自动与人工重派也在同一渠道锁内，以新语句排除自身后复核其他非终态任务。有冲突不改变节点、状态、次数或代次，不下行，告警列出冲突编号。到期终结与人工取消仍按原规则处理。继续用 task_detail 的渠道号，不增加列。保护范围为同库同 schema 的建单，节点目录、探测与取消路由仍在各自进程内。
 
+`sys_article_job.request_id` 是可空且唯一的重放请求编号。旧行、增量及未提供编号的重放保持空值，作业清理同时释放编号。
+
 `sys_article_job` 存储批次进度、跳过数、最近游标推进时间 last_progress_at（旧作业和未推进时为空）、最近人工恢复时间 resumed_at（仅成功恢复时按数据库时间记录，旧记录为空）、连续存储故障次数、失败详情及输入时间、脱敏错误与下次重试时间，属于独立加工进程，生命周期见 [process.md](process.md)「周期与重放作业」，不参与采集互斥或节点重派。
 
 ### 时间基准
@@ -143,6 +145,10 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 对账重发模型成立的架构级假设：**任务重复执行无副作用**——overwrite 模式 upsert 幂等、append 模式 `record_key` 含时间窗（见 [data-model.md](data-model.md) 的写入规则）。crawler 实现必须保证此性质。
 
+### 巡检样本
+
+`sys_monitor_sample` 为后台监控独占的汇总表。以数据库时间的 UTC 五分钟起点作主键，同一时段保留首次成功写入的巡检结果。每次采样在同一语句清理本表实际采样时间早于七天前的记录。巡检中断时暂停清理，恢复后继续，不补历史。仅记录 [admin.md](admin.md)「运行诊断」列出的计数与时间，待办未知时保留空值。在线数与在跑合计取同一批采集连接，不保存节点标识、主机、告警正文或单条心跳。样本写入失败不撤销当轮告警，不参与调度恢复。
+
 ## 数据与接口
 
 ### gRPC 双向流
@@ -195,6 +201,8 @@ admin 定期 DELETE 终态且 `update_time` 超过 N 天（默认 7 天，配置
 
 sys_host_cooldown 以小写主机名为键，同库节点使用数据库时间。仅在请求前后执行短语句，按令牌占用主机，60 秒到期仍持有令牌表示释放未确认，禁止自动接管。review_id 是每次占用重新生成的公开恢复编号，独立于许可。released_token 仅用于内部辨认上次释放的提交应答丢失。人工核对只允许解除同编号、已到期且无有效冷却的占用。主机错误（含 HTTP 200 已识别的访问限制）至少等待一分钟，Retry-After 的日期或秒数更长时取更晚期限。历史详情与列表经过同一检查。只记录脱敏原因，不保存 URL 或凭据。
 
+按 [0039-retry-cooldown.md](../20-adr/0039-retry-cooldown.md) 和 [0043-unreleased-host-retry.md](../20-adr/0043-unreleased-host-retry.md)，仅自动重派 run_failed 时核对冻结快照的第一页主机，内置统计局沿用固定主机。无可识别快照的历史任务沿用原判据。渠道锁后按数据库时间判断，冷却未结束或许可已到期仍有令牌时，保留状态、代次、更新时间和失败次数。尚未到期的短时占用不触发此保护。等待期间仅 skip 可继续回填，须有可领取的其他主机详情，目标节点具备相应域名及两个适配器，且详情主机无冷却或占用。阻塞解除后重新参与对账。原有整轮期限、次数上限、暂停、退役、手动重试及网关许可继续生效。
+
 sys_task.extra 的 completed_pages、failed_page、list_complete 和 list_stop_reason 描述最新派发的追新列表进度，接单时重置，已提交页面与产出同事务推进。部分结果不能代表未扫描的数量。
 
 ### 节点容量与周期快照
@@ -202,6 +210,10 @@ sys_task.extra 的 completed_pages、failed_page、list_complete 和 list_stop_r
 按 [0037-workload-and-acceptance.md](../20-adr/0037-workload-and-acceptance.md)，管理端在渠道锁后以节点为单位串行核对派发容量。pushing、pushed 和 running 占用名额，失败等待重派与终态释放。自动建单、手动执行和重派共享上限，换代时扣除原任务本身。心跳尚未更新且首选节点实际满载时，建单可改选其他兼容节点。重派仅在确认原记录未变且本次未换代时改选，每个候选最多试一次，仍须遵守原节点回派限制。未能分配时不更改派发代次、次数或调度进度。
 
 系统作业表的增量心跳增加 next_lane（下一优先类）、fresh_pending、upgrade_pending、retry_pending、oldest_ready_at、upgrade_since 和 last_success_at。历史数据未知时为空。历史 retry_first 为真时下一批从新稿开始，否则从到期重试开始。新记录保留该字段供回退使用，重放仍使用独立游标与推进时间。
+
+### 快讯任务断点
+
+格隆汇按 [0048-inline-flashes.md](../20-adr/0048-inline-flashes.md) 将下一页数字稿号保存为 sys_task.extra.live_cursor，零表示本任务的窗口已提交完毕。每次提交页时同步写入，在原有派发代次锁内生效。相同任务重派保留先前成功页和断点，未提交的页重读。新任务从首页开始，依靠资源键排除存量。同花顺页码随新增内容漂移，重派从头扫描，不持久化页码。两种方式只覆盖指定窗口，不承诺跨窗口无遗漏。
 
 ## 配置
 
@@ -214,6 +226,8 @@ sys_task.extra 的 completed_pages、failed_page、list_complete 和 list_stop_r
 - 状态机、派发 token、条件更新、对账重派、取消检查点必须有测试；admin 侧已在 `tests/k-spider-admin-tests/` 覆盖状态机、同渠道互斥、任务生命周期与对账重派/放弃；
 - 协议、故障演练与数据库回归的边界见 [testing.md](../30-guides/testing.md)。节点接入与日历调度分别按 [0011-node-access.md](../40-specs/0011-node-access.md) 和 [0012-calendar-schedule.md](../40-specs/0012-calendar-schedule.md) 验收。
 - 文档与 DDL 的引用检查见 [testing.md](../30-guides/testing.md)「测试分层」。
+
+[0045-json-article-sources.md](../20-adr/0045-json-article-sources.md) 的两组来源使用既有适配器编码与精确域名匹配，任务规则见 [crawler.md](crawler.md)「配对 JSON 文章」。不增加调度流字段。
 
 ## 待确认事项
 

@@ -1,7 +1,7 @@
 # 日常开发流程
 
 > 状态：持续更新
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 本文范围：常用命令、端口、脚本行为、脚本选型、进程收尾、提交与推送、环境排错。首次环境准备见
 [getting-started.md](getting-started.md)。
 
@@ -45,6 +45,7 @@
 | process 重放详情 ID 10 到 20 | `dotnet run --project src/k-spider-process -- --replay 10 20` |
 | process 数据库回归 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-process-tests --filter "TestCategory=Live"` |
 | v2 全部数据库联调 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test k-spider-dotnet.sln -c Release --filter "TestCategory=Live"` |
+| 混合负载与故障恢复 | `bash scripts/measure-capacity.sh 100000 60 100 24 5`，参数见本文「脚本行为」 |
 | crawler 离线测试 | `dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory!=Live"` |
 | crawler 目录与抓取 PostgreSQL 联调 | `K_SPIDER_LIVE_DB='<连接串>' dotnet test tests/k-spider-crawler-tests/k-spider-crawler-tests.csproj --filter "TestCategory=Live"` |
 | 初始化业务表 | `psql -X -v ON_ERROR_STOP=1 -1 -d k_spider -f db/001_business_tables.sql` |
@@ -76,9 +77,11 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 ./scripts/publish.sh osx-arm64 "$HOME/k-spider-release-$(git rev-parse --short HEAD)"
 ```
 
+[publish.sh](../../scripts/publish.sh) 将 Git HEAD 和工作区标记写入包内 SOURCE。modified 包只能作为未提交候选版演练。保留全量校验日志、演练中的发布来源、发布清单摘要和三条基线摘要，按同一候选包归档。清单覆盖 SOURCE，不以提交号代替实际产物校验。
+
 脚本重新构建 web，按服务分目录发布 Release 可执行文件，附上当前 SQL 基线、恢复核对脚本、systemd 单元与版本切换脚本。完成构建后对平台标记和所有普通文件生成 SHA256SUMS 清单，校验成功才可部署。失败目录留作排查，禁止用作部署包。切换版本前保留上一份完整目录，检查目标机执行权限、服务工作目录、环境变量及本文「远程节点接入」。脚本不安装服务、不连接数据库。
 
-在与包同平台的开发机上用普通用户执行下面的独立演练。需要本仓库的构建和浏览器测试环境、PostgreSQL 服务端和客户端工具在 PATH 中，运行者有权创建临时实例。演练范围见 [testing.md](testing.md)「发布演练」。
+在与包同平台的开发机上用普通用户执行下面的独立演练。需要本仓库的构建和浏览器测试环境、curl、PostgreSQL 服务端和客户端工具在 PATH 中，运行者有权创建临时实例。演练范围见 [testing.md](testing.md)「发布演练」。
 
 ```bash
 ./scripts/rehearse-release.sh "$HOME/k-spider-release-$(git rev-parse --short HEAD)"
@@ -121,12 +124,16 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 ./scripts/rehearse-ssh.sh test-linux "$HOME/k-spider-candidate" "$HOME/k-spider-previous"
 ```
 
-第三个参数为可选的同平台旧包。省略时只验候选版。脚本校验清单，通过 SSH 将包、演练脚本与登记夹具送入独立目录，使用临时库和回环端口。退出时停止本轮服务并清理远端目录。首行给出本机诊断文件路径，保存时间、阶段、断言和异常类型。失败先对照最后阶段，保留脱敏记录后再清理该文件。无需上传服务日志、环境配置或数据库备份。结果范围见 [testing.md](testing.md)「指定 Linux 测试机」。
+需要验证跨机恢复时，在 SSH 目标前加 `--transfer-fixture`。本机还需 PostgreSQL 工具。[transfer-fixture.sh](../../scripts/lib/transfer-fixture.sh) 用新的私有实例和登记样本生成专用归档，测试端 pg_restore 需兼容源版本。该选项不接收现有数据库或备份文件。
+
+第三个位置参数为可选的同平台旧包。省略时只验候选版。脚本校验清单，通过 SSH 将包、演练脚本与登记夹具送入独立目录，使用临时库和回环端口。退出时停止本轮服务并清理远端目录。首行给出本机诊断文件路径，保存时间、阶段、断言和异常类型。失败先对照最后阶段，保留脱敏记录后再清理该文件。无需上传服务日志、环境配置或数据库备份。结果范围见 [testing.md](testing.md)「指定 Linux 测试机」。
 
 ### 持续运行核对
 
 - 按 [0037-workload-and-acceptance.md](../20-adr/0037-workload-and-acceptance.md) 升级，配置项见 [admin.md](../10-architecture/admin.md)「加工积压和节点上限」。满载时先看在途任务和心跳负载，等候释放后再试。换版后观察各类积压和最近成功时间，只有巡检时间刷新时检查故障隔离与行锁。
-- 上线前由部署方指定处置人、可接受的数据丢失量与恢复时长，按此选择备份间隔、异地保管和恢复演练窗口。单独监测服务单元与管理端回环探活，在管理端自身停止时也能发现问题。
+- 外部巡检器可执行包内 [probe-admin.sh](../../scripts/probe-admin.sh)，参数为回环 REST 端口。Linux 托管时追加 `--systemd` 检查三个服务单元。退出 0 表示通过，1 表示探测失败，2 表示调用参数错误。将失败和恢复接入部署方通知通道，在独立接收端核对时间及处理人。端口存活不代表加工持续推进。
+- 生产演练前按本文「生产环境待确认清单」核对授权范围。管理端停止期间仍须能独立探测和通知。
+- 升级 [0038-operation-preconditions.md](../20-adr/0038-operation-preconditions.md) 后，检查管理端启动校验及重放回执，在退回旧版前记录未确认的请求，禁止盲目重提。
 - 首次升级追新队列时遵循 [0031-discovery-queue.md](../20-adr/0031-discovery-queue.md) 的兼容顺序。停写并核对备份后应用包内 [001_business_tables.sql](../../db/001_business_tables.sql)，核对启动检查和待办数量，所有节点更新完成后再选用新方案。
 - 引入采集故障恢复时按 [0032-crawl-recovery.md](../20-adr/0032-crawl-recovery.md) 的升级与回退顺序切换。用包内 [002_sys_tables.sql](../../db/002_sys_tables.sql) 更新系统基线，启动前核对管理端与各采集节点是否连接同一库和同一 schema。
 - 按 [0033-crawl-continuity.md](../20-adr/0033-crawl-continuity.md) 切换管理端和采集节点。意外出现多个管理端时先停多余实例，核对同一渠道的非终态任务、创建时间和调度进度。遇到建单冲突先刷新任务列表。短任务已经结束时也要检查最近一次手动采集，避免重复触发。
@@ -135,6 +142,7 @@ Playwright 用 preview 伺服构建产物。Live E2E 不启动 preview，要求 
 - 运行保障出现失败计数异常时，按渠道和样例资源编号核对原有计数、任务记录与备份。停写后只校正有证据的异常字段，无法确认时保留隔离。核对待办起点未刷新、健康行仍有产出。文章待办不下降时检查结果表持锁事务，解除后核对下一周期补偿。
 - 升级 [0035-queue-progress.md](../20-adr/0035-queue-progress.md) 时按本文「自包含发布与恢复演练」停写备份、更新基线。核对原重放游标与暂停作业仍在，旧作业推进时间可为空。若无法排空，先核对阻塞位置，避免反复重建同一区间。
 - 重放游标停滞时，在运行保障点击「查看重放」，核对最后详情、推进时间与错误。检查数据库长事务和阻塞关系。排除阻塞后确认原编号继续推进，暂停作业按原编号恢复。比较恢复后的可执行等待起点与最近推进时间，老作业的总排队提示仍可能保留。采集或增量心跳不能替代此检查。
+- [0040-monitor-samples.md](../20-adr/0040-monitor-samples.md) 的系统基线升级后，从运行保障展开历史趋势。至少等待一次成功巡检再核对当前时段。恢复演练在 [rehearsal.sh](../../scripts/lib/rehearsal.sh) 检查真实采样并模拟还原副本的计数变化。
 - 详情重试时间异常时，按告警中的渠道与资源编号核对原失败记录及来源等待期限。备份后由维护人员按可核实的期限校正该条时间，再复核异常计数和实际领取顺序。无法确认时保持隔离，禁止清空失败次数或改写排队起点。
 - 采集遇到限制页时先核对来源访问条件和主机等待状态。确认页面类型后再处理历史可疑原文，禁止通过放宽选择器或域名限制强行采集。恢复暂停渠道后先查原任务及期限，退役渠道按 [distributed.md](../10-architecture/distributed.md)「重派与取消」核对。
 - 在途任务冲突时，按告警中的全部编号逐一核实渠道、节点和代次，确认哪些执行已经停止后再取消多余任务。复核保留任务能否按原重试次数继续对账。不要手工轮换令牌或重复建单。
@@ -173,12 +181,25 @@ systemctl is-active "${units[@]}"
 journalctl -u 'k-spider-*' --since '10 minutes ago' --no-pager
 ```
 
+恢复有调度的备份时，先隔离旧写入端、节点和新环境的外部网络，保留原始还原库。仅在可丢弃的副本上核对 [verify-restore.sql](../../deploy/verify-restore.sql) 与备份时点、非空计划、未终结任务、待办、重放游标和主机许可。任何一项无法解释时保持停机。由处置人确认唯一接管环境和恢复点后，按原版本与调度契约分批放行并观察对账，核对新任务、原文和第一篇当前文章。记录故障至可用时长和最后可恢复写入时间，与批准目标对照。不得通过批量清空任务或主机许可强制启动。
+
 检查本机 `GET /api/health`、节点注册、周期心跳、作业及告警。启动失败时先看对应单元日志。异常退出由 systemd 重启，排除反复启动的故障后用 `systemctl reset-failed` 和 `systemctl restart` 指定对应单元。日志保留由目标机 journald 控制，勿在日志中输出环境文件。
 
 切回上版时先按相同顺序停写、停机、保存现场。核对 `readlink /opt/k-spider/previous` 和数据库兼容性。使用 `/opt/k-spider/current/switch-release.sh /opt/k-spider --rollback`，还原对应配置，重新安装切回版本的单元并从 daemon-reload 起复做检查。脚本只替换目录链接，成功后 previous 指向切换前的版本，重复回滚会再次切换。切换前须确认上一版也具备清单和单元。数据库不兼容时按上节另库恢复并改连接，禁止直接覆盖原库。
 
 ## 脚本行为
 
+- [measure-capacity.sh](../../scripts/measure-capacity.sh) 在 macOS 或 Linux 使用 PATH 中的 initdb、pg_ctl 和 .NET SDK。脚本可识别用户主目录 .dotnet 下的安装，其他非标准安装需设置 DOTNET_ROOT 供子进程定位运行时。脚本不接受外部库，使用私有套接字临时实例，退出时停机回收。
+  参数依次为初始文章数（100 至 300000）、每秒详情数（1 至 4 或 5 至 200 之间的 5 的倍数）、加工批量（20 至 1000）、观察秒数（4 至 180）和停机秒数（0 至 15，零表示不注入故障）。可选第六项为样文代号，支持 csrc（默认）、ths、stats、三来源轮转的 mixed、分来源并发的 mixed-concurrent 和六篇并发轮换检索的 corpus。按每个来源各自的追新轮次核对上限，含预热首篇均不得超过一万条。每次只跑一档，保留控制台逐秒输出，计时见 [testing.md](testing.md)「混合负载」。
+  例如 `bash scripts/measure-capacity.sh 1000 80 150 20 5 ths`。长文同时用于存量和实时写入，先用小库量估算空间。脚本仅对本次私有实例启用事务提交时间记录。
+  可选第七项指定本地检索试验组。默认 `base` 和 `gin` 使用 C 字符分类，`zh-base` 和 `zh-gin` 额外需要本机提供 zh_CN.UTF-8。仅两个 gin 组要求本机 PostgreSQL 提供 pg_trgm，边界见 [0044-isolated-search-index.md](../20-adr/0044-isolated-search-index.md)。例如 `bash scripts/measure-capacity.sh 300000 90 150 120 0 mixed-concurrent zh-gin`。缺少区域设置或扩展时本档失败，不会改跑对照组。
+  第八、九项可分别指定加工轮间等待（1 至 30 秒，默认 1）和重放间隔（1 至 180 秒，默认 4）。包含故障前和故障期间的总投递量必须是 5 的倍数，重放不超过 100 次。部署模板对照示例为 `bash scripts/measure-capacity.sh 10000 2 100 94 5 mixed-concurrent base 30 60`。
+  存储恢复档使用 `bash scripts/measure-capacity.sh --storage stats 1000`，样文可选 csrc、ths、stats、nbd、sina、sina-rich，存量 100 至 9999 篇。需同一安装的 pg_dump、createdb、pg_restore，预留原库、备份与还原库的磁盘空间。只在临时套接字与服务标记一致时测量。退出回收该实例和备份。结果见 [testing.md](testing.md)「按来源的存储与恢复」。
+  日期与并发检索档使用 `bash scripts/measure-capacity.sh --search 600`。篇数还可选 `30000` 或 `300000`，后两档会突发 60 个请求并复制六篇原文，先确认本机空间与空闲负载。沿用 C 字符分类与原表，不接收索引、投递或停机参数。口径见 [testing.md](testing.md)「日期筛选与并发取消」。
+  宽范围检索与加工写入对照使用 `bash scripts/measure-capacity.sh --pressure 600`。篇数与日期档相同，自动依次运行只读和带写阶段，保留整段输出。大库需为两个阶段预留连续运行时间。口径见 [testing.md](testing.md)「宽范围检索与加工写入」。
+
+  测试端排队对照使用 `bash scripts/measure-capacity.sh --queue 600`。存量档与日期检索相同。全程带加工写入，不修改服务端并发或连接池设置。口径见 [testing.md](testing.md)「检索排队和请求期限」。
+  多客户端名额对照使用 `bash scripts/measure-capacity.sh --clients 600`。沿用相同的存量档和独立实例防护，一次运行顺序和逆序两轮，口径见 [testing.md](testing.md)「多客户端检索与日期预留」。
 - `scripts/verify.sh`：依次跑文档引用 / 重复 / 结构 / 状态四检查、技能清单、离线切换回归、前端校验
   （lint / format / 单元 / build / 体积 / 注释一致性）、E2E、后端构建（XML 注释一致性）、格式校验、v2 解决方案测试与 v1 过渡测试
   （排除 `TestCategory=Live`），最后核对 [legacy-tests.md](legacy-tests.md) 中的逐例清单。默认要求 dotnet / Node / pnpm / Playwright 浏览器齐全；
@@ -279,7 +300,20 @@ lsof -nP -iTCP:5094 -sTCP:LISTEN
 
 ## 待确认事项
 
-- 目标主机的日志留存时长、备份位置和跨机恢复演练窗口。
+### 生产环境待确认清单
+
+以下各项由项目所有者与部署方确认。只记录角色、目标、范围及脱敏证据位置，凭据和接收人联系方式留在部署环境。
+确认方案后仍需单独授权实际操作。验收进度见 [roadmap.md](../00-overview/roadmap.md)「M17」。
+
+| 编号 | 需要确认的内容 | 验收时核对 |
+| --- | --- | --- |
+| A 主机与访问 | 三个服务及 PostgreSQL 的位置、架构与版本，控制台访问人和代理边界，跨机节点与数据库的网络范围，证书和令牌的管理人 | 按 [distributed.md](../10-architecture/distributed.md)「监听端点」核对访问隔离和节点重连 |
+| B 恢复目标 | 最多允许丢失多长时间的数据（RPO），从故障到业务恢复最多耗时多久（RTO），谁判定恢复 | 从故障时点回看最后可恢复数据，计时覆盖取回备份、还原、核对、重新放行及首轮采集加工 |
+| C 备份与日志 | 备份频率、异地保管位置、保留期、加密与取回权限、日志保留期和责任人 | 按 B 核对可用恢复点，验证授权人员能取回备份、配置与证书并在独立目标恢复 |
+| D 演练与回退 | 允许使用的数据和隔离目标、停写窗口、切换与回退批准人、终止条件和副本处置 | 记录停写、在途任务处置、还原比对、业务恢复与副本回收，按 B 判断是否达标 |
+| E 通知与值守 | 独立探测位置、现有通知通道、主备值守角色、确认时限及无人应答时的升级路径 | 结合本文「持续运行核对」记录故障与恢复的触发、送达及回执时间，核实接收方 |
+
+生产对账参数另见 [distributed.md](../10-architecture/distributed.md)「待确认事项」。启用真实来源前按 [testing.md](testing.md)「四站小批量实测」核对访问授权。
 
 ## 相关文档
 

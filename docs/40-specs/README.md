@@ -1,7 +1,7 @@
 # 功能规格
 
 > 状态：已确认
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 本目录回答「某个功能做到什么程度算完成」。规格的写法、状态与索引以本文为准；契约与架构决策见
 [20-adr/README.md](../20-adr/README.md)。
@@ -112,5 +112,14 @@
 | [0022-queue-progress.md](0022-queue-progress.md) | 异常隔离与队列推进 | 已实现 |
 | [0023-request-and-recovery.md](0023-request-and-recovery.md) | 请求保护与恢复验收 | 已实现 |
 | [0024-workload.md](0024-workload.md) | 积压可见性与满载保护 | 已实现 |
+| [0025-scheduled-recovery.md](0025-scheduled-recovery.md) | 操作保护与定时采集恢复 | 实现中 |
+| [0026-console-triage.md](0026-console-triage.md) | 控制台运行排查 | 已实现 |
+| [0027-monitoring.md](0027-monitoring.md) | 结构化告警和运行趋势 | 已实现 |
+| [0028-running-recovery.md](0028-running-recovery.md) | 渠道等待与重放恢复 | 已实现 |
+| [0029-article-quality.md](0029-article-quality.md) | 文章检索与正文质量 | 已实现 |
+| [0030-json-articles.md](0030-json-articles.md) | JSON 文章采集与加工 | 已实现 |
+| [0031-channel-quality.md](0031-channel-quality.md) | 分渠道文章质量 | 已实现 |
+| [0032-article-reading.md](0032-article-reading.md) | 文章时间与连续阅读 | 已实现 |
+| [0033-inline-flashes.md](0033-inline-flashes.md) | 格隆汇与同花顺快讯 | 已实现 |
 
 新增规格后在此登记，并同步更新 [docs/README.md](../README.md) 的目录索引（如新增目录）。

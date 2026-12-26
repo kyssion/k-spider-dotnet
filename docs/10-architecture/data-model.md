@@ -1,7 +1,7 @@
 # 数据模型（业务表）
 
 > 状态：已确认
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 本文定义业务表语义与规则；物理结构以 [001_business_tables.sql](../../db/001_business_tables.sql)
 为唯一权威（列、约束、索引、COMMENT）。系统设施表、认证表与术语见本文「相关文档」。
@@ -120,6 +120,12 @@ data_source.extra 的 wait_host 保存需要的详情域名，空字符串表示
 
 按 [0036-request-and-recovery.md](../20-adr/0036-request-and-recovery.md)，未成功资源的 extra.fail_count 缺省为零，已提供时必须是可再加一的非负十进制整数（JSON 数字或数字串，最大 2147483646）。显式 null、负数、小数、非数字和过大值保留现场，排除出历史选点和详情领取。记录失败时再次检查，防止请求期间改坏计数。仅修正计数后沿用原排队起点与其他等待条件。
 
+### 来源时间和快讯快照
+
+按 [0047-publication-time.md](../20-adr/0047-publication-time.md)，processed_article.published_at 为可空 timestamptz，只记录成功稿件的源站时间。来源判据见 [process.md](process.md)「发布时间来源」。新增列不改变已有结果的正文版本，存量留空至显式重放或因原文变化重新加工。
+
+按 [0048-inline-flashes.md](../20-adr/0048-inline-flashes.md)，两种快讯均以条目的规范 HTTPS 稿件链接生成既有 web 键，详情复用该键。资源和详情各保存同一条目原始字节，状态同为 success，写入方式限定 skip。fetch_url 记录实际请求的列表页，包含翻页参数，原文中的展示链接不作为请求目标。页内任一写入失败，资源、详情与页进度一起回滚。
+
 ## 配置
 
 - `channel.retention_days`：原始载荷保留期；
@@ -142,6 +148,7 @@ data_source.extra 的 wait_host 保存需要的详情域名，空字符串表示
 | 新增专用来源的 detail 写入快照 | 使用 source 行快照还是当前 channel 配置 |
 | `data_status` 是否跳过详情回填 | filtered / dead / paywalled 的处理 |
 | `data_detail` 失败行语义 | 当前约定失败不生成 detail 行；未来是否允许失败行需改契约与 DDL |
+| 文章检索索引纳入正式基线 | 是否将 [0044-isolated-search-index.md](../20-adr/0044-isolated-search-index.md) 的扩展和两条索引纳入部署要求与业务表 DDL，如何安排既有库建索引、验收和回退。现行基线保持不变 |
 
 ## 相关文档
 

@@ -1,7 +1,7 @@
 # k-spider-admin 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 本文定义 admin 服务的实现结构、调度/对账落点、REST/gRPC 与前端托管；调度语义与业务数据语义分别以
 [distributed.md](distributed.md)、[data-model.md](data-model.md) 为准。模块状态以根
@@ -35,7 +35,7 @@ k-spider-admin/
 依赖方向：
 
 - `Hosting` 依赖所有模块；`Common` 不依赖业务模块。
-- `Scheduler`、`Reconciliation`、`Grpc` 通过 `Tasks/Abstractions` 访问节点与探测能力，对账还复用调度模块的选点与渠道互斥。
+- `Scheduler`、`Reconciliation`、`Grpc` 通过 `Tasks/Abstractions` 访问节点与探测能力，对账还复用调度模块的选点与渠道互斥。任务仓储通过同一节点目录读取候选节点能力，供 [distributed.md](distributed.md)「采集故障与主机冷却」中的条件更新使用。
 - API 只调用 `Tasks`、`Scheduler` 与查询服务；所有数据库访问收敛在 `Repository`。
 - 后台循环和仓储按单例注册，数据库连接按操作创建。调度缓存、互斥映射和在线连接保留在进程内。跨进程建单复核见 [distributed.md](distributed.md)「调度进度」。
 - 任务状态迁移只允许经过 `Tasks/AdminTaskService`；端点、对账与 gRPC 不直接拼状态更新。
@@ -127,6 +127,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 - `GET /crawler-adapters` 返回目录数组（code、name、type、description）；列表选 source，详情选 detail 或与列表同码。原有未登记编码允许原位保留。
 - `/channel-categories` 与 `/channels` 集合 POST 新增，成员 `/{id}` PUT 完整更新、DELETE 删除。新增返回 201 和 `{id}`，其他写入成功返回 204。两个集合都支持 GET，分类返回树节点数组，渠道返回分页。GET `/{id}` 按主键读取单项。
 - 分类输入 parentId（根为 null）、name（非空单段）、sortNo（整数）、status（active / disabled）。服务端接管 path，新建或改名取名称为路径段，移动沿用原段，事务内更新后代路径。分类状态仅作组织标记。只删无子分类且无渠道的分类。
+- 渠道 PUT 可携带读取时的 expectedUpdateTime（带时区的 updateTime 原值），在同一条更新中按数据库精度核对。版本不符返回 409 conflict，省略或空值延续原调用。新增忽略该字段。保存和暂停、恢复均推进版本。
 - 渠道输入 categoryId、channelName、sourceAdapter、detailAdapter、writeMode、retentionDays、status、scheduleJson、extraJson，字段与查询同名，JSON 均为对象文本。调度沿用本文「调度」，扩展参数中的凭据仅允许引用，采集规则不得含密钥。新建为 active / paused，退役经 PUT 设置 retired，不能重新编辑。只删无资源、无现存任务引用的渠道。既有暂停、恢复与编辑退役互斥。
 - 输入不合法返回 400 validation，目标不存在返回 404 not_found，路径或同类渠道重名、成环、关联冲突与退役后修改返回 409 conflict。错误沿用 ApiError；不回显请求体。
 
@@ -134,11 +135,48 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 - `POST /api/channels/{id}/run` 遵循 [distributed.md](distributed.md)「手动触发」，成功建单返回 202 和 taskId。渠道不存在返回 404 not_found。非启用、版本变化、已有任务、节点满载或不匹配返回 409 conflict，配置非法返回 400 validation。实际执行状态以任务详情为准。
 - `GET /api/articles` 接受 page、pageSize（默认 1、20，上限 100）、channelId、status（success 或 failed）、q（最多 200 字）。标题和正文按字面子串匹配，按更新时间、编号倒序，返回 items、page、pageSize、total。条目包含 id、detailId、sourceId、channelId、channelName、title、sourceUrl、status、failCount、lastError、nextRetryAt、updatedAt、inputState。status 是上次加工结果。inputState 取 current（成功详情的来源、解析器、版本及输入更新时间均匹配）、pending（支持但待更新）或 unsupported（当前输入不可加工）。无结果的详情只进入监控统计。`GET /api/articles/{id}` 另含 body，缺失返回 404。
+- 重放可带 requestId（非全零 UUID，全零返回 400）。作业保留期间同键同区间返回原 202 和编号，不重置进度，同键不同区间返回 409 conflict。省略、空值或新键按新意图入队。
 - `POST /api/article-jobs` 接受 fromId、toId 正整数闭区间，返回 202 和作业 id。非法范围或筛选返回 400 validation。`GET /api/article-jobs` 最多返回 100 项，待执行优先，再按最近更新和编号降序，字段为 id、kind、status、fromId、toId、lastId、succeeded、failed、updatedAt、createdAt、skipped、storageFailures、storageDetailId、lastError、nextAttemptAt、lastProgressAt。执行边界见 [process.md](process.md)「周期与重放作业」。
 - `GET /api/article-jobs/history` 返回分页对象，分页参数同文章列表。可组合 id（正整数）、kind（incremental / replay）、status（queued / paused / completed），先筛选再按编号倒序分页。`POST /api/article-jobs/{id}/resume` 仅将暂停的重放重新排队，成功 204，编号非法 400，不存在 404，状态冲突 409。
 - `GET /api/operations` 返回 onlineNodes、pending、lastCycleAt、failedArticles、queuedJobs、pausedJobs、retryingJobs、oldestQueuedAt、waitingArticles、unsupportedDetails、channels 和 alerts。在线数以当前采集连接为准。待办和最近周期时间在首次巡检前为空。失败文章只计匹配当前输入的失败，等待加工统计成功详情中可解析但缺少当前结果的数量，未支持统计其余无解析器的成功详情。排队含退避中的作业，最早等待时间取排队作业的最早创建时间。
 - 渠道包含 channelId、name、lastSourceAt（原资源更新时间）、lastAttemptAt（最近建单或资源操作）、lastSuccessAt（最近成功详情写入）、lastAddedAt（最近新增详情）、lastSuccessfulRoundAt（保留历史内最近成功轮次，含无新增）、inactiveTaskId（无进展任务）、abandonedTaskId（最近一轮放弃时的任务）、retentionDays、expiredSources、affectedDetails、affectedArticles、stale、repeatedFailure。到期影响见 [data-model.md](data-model.md)「保留与归档」。
 - 保持 `/api/health` 探活含义。admin 在监听前检查业务与系统基线中各表的主键列、节点、目录、原文、调度和加工所需列名与类型，以及写入依赖的唯一键，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
+
+### 分渠道文章质量
+
+[0046-channel-article-quality.md](../20-adr/0046-channel-article-quality.md) 的 `GET /api/operations/article-quality` 返回按 channelId 升序的数组，含 name 和无数据渠道。每次请求一个数据库快照，不拉取正文。sources、sourceFailures 按资源渠道计总数和失败数。以下均按详情渠道统计。
+
+- details 只计采集成功的详情。readable 为匹配当前输入的成功文章，failed 为当前加工失败，waiting 为支持加工但尚无当前结果，unsupported 为没有匹配解析器。四项之和等于 details。
+- readableRate 为 readable 除以 details 的比例，分母为零时为空。lagP95Ms 取可读文章最近加工更新时间减详情更新时间的非负毫秒差，按离散第 95 百分位统计，无有效值时为空。重放或换版会刷新该值。
+- sampleSourceId、sampleDetailId 为不可读详情中编号最小一条的资源与详情编号，缺失时为空。原文核对仍走已有只读接口。
+
+### 文章阅读筛选
+
+按 [0047-publication-time.md](../20-adr/0047-publication-time.md)，文章列表与单篇返回可空 publishedAt。列表可传 publishedFrom、publishedTo，格式为 yyyy-MM-dd，按东八区自然日含首尾日，可单边过滤。时间未知的行仅在无日期条件时返回，格式无效、越界或起日迟于止日返回 400 validation。日期参与检索排队分组，排序不变。
+
+服务将两端的东八区零时换算为 UTC，以时间参数参与分组和数据库查询。结束日的次日边界由数据库加 24 小时，避免受会话夏令时影响或在应用端溢出。对照见 [testing.md](../30-guides/testing.md)「日期筛选与并发取消」。
+
+列表的 matchContext 为可空纯文本。仅关键词查询返回标题优先、否则正文的首次命中及前后各至多 40 个字符。无关键词、未命中和单篇查询为空。列表不返回完整正文字段。
+
+### 文章关键词查询
+
+一至两个基本汉字（U+4E00 至 U+9FFF）按原文直接作字面匹配。标题和正文分别检查原字段字节数至少达到原词的字节数，任一字段命中即返回。这些字符没有大小写，且短词无法利用连续三个字符缩小候选集。其余关键词仍走原折叠表达式，保留试验索引适用性。
+
+[PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs) 保留数据库区域设置下的大小写折叠，转义通配符，仅物化匹配的文章编号与时间，单条语句内共享总数与当页快照。[ArticleSearchQueue.cs](../../src/k-spider-admin/Repository/Postgres/ArticleSearchQueue.cs) 在每个仓储实例中按关键词原值、页码、页大小、渠道与状态分组。首个读者直接执行，执行期间到达的相同请求合并到下一组，等本次查询结束再取新快照。没有关键词或条件不同的请求独立执行。
+
+等候时不持有数据库连接。某个读者取消不会中断同组其他读者，全部取消才撤销该组。查询失败只传给本组，后续组重新执行。完成后不缓存页面。回归见 [ArticleSearchQueueTests.cs](../../tests/k-spider-admin-tests/ArticleSearchQueueTests.cs) 和 [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs)。
+
+### 运行诊断
+
+[PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 在同一条 SQL 中按详情所属渠道与到期资源所属渠道分组。文章仅投影匹配和计数所需列，按详情编号有序读取，便于沿已有索引归并，再关联到期资源。实际执行计划由数据库选择。资源数独立统计，避免遗漏没有详情的资源或重复计算多详情资源。到期比较使用两个时间点相减得到的时长，跨夏令时仍按每天 24 小时计算。历史时间、非成功资源的重试校验、等待主机的标记分别聚合。后台巡检关闭到期预览，页面与巡检都不跨请求缓存。性能对照见 [testing.md](../30-guides/testing.md)「大库查询对照」和「并发检索与运行保障临时写入」。
+
+按 [0042-schedule-wait.md](../20-adr/0042-schedule-wait.md)，启用定时渠道到期且无在途任务，选点因无在线采集节点、执行能力不符或匹配节点满载（含库内复核）失败时，产生 warning 级 `schedule` 告警。key 为 `schedule:{channelId}`，携带 channelId 和当前原因。相同等待去重，原因变化时更新提示，建单即解除。手动失败不生成该告警。只读查询使用本进程最近一次调度观察，下一次扫描发现计划无效、未到期、渠道停用或已有任务时清除，重启后重新观察。
+
+按 [0040-monitor-samples.md](../20-adr/0040-monitor-samples.md) 保留原字段。GET /api/operations 的 alertItems 与 alerts 同序。每项含 key（沿用日志去重键）、code（规则名）、severity、message 和可空的 channelId、taskIds、sourceId、jobId、host。需优先人工核对的离线、加工心跳异常、暂停、异常任务、冲突、无进展、放弃、连续采集失败及许可未确认标 critical，其余标 warning。级别只用于分组。
+
+GET /api/crawler-adapters/catalog 的 nodeLoads 逐个列出在线采集连接的 nodeId、runningTasks（最近心跳在跑数，注册时初值为零）、maxInFlight（调度配置上限）和 lastSeen（注册或心跳时间）。与能力上报无关，不抵扣已下发但尚未反映到心跳的任务。
+
+GET /api/operations/trends?window=24h 返回含当前时段在内按 UTC 对齐的 288 个五分钟点，window=7d 返回 168 个小时点，每小时取最后一个样本。省略按 24h，其他值返回 400 validation。数组按 bucket 升序，sampledAt 为实际采样时间，alerts 为告警总数，onlineNodes、runningTasks、pending、failedArticles 和 queuedJobs 为同次巡检值。缺测仅有 bucket，其余值为空。规则见 [distributed.md](distributed.md)「巡检样本」。
 
 ### 持续运行接口
 

@@ -1,7 +1,7 @@
 # 架构决策记录（ADR）
 
 > 状态：已确认
-> 最后更新：2026-12-24
+> 最后更新：2026-12-26
 
 本目录登记契约与架构决策；已确认决策的正文仍以对应权威文档为准，决策记录只写「决定了什么、为什么、
 影响哪里」。本文同时是 `20-adr/` 的文件索引。
@@ -88,6 +88,7 @@ ADR 就是为了把「权衡过程」固化下来。
 | 用户系统回归形态与时间（认证/账号/权限，ADR 0014 移除后待定） | [auth.md](../10-architecture/auth.md) |
 | 跨模块架构待确认入口 | [system-overview.md](../10-architecture/system-overview.md) |
 | 新增专用来源的 `record_key` 格式 | [data-model.md](../10-architecture/data-model.md) |
+| 文章检索索引纳入正式基线 | [data-model.md](../10-architecture/data-model.md) |
 | `channel.extra` 其他键 | [crawler.md](../10-architecture/crawler.md) |
 | 节点级抓取配置覆盖策略 | [crawler.md](../10-architecture/crawler.md) |
 | 来源限制识别器的扩展判据 | [crawler.md](../10-architecture/crawler.md) |
@@ -104,7 +105,6 @@ ADR 就是为了把「权衡过程」固化下来。
 | 富文本 / HTML 注入策略 | [web.md](../10-architecture/web.md) |
 | process 节点接入与分析查询 | [process.md](../10-architecture/process.md) / [distributed.md](../10-architecture/distributed.md) |
 | `data_detail` 失败行语义 | [data-model.md](../10-architecture/data-model.md) |
-| 列表即全文的 detail 行 | [crawler.md](../10-architecture/crawler.md) |
 
 ## 索引
 
@@ -148,6 +148,17 @@ ADR 就是为了把「权衡过程」固化下来。
 | [0035-queue-progress.md](0035-queue-progress.md) | 来源限制、队列推进与渠道状态 | 已确认 |
 | [0036-request-and-recovery.md](0036-request-and-recovery.md) | 请求归属、局部阻塞与恢复验证 | 已确认 |
 | [0037-workload-and-acceptance.md](0037-workload-and-acceptance.md) | 加工轮转、节点容量与隔离验收 | 已确认 |
+| [0038-operation-preconditions.md](0038-operation-preconditions.md) | 渠道保存前置条件与重放请求去重 | 已确认 |
+| [0039-retry-cooldown.md](0039-retry-cooldown.md) | 自动重派尊重列表主机冷却 | 已确认 |
+| [0040-monitor-samples.md](0040-monitor-samples.md) | 运行诊断与短期采样 | 已确认 |
+| [0041-web-minification.md](0041-web-minification.md) | 生产脚本压缩器选型 | 已确认 |
+| [0042-schedule-wait.md](0042-schedule-wait.md) | 定时渠道的节点等待告警 | 已确认 |
+| [0043-unreleased-host-retry.md](0043-unreleased-host-retry.md) | 自动重派保护未释放的过期许可 | 已确认 |
+| [0044-isolated-search-index.md](0044-isolated-search-index.md) | 文章检索索引的本地隔离试验 | 已确认 |
+| [0045-json-article-sources.md](0045-json-article-sources.md) | 配对采集 JSON 文章 | 已确认 |
+| [0046-channel-article-quality.md](0046-channel-article-quality.md) | 分渠道文章质量快照 | 已确认 |
+| [0047-publication-time.md](0047-publication-time.md) | 原文发布时间与阅读筛选 | 已确认 |
+| [0048-inline-flashes.md](0048-inline-flashes.md) | 列表全文快讯与页断点 | 已确认 |
 
 > 0004–0008 的「待办」是旧模板历史快照，不再更新；状态行已标注，进度见 [roadmap.md](../00-overview/roadmap.md)。
 >
