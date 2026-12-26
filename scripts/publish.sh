@@ -37,7 +37,12 @@ if [[ ! -s "$output/admin/wwwroot/index.html" ]]; then
 fi
 mkdir "$output/db" "$output/systemd"
 cp deploy/k-spider-*.service "$output/systemd/"
-cp deploy/verify-restore.sql scripts/switch-release.sh "$output/"
+cp deploy/verify-restore.sql scripts/switch-release.sh scripts/probe-admin.sh "$output/"
+# 未提交的工作区必须明确标出，不能把它的产物冒充为已提交版本。实际包由清单摘要唯一定位。
+commit=$(git rev-parse --verify HEAD)
+state=clean
+if [[ -n $(git status --porcelain --untracked-files=normal) ]]; then state=modified; fi
+printf '%s %s\n' "$commit" "$state" > "$output/SOURCE"
 cp db/001_business_tables.sql db/002_sys_tables.sql db/003_auth_tables.sql "$output/db/"
 printf '%s\n' "$rid" > "$output/READY"
 scripts/switch-release.sh --manifest "$output" > "$output/SHA256SUMS"

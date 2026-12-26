@@ -57,6 +57,11 @@ jobs:
           # 版本由仓库根的 global.json 锁定，不在 workflow 里重复声明
           global-json-file: global.json
 
+      # 后端独立运行 v1 报告对照，不能依赖其他作业安装的 Node。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: 还原
         run: dotnet restore k-spider-dotnet.sln
 
@@ -73,7 +78,10 @@ jobs:
       # 排除 Live 分类：真实接口连通性用例依赖线上可达，不放进门禁（本地手动跑 dotnet test 即可）
       # v1 测试项目暂未加入 sln，不能用 --no-build；替换条件见 issue-tracker.md #1
       - name: v1 过渡测试（Release，离线）
-        run: dotnet test src/k-spider-test/k-spider-test.csproj --configuration Release --filter "TestCategory!=Live" --logger "trx;LogFileName=v1-transition.trx"
+        run: dotnet test src/k-spider-test/k-spider-test.csproj --configuration Release --filter "TestCategory!=Live" --results-directory src/k-spider-test/TestResults --logger "trx;LogFileName=v1-transition.trx"
+
+      - name: v1 测试逐例核对
+        run: node scripts/check-legacy-map.mjs src/k-spider-test/TestResults/v1-transition.trx
 
       - name: 上传测试报告
         if: always()

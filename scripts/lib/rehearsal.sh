@@ -26,6 +26,9 @@ cleanup() {
     kill -TERM "$pid" 2>/dev/null || true
     wait "$pid" 2>/dev/null || true
   done
+  if [[ -e "$work/standby/postmaster.pid" ]]; then
+    pg_ctl -D "$work/standby" -m fast -w stop || { echo "请检查隔离还原实例 $work" >&2; exit 1; }
+  fi
   if [[ -e "$work/pg/postmaster.pid" ]]; then
     pg_ctl -D "$work/pg" -m fast -w stop || { echo "请检查临时实例 $work" >&2; exit 1; }
   fi
@@ -44,6 +47,14 @@ if [[ -n "$previous_package" ]]; then
 fi
 scripts/switch-release.sh "$work" candidate
 pkg="$work/current"
+# 验证来源格式再输出白名单字段。清单包含源码标记和三份 DDL，但不代替来源信任。
+[[ $(cat "$pkg/SOURCE") =~ ^[a-f0-9]{40}[[:space:]](clean|modified)$ && -x "$pkg/probe-admin.sh" ]] ||
+  { echo '候选版缺少来源记录或探活工具' >&2; exit 1; }
+digest=(sha256sum)
+if ! command -v sha256sum >/dev/null 2>&1; then digest=(shasum -a 256); fi
+echo "发布来源 $(cat "$pkg/SOURCE")"
+echo "发布清单 $( "${digest[@]}" "$pkg/SHA256SUMS" | cut -d' ' -f1)"
+grep -E '^[a-f0-9]{64}  \./db/00[123]_[a-z_]+\.sql$' "$pkg/SHA256SUMS"
 unset PGHOSTADDR PGSERVICE PGSERVICEFILE PGPASSWORD PGOPTIONS PGSSLMODE
 export PGHOST="$work" PGPORT=5432 PGUSER=release_test PGDATABASE=postgres
 stage 临时数据库与基线
@@ -89,6 +100,7 @@ run_role() {
   cd "$pkg/$role"
   exec env -i PATH="$PATH" HOME="$work" DOTNET_ENVIRONMENT=Production \
     K_SPIDER__Database__ConnectionString="$K_SPIDER_LIVE_DB" \
+    K_SPIDER__Admin__Monitoring__IntervalSeconds=2 \
     K_SPIDER__Admin__Endpoints__RestPort="$rest" K_SPIDER__Admin__Endpoints__GrpcPort="$grpc" \
     K_SPIDER__Crawler__AdminAddress="http://127.0.0.1:$grpc" \
     "./k-spider-$role" "$@" >>"$work/$role.log" 2>&1
@@ -123,8 +135,8 @@ stop_services() {
 stage 服务启动与增量重放
 start_services
 # 用同一批输入逐一核对重放与增量，显式排除仓储测试中的未支持条目。
-sql -c "INSERT INTO sys_article_job(kind,status,from_id,to_id)
-        SELECT 'replay','queued',min(id),max(id) FROM data_detail WHERE record_key IN ('stats','csrc','ths')"
+sql -c "INSERT INTO sys_article_job(kind,status,from_id,to_id,request_id)
+        SELECT 'replay','queued',min(id),max(id),gen_random_uuid() FROM data_detail WHERE record_key IN ('stats','csrc','ths')"
 for attempt in {1..30}; do
   replay=$(sql -c "SELECT status,succeeded,failed,skipped FROM sys_article_job WHERE kind='replay'")
   [[ "$replay" == 'completed|3|0|0' ]] && break
@@ -133,15 +145,35 @@ done
 [[ "$replay" == 'completed|3|0|0' ]] || { echo '三条文章重放未按预期完成' >&2; exit 1; }
 ready
 echo '统计局、证监会、同花顺文章增量与重放结果核对通过'
+# 以后台成功采样为准，避免空表也通过备份还原比对。
+for attempt in {1..20}; do
+  [[ $(sql -c "SELECT count(*) FROM sys_monitor_sample") != 0 ]] && break
+  sleep 0.5
+done
+[[ $(sql -c "SELECT count(*) FROM sys_monitor_sample") != 0 ]] || { echo '等待巡检样本超时' >&2; exit 1; }
 stage 控制台读写
 console_tests
 stage 管理端重启重连
+"$pkg/probe-admin.sh" "$rest"
 kill -TERM "$admin"
 wait "$admin"
 admin=''
+# 探针必须在管理端退出后仍能报告故障，且重启后的同一端口恢复正常。
+if "$pkg/probe-admin.sh" "$rest" >"$work/alert" 2>&1; then exit 1; else [[ $? == 1 ]]; fi
+grep -qx '管理端或数据库探活失败' "$work/alert"
 run_role admin & admin=$!
 ready
+"$pkg/probe-admin.sh" "$rest"
+echo '独立探测收到停机告警并确认恢复'
 echo '管理端重启后节点重新注册，文章与周期心跳可读'
+# 持久化的请求编号须跨进程有效。模拟原回执丢失，再次提交已完成区间，不得复位游标或更新时间。
+IFS='|' read -r original_id original_time request < <(sql -c "SELECT id,update_time,json_build_object(
+    'fromId',from_id,'toId',to_id,'requestId',request_id) FROM sys_article_job WHERE kind='replay'")
+reply=$(curl -q --noproxy '*' --max-time 5 -fsS -w ':%{http_code}' -H 'Content-Type: application/json' \
+  -d "$request" "$LIVE_BASE_URL/api/article-jobs")
+[[ $reply == "{\"id\":$original_id}:202" ]]
+[[ $(sql -c "SELECT id,update_time,status FROM sys_article_job WHERE kind='replay'") == "$original_id|$original_time|completed" ]]
+echo '跨重启重放回执核对通过'
 stop_services
 
 # 停写后只向第二个全新库恢复。汇总相等还需核对原文与加工结果是否逐字节保留。
@@ -164,9 +196,14 @@ createdb -T template0 restored
 pg_restore --exit-on-error --single-transaction -d restored "$work/backup.dump"
 # 在还原库的独立副本内验证等长改写，保留原始还原结果。
 sql -d restored -f "$pkg/verify-restore.sql" > "$work/clean"
-for target in data_source processed_article sys_detail_fault sys_host_cooldown review_id retry_first last_progress_at resumed_at \
+for target in request_id sys_monitor_sample data_source processed_article sys_detail_fault sys_host_cooldown review_id retry_first last_progress_at resumed_at \
   next_lane fresh_pending upgrade_pending retry_pending oldest_ready_at upgrade_since last_success_at; do
-  if [[ $target == data_source ]]; then
+  if [[ $target == request_id ]]; then
+    mutation="UPDATE sys_article_job SET request_id=gen_random_uuid() WHERE kind='replay'"
+  elif [[ $target == sys_monitor_sample ]]; then
+    # 至少完成过一次真实后台巡检，否则空表改写无法被恢复核对发现。
+    mutation="UPDATE sys_monitor_sample SET alerts=alerts+1"
+  elif [[ $target == data_source ]]; then
     mutation="UPDATE data_source SET raw=set_byte(raw,0,get_byte(raw,0)#1) WHERE id=1"
   elif [[ $target == sys_detail_fault ]]; then
     mutation="UPDATE sys_detail_fault SET input_hash=sha256('changed'::bytea)"
@@ -199,6 +236,7 @@ for target in data_source processed_article sys_detail_fault sys_host_cooldown r
   fi
 done
 echo '列表和文章的等长改写均被检出'
+echo '后台巡检已采样，还原副本的告警计数改写被检出'
 echo '详情隔离与主机冷却改写均被检出'
 echo '主机恢复编号与加工轮转标记改写均被检出'
 echo '三类待办、轮转位置与三个进度时间改写均被检出'
@@ -285,6 +323,34 @@ ready
 stop_services
 export K_SPIDER_LIVE_DB=$restored_connection
 echo '恢复副本三服务启动、节点注册、新心跳与重放通过'
+
+# 新集群不继承原实例的目录和数据库。额外构造非空计划、在途任务，恢复后只读核对并保持隔离。
+stage 独立实例冷恢复与在途任务阻断
+createdb -T restored cold_input
+sql -d cold_input -1 -c "
+  UPDATE channel SET schedule=jsonb_build_object('enabled',true,'interval_seconds',60) WHERE id=1;
+  INSERT INTO sys_task(node_id,task_type,task_detail,status)
+  VALUES (gen_random_uuid(),'channel_round',jsonb_build_object('channel_id',1),'running');"
+snapshot cold_input >"$work/cold-before"
+pg_dump -Fc -Z0 -f "$work/cold.dump" cold_input
+mkdir "$work/socket"
+# 从原实例取毫秒时间，秒级计时会把小样本恢复误记为零。
+start_ms=$(sql -c "SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint")
+initdb -D "$work/standby" --locale=C -E UTF8 -U "$PGUSER" -A trust >/dev/null
+pg_ctl -D "$work/standby" -l "$work/standby.log" -o "-h '' -k $work/socket -p $PGPORT" -w start
+(
+  export PGHOST="$work/socket"
+  [[ $(sql -c 'SHOW data_directory') -ef "$work/standby" ]]
+  pg_restore --exit-on-error --single-transaction -d postgres "$work/cold.dump"
+  snapshot postgres >"$work/cold-after"
+  cmp "$work/cold-before" "$work/cold-after"
+  [[ $(sql -c "$safe_copy") == f ]]
+  [[ $(sql -c "SELECT count(*) FROM sys_task WHERE status='running'") == 1 ]]
+)
+end_ms=$(sql -c "SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint")
+[[ $end_ms -gt $start_ms ]] || { echo '恢复计时无效' >&2; exit 1; }
+echo "独立实例恢复核对通过 耗时毫秒=$((end_ms-start_ms)) 在途任务已阻断"
+pg_ctl -D "$work/standby" -m fast -w stop
 
 
 if [[ -n "$previous_package" ]]; then

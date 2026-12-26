@@ -4,16 +4,16 @@ set -euo pipefail
 umask 077
 [[ ( $# == 1 || ( $# == 2 && "$2" == --news ) ) && "$1" == /* && -f "$1/READY" ]] || { echo '用法：rehearse-release.sh 本机自包含包绝对路径 [--news]'  >&2; exit 2; }
 cd "$(dirname "$0")/.."
-for tool in pg_ctl initdb psql pg_dump pg_restore createdb node dotnet pnpm; do
+for tool in pg_ctl initdb psql pg_dump pg_restore createdb node dotnet pnpm curl; do
   command -v "$tool" >/dev/null || { echo "缺少工具 $tool" >&2; exit 2; }
 done
 
 # 本机完整演练始终执行解决方案 Live 和真实浏览器测试。
 storage_tests() {
-  dotnet test k-spider-dotnet.sln -c Release --filter 'TestCategory=Live' -v minimal
+  K_SPIDER_LIVE_PACKAGE="$pkg" dotnet test k-spider-dotnet.sln -c Release --filter 'TestCategory=Live' -v minimal
 }
 console_tests() {
-  pnpm --dir web test:e2e:live
+  K_SPIDER_REHEARSAL_ARTICLES=1 pnpm --dir web test:e2e:live
 }
 reserve_ports() {
 # 同时申请两枚端口，避免两次随机分配得到同一值。

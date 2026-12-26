@@ -91,3 +91,28 @@ mv "$root/missing" "$package/admin"
 switch_version --rollback
 assert_links v1 v2
 echo '版本切换、重复切换、缺件拒绝与回滚检查通过'
+
+# 非法端口和非本地目标不得引起实际连接。用脚本替身分别校验重定向、故障单元和成功响应。
+mkdir "$root/bin"
+cat > "$root/bin/curl" <<'PROBE'
+#!/usr/bin/env bash
+[[ "${!#}" == http://127.0.0.1:5094/api/health ]] || exit 1
+printf '%s' "$REPLY_BODY"
+PROBE
+cat > "$root/bin/systemctl" <<'UNITS'
+#!/usr/bin/env bash
+[[ $3 != "$DOWN_UNIT" ]]
+UNITS
+chmod +x "$root/bin/"*
+(
+  export PATH="$root/bin:$PATH" REPLY_BODY=Healthy:200 DOWN_UNIT=''
+  scripts/probe-admin.sh 5094 --systemd
+  for invalid in 0 65536 example.invalid '5094/'; do
+    if scripts/probe-admin.sh "$invalid" 2>/dev/null; then exit 1; else [[ $? == 2 ]]; fi
+  done
+  for bad in Healthy:302 Unhealthy:200 Healthy:503; do
+    if REPLY_BODY=$bad scripts/probe-admin.sh 5094 2>/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+  done
+  if DOWN_UNIT=k-spider-process.service scripts/probe-admin.sh 5094 --systemd 2>/dev/null; then exit 1; else [[ $? == 1 ]]; fi
+)
+echo '独立探测端口、响应和服务单元检查通过'

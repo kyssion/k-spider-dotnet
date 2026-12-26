@@ -63,3 +63,19 @@ console_tests() {
   echo 'Linux 真实控制台请求和任务取消通过'
 }
 source scripts/lib/rehearsal.sh
+
+# 只消费本次演练随包生成的固定样本。原始库无加工结果，必须由当前 Linux 程序首次产出。
+if [[ -f fixture.dump || -f fixture.snapshot ]]; then
+  stage 异机还原与加工
+  createdb -T template0 transferred
+  pg_restore --exit-on-error --single-transaction -d transferred fixture.dump
+  sql -d transferred -f "$pkg/verify-restore.sql" > "$work/transferred"
+  cmp fixture.snapshot "$work/transferred"
+  [[ $(sql -d transferred -c "$safe_copy") == t ]]
+  [[ $(sql -d transferred -c 'SELECT count(*) FROM processed_article') == 0 ]]
+  (export K_SPIDER_LIVE_DB="Host=$work;Port=$PGPORT;Username=$PGUSER;Database=transferred"
+   run_role process --limit 10)
+  [[ $(sql -d transferred -c "SELECT count(*) FROM data_detail d JOIN processed_article a ON a.detail_id=d.id
+      WHERE a.input_update_time=d.update_time AND a.status='success' AND a.title<>'' AND a.body<>''") == 1 ]]
+  echo '异机夹具恢复与新增加工通过'
+fi
