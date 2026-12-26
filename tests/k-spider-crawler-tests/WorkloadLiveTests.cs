@@ -4,12 +4,54 @@ using KSpider.Crawler.Channel;
 using KSpider.Crawler.Engine;
 using KSpider.Crawler.Kernel;
 using KSpider.Crawler.Parser;
+using KSpider.Crawler.Repository;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Npgsql;
 
 namespace KSpider.Crawler.Tests;
 
 public sealed partial class RoundLiveTests
 {
+    /// <summary>持有队首行锁时验证后项落库和取消。下一轮补领原队首，旧派发不得再写入。</summary>
+    [TestMethod]
+    public async Task LockedHeadAllowsProgressAndCancellation()
+    {
+        var task = await DispatchAsync("skip");
+        await ExecuteAsync("""UPDATE sys_task SET task_detail=task_detail || '{"batch_limit":2}'::jsonb""");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        var items = new ReleaseParser().ReadList(ReleaseTests.Fixture("list"));
+        var raw = ReleaseTests.Fixture("detail");
+        await _store.SaveListAsync(round, "stats.zxfb", [items[0], items[1]], _ct);
+        var queued = await ScalarAsync<DateTime>("SELECT pending_since FROM data_source WHERE id=1");
+        await using var hold = await _db.BeginTransactionAsync(_ct);
+        await ExecuteAsync("SELECT id FROM data_source WHERE id=1 FOR UPDATE");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var ready = await _store.TakeAsync(round, deadline.Token);
+        Assert.IsNotNull(ready);
+        Assert.AreEqual(2L, ready.Id);
+        Assert.IsTrue(await _store.SaveDetailAsync(task, ready, items[1].Address, raw, deadline.Token));
+        Assert.IsNull(await _store.TakeAsync(round, deadline.Token));
+        // 独立连接模拟管理端取消，不能通过持锁连接自己的事务绕过竞争。
+        await using var admin = new NpgsqlConnection(_connectionString);
+        await admin.OpenAsync(deadline.Token);
+        await using var cancel = new NpgsqlCommand("UPDATE sys_task SET status='cancelled' WHERE status='running'", admin);
+        Assert.AreEqual(1, await cancel.ExecuteNonQueryAsync(deadline.Token));
+        await Assert.ThrowsExactlyAsync<DispatchLostException>(() => _store.TakeAsync(round, deadline.Token));
+        await hold.CommitAsync(_ct);
+        Assert.AreEqual(queued, await ScalarAsync<DateTime>("SELECT pending_since FROM data_source WHERE id=1 AND exec_status='pending' AND NOT extra ? 'fail_count'"));
+
+        var next = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(next, _ct));
+        var resumed = await _store.LoadAsync(next, _ct);
+        var first = await _store.TakeAsync(resumed, _ct);
+        Assert.IsNotNull(first);
+        Assert.AreEqual(1L, first.Id);
+        Assert.IsTrue(await _store.SaveDetailAsync(next, first, items[0].Address, raw, _ct));
+        Assert.IsNull(await _store.TakeAsync(resumed, _ct));
+        Assert.AreEqual("1,2", await ScalarAsync<string>("SELECT string_agg(source_id::text,',' ORDER BY source_id) FROM data_detail"));
+    }
+
     /// <summary>有效占用不能被抢走，也不能拖到整轮过期让异域历史错失名额。</summary>
     [TestMethod]
     [DataRow(false)]
