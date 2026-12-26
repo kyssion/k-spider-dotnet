@@ -10,6 +10,14 @@ export default defineConfig({
     // 支持的浏览器原生处理模块预加载，保留动态导入及 Vite 的依赖加载。
     modulePreload: { polyfill: false },
     target: 'es2022',
+    // 两轮压缩兼顾构建耗时和全包大小，保留 API 属性与标准 JS 求值语义。
+    minify: 'terser',
+    terserOptions: {
+      ecma: 2022,
+      module: true,
+      compress: { passes: 2 },
+      format: { comments: false },
+    },
     rollupOptions: {
       output: {
         onlyExplicitManualChunks: true,

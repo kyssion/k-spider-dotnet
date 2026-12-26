@@ -12,7 +12,7 @@ export function NotFoundPage() {
         <h1 className="mt-4 text-xl font-semibold">页面不存在</h1>
         <p className="mt-1 text-sm text-muted-foreground">链接可能已失效，或页面尚未开放。</p>
         <Link
-          className="mt-6 inline-flex h-9 items-center justify-center gap-2 rounded-md bg-action px-4 text-sm font-medium text-primary-foreground hover:brightness-110"
+          className="mt-6 inline-flex h-9 items-center justify-center gap-2 rounded-md bg-action px-4 text-sm font-medium text-primary-foreground action-hover"
           to="/"
         >
           <Icon name="arrow-left" />

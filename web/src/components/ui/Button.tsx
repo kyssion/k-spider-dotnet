@@ -17,10 +17,10 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 /** 变体到 Tailwind 类的映射，集中维护避免各页面自行拼样式。 */
 const VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-action text-primary-foreground shadow-sm hover:brightness-110',
+  primary: 'bg-action text-primary-foreground control-shadow action-hover',
   secondary: 'bg-secondary text-secondary-foreground hover:bg-primary/20',
   ghost: 'hover:bg-accent hover:text-accent-foreground',
-  danger: 'bg-[#cf3145] text-destructive-foreground hover:brightness-110',
+  danger: 'bg-[#cf3145] text-destructive-foreground action-hover',
   outline: 'border border-input bg-card hover:border-primary hover:text-primary',
 }
 

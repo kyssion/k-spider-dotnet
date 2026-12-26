@@ -32,37 +32,25 @@ export type IconName =
   | 'sun'
   | 'x'
 
-/** 图标路径集中定义；新增图标时同时更新 IconName 与使用点。 */
+/** 单一路径只保留几何数据，避免初始化整套 JSX。独立形状与特殊描边仍用原生元素。 */
 const PATHS: Record<IconName, ReactNode> = {
-  activity: <path d="M22 12h-4l-3 9L9 3l-3 9H2" />,
-  alert: (
-    <>
-      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
-      <path d="M12 9v4" />
-      <path d="M12 17h.01" />
-    </>
-  ),
-  'arrow-left': (
-    <>
-      <path d="m12 19-7-7 7-7" />
-      <path d="M19 12H5" />
-    </>
-  ),
-  'arrow-right': <path d="M4 12h16m-7-7 7 7-7 7" />,
-  chart: <path d="M10 3a9.2 9.2 0 1 0 11 11H10V3Zm4-1v8h8a9.5 9.5 0 0 0-8-8Z" />,
-  'chevron-down': <path d="m6 9 6 6 6-6" />,
-  'chevron-left': <path d="m15 18-6-6 6-6" />,
-  'chevron-right': <path d="m9 18 6-6-6-6" />,
+  activity: 'M22 12h-4l-3 9L9 3l-3 9H2',
+  alert:
+    'm21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01',
+  'arrow-left': 'm12 19-7-7 7-7M19 12H5',
+  'arrow-right': 'M4 12h16m-7-7 7 7-7 7',
+  chart: 'M10 3a9.2 9.2 0 1 0 11 11H10V3Zm4-1v8h8a9.5 9.5 0 0 0-8-8Z',
+  'chevron-down': 'm6 9 6 6 6-6',
+  'chevron-left': 'm15 18-6-6 6-6',
+  'chevron-right': 'm9 18 6-6-6-6',
   clock: (
     <>
       <circle cx="12" cy="12" r="9.5" />
       <path d="M12 6v6l4 2" />
     </>
   ),
-  code: <path d="m7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18" />,
-  folder: (
-    <path d="M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Zm0-8h20" />
-  ),
+  code: 'm7 7-5 5 5 5m10-10 5 5-5 5m-3-14-4 18',
+  folder: 'M2 18V6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2Zm0-8h20',
   globe: (
     <>
       <circle cx="12" cy="12" r="9.5" />
@@ -78,35 +66,24 @@ const PATHS: Record<IconName, ReactNode> = {
       <rect x="14" y="14" width="7" height="7" rx="1.5" />
     </>
   ),
-  inbox: (
-    <>
-      <path d="M22 12h-6l-2 3h-4l-2-3H2" />
-      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z" />
-    </>
-  ),
-  layers: <path d="m12 2 10 5-10 5L2 7l10-5Zm-10 10 10 5 10-5M2 17l10 5 10-5" />,
+  inbox:
+    'M22 12h-6l-2 3h-4l-2-3H2M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z',
+  layers: 'm12 2 10 5-10 5L2 7l10-5Zm-10 10 10 5 10-5M2 17l10 5 10-5',
   list: (
     <>
       <rect x="3" y="2.5" width="18" height="19" rx="3" />
       <path d="M7.5 7.5H8m3.5 0h5M7.5 12H8m3.5 0h5m-9 4.5H8m3.5 0H15" />
     </>
   ),
-  loader: <path d="M21 12a9 9 0 1 1-6.219-8.56" />,
-  menu: (
-    <>
-      <path d="M4 6h16" />
-      <path d="M4 12h16" />
-      <path d="M4 18h16" />
-    </>
-  ),
+  loader: 'M21 12a9 9 0 1 1-6.219-8.56',
+  menu: 'M4 6h16M4 12h16M4 18h16',
   monitor: (
     <>
       <rect x="2" y="3" width="20" height="14" rx="2" />
-      <path d="M8 21h8" />
-      <path d="M12 17v4" />
+      <path d="M8 21h8M12 17v4" />
     </>
   ),
-  moon: <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />,
+  moon: 'M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z',
   network: (
     <>
       <rect x="9" y="2" width="6" height="6" rx="1" />
@@ -122,35 +99,22 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   pause: <path d="M8 5v14m8-14v14" strokeWidth="3" />,
-  play: <path d="M6 4v16l13-8L6 4Z" />,
-  refresh: <path d="M21 4v6h-6m6 0a9.2 9.2 0 0 0-16-4M3 20v-6h6m-6 0a9.2 9.2 0 0 0 16 4" />,
+  play: 'M6 4v16l13-8L6 4Z',
+  refresh: 'M21 4v6h-6m6 0a9.2 9.2 0 0 0-16-4M3 20v-6h6m-6 0a9.2 9.2 0 0 0 16 4',
   server: (
     <>
       <rect x="2" y="2" width="20" height="8" rx="2" />
       <rect x="2" y="14" width="20" height="8" rx="2" />
-      <path d="M6 6h.01" />
-      <path d="M6 18h.01" />
+      <path d="M6 6h.01M6 18h.01" />
     </>
   ),
   sun: (
     <>
       <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2" />
-      <path d="M12 20v2" />
-      <path d="m4.93 4.93 1.41 1.41" />
-      <path d="m17.66 17.66 1.41 1.41" />
-      <path d="M2 12h2" />
-      <path d="M20 12h2" />
-      <path d="m6.34 17.66-1.41 1.41" />
-      <path d="m19.07 4.93-1.41 1.41" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
     </>
   ),
-  x: (
-    <>
-      <path d="M18 6 6 18" />
-      <path d="m6 6 12 12" />
-    </>
-  ),
+  x: 'M18 6 6 18M6 6l12 12',
 }
 
 /** 图标属性；className 可覆盖尺寸/颜色。 */
@@ -161,6 +125,7 @@ export interface IconProps {
 
 /** 装饰性 SVG 图标；统一 aria-hidden，语义由外层文本/按钮提供。 */
 export function Icon({ name, className }: IconProps) {
+  const path = PATHS[name]
   return (
     <svg
       viewBox="0 0 24 24"
@@ -173,7 +138,7 @@ export function Icon({ name, className }: IconProps) {
       focusable="false"
       className={cn('h-4 w-4', className)}
     >
-      {PATHS[name]}
+      {typeof path === 'string' ? <path d={path} /> : path}
     </svg>
   )
 }

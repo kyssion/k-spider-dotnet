@@ -1,5 +1,9 @@
 @import 'tailwindcss' source('./');
 @source not './**/*.test.*';
+/* 冲突组名称只是匹配规则，生成样式以组件中使用的类名为准。 */
+@source not './lib/cn.ts';
+/* 数组方法与按钮变体的名称会被扫描成独立工具类。焦点轮廓由下方的基础样式提供。 */
+@source not inline('filter outline');
 
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 /* 短屏优先保留首屏读数，桌面的大间距只在纵向空间充足时启用。 */
@@ -153,6 +157,45 @@
 }
 
 @layer components {
+  /* 固定的阴影和滤镜不叠加其他效果，直接声明，避免为每个元素初始化整组可组合属性。 */
+  .control-shadow {
+    --control-shadow: 0 1px 3px #0000001a, 0 1px 2px -1px #0000001a;
+    box-shadow: var(--control-shadow);
+  }
+
+  .dialog-shadow {
+    box-shadow:
+      0 20px 25px -5px #0000001a,
+      0 8px 10px -6px #0000001a;
+  }
+
+  @media (hover: hover) {
+    .action-hover:hover {
+      filter: brightness(1.1);
+    }
+  }
+
+  .input-focus:focus-visible {
+    --focus-color: color-mix(in oklab, var(--ring) 40%, transparent);
+    outline-style: none;
+    box-shadow:
+      0 0 0 2px var(--focus-color),
+      var(--control-shadow);
+  }
+
+  .input-focus[aria-invalid='true']:focus-visible {
+    --focus-color: color-mix(in oklab, var(--destructive) 30%, transparent);
+  }
+
+  /* 徽标色与文字同源，内描边不增加布局宽度。中性状态沿用面板边框色。 */
+  .badge-edge {
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, currentColor 20%, transparent);
+  }
+
+  .badge-edge[data-tone='neutral'] {
+    box-shadow: inset 0 0 0 1px var(--border);
+  }
+
   .panel {
     @apply min-w-0 rounded-lg border bg-card text-card-foreground;
     box-shadow: 0 2px 5px light-dark(rgb(24 46 83 / 4%), rgb(0 0 0 / 9%));

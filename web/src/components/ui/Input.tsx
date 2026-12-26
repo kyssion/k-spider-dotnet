@@ -31,10 +31,10 @@ export function Input({ id, label, error, hint, className, ...props }: InputProp
         aria-invalid={error ? true : undefined}
         aria-describedby={descriptionId}
         className={cn(
-          'flex h-9 w-full rounded-md border bg-background px-3 py-1 text-sm shadow-sm transition-colors',
-          'placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+          'flex h-9 w-full rounded-md border bg-background px-3 py-1 text-sm control-shadow input-focus transition-colors',
+          'placeholder:text-muted-foreground',
           'disabled:cursor-not-allowed disabled:opacity-50',
-          error ? 'border-destructive focus-visible:ring-destructive/30' : 'border-input',
+          error ? 'border-destructive' : 'border-input',
           className,
         )}
         {...props}

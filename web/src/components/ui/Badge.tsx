@@ -11,20 +11,21 @@ export interface BadgeProps {
 
 /** 语义色映射；状态文字与色点同时存在，不依赖颜色单独传达信息。 */
 const TONES: Record<StatusTone, string> = {
-  neutral: 'bg-muted text-muted-foreground ring-border',
-  info: 'bg-info/10 text-info ring-info/20',
-  success: 'bg-success/10 text-success ring-success/20',
-  warning: 'bg-warning/10 text-warning ring-warning/20',
-  danger: 'bg-destructive/10 text-destructive ring-destructive/20',
-  running: 'bg-primary/10 text-primary ring-primary/20',
+  neutral: 'bg-muted text-muted-foreground',
+  info: 'bg-info/10 text-info',
+  success: 'bg-success/10 text-success',
+  warning: 'bg-warning/10 text-warning',
+  danger: 'bg-destructive/10 text-destructive',
+  running: 'bg-primary/10 text-primary',
 }
 
 /** 轻量状态徽标。 */
 export function Badge({ tone = 'neutral', children, className }: BadgeProps) {
   return (
     <span
+      data-tone={tone}
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium ring-1 ring-inset',
+        'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium badge-edge',
         TONES[tone],
         className,
       )}

@@ -75,7 +75,7 @@ export function Dialog({
         if (!busy) onClose()
       }}
       className={cn(
-        'fixed inset-0 w-full max-w-lg border bg-card text-card-foreground shadow-xl',
+        'fixed inset-0 w-full max-w-lg border bg-card text-card-foreground dialog-shadow',
         placement === 'center'
           ? 'm-auto max-h-[90dvh] w-[calc(100%-2rem)] rounded-lg'
           : 'h-dvh max-h-dvh',
