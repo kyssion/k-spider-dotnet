@@ -9,6 +9,8 @@ import {
   resumeArticleFault,
   listArticles,
   getOperations,
+  getArticleQuality,
+  getTrends,
   listArticleJobs,
   replayArticles,
   resumeArticleJob,
@@ -22,8 +24,19 @@ import { queryKeys } from '../../lib/query-keys'
 export function useArticles(filters: ArticleFilters) {
   return useQuery({
     queryKey: queryKeys.articles.list(filters),
-    queryFn: () => listArticles(filters),
+    queryFn: ({ signal }) => listArticles(filters, signal),
   })
+}
+
+/** 跨页阅读复用列表缓存和请求取消机制，页边界按返回的实际记录定位。 */
+export function useArticlePage() {
+  const client = useQueryClient()
+  return (filters: ArticleFilters) =>
+    client.fetchQuery({
+      retry: false,
+      queryKey: queryKeys.articles.list(filters),
+      queryFn: ({ signal }) => listArticles(filters, signal),
+    })
 }
 
 /** 仅在打开文章抽屉后读取正文。 */
@@ -37,6 +50,27 @@ export function useOperations() {
     queryKey: queryKeys.operations,
     queryFn: getOperations,
     refetchInterval: 30000,
+  })
+}
+
+/** 仅展开与手动刷新时查询。切换窗口、重连或定时巡检都不重复扫描存量。 */
+export function useArticleQuality() {
+  return useQuery({
+    queryKey: queryKeys.articleQuality,
+    queryFn: ({ signal }) => getArticleQuality(signal),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  })
+}
+
+/** 展开历史后才轮询，切换指标共用同一份返回值。 */
+export function useTrends(period: '24h' | '7d') {
+  return useQuery({
+    queryKey: queryKeys.trends(period),
+    queryFn: () => getTrends(period),
+    refetchInterval: 300000,
   })
 }
 

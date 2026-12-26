@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useArticles } from '../features/operations/queries'
+import { useArticlePage, useArticles } from '../features/operations/queries'
 import { ArticleDrawer, ArticleState } from '../features/operations/ArticleDrawer'
 import { PageHeader } from '../components/layout/PageHeader'
 import { DataTable, TableTime, TableToolbar } from '../components/data/DataTable'
@@ -11,17 +11,81 @@ import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
 import { ErrorState } from '../components/feedback/ErrorState'
 
+/** 片段只能作为文本展示，关键词中的正则符号或标签均为普通字符。 */
+function MatchContext({ text, term }: { text: string; term: string }) {
+  const index = text.toLowerCase().indexOf(term.toLowerCase())
+  return (
+    <p className="mt-1 max-w-xl text-xs break-words whitespace-normal text-muted-foreground">
+      {index < 0 || !term ? (
+        text
+      ) : (
+        <>
+          {text.slice(0, index)}
+          <mark>{text.slice(index, index + term.length)}</mark>
+          {text.slice(index + term.length)}
+        </>
+      )}
+    </p>
+  )
+}
+
 /** 可复制筛选地址，从详情返回时保留原来的页码。 */
 export default function ArticlesPage() {
   const [params, setParams] = useSearchParams()
   const [selected, setSelected] = useState<number>()
   const filters = {
     q: params.get('q') ?? '',
+    publishedFrom: params.get('publishedFrom') || undefined,
+    publishedTo: params.get('publishedTo') || undefined,
     status: params.get('status') ?? '',
     channelId: Number(params.get('channelId')) || undefined,
     page: Number(params.get('page')) || 1,
   }
   const query = useArticles(filters)
+  const getPage = useArticlePage()
+  const [moving, setMoving] = useState(false)
+  const [moveError, setMoveError] = useState<string>()
+  // 关闭或浏览器回退之后，迟到的翻页请求不得重新打开抽屉或覆盖地址栏。
+  const generation = useRef(0)
+  const page = query.data
+  const index = page?.items.findIndex((row) => row.id === selected) ?? -1
+  /** 只在当前页没有相邻稿件时才请求另一页。
+   * @param step 在结果顺序中前移或后移一条。
+   * @returns 可执行的翻页操作，位于结果边界时为空。
+   */
+  function adjacent(step: -1 | 1) {
+    if (!page || index < 0) return
+    const local = page.items[index + step]
+    const target = page.page + step
+    if (!local && (target < 1 || (target - 1) * page.pageSize >= page.total)) return
+    return async () => {
+      const current = ++generation.current
+      const location = window.location.href
+      setMoveError(undefined)
+      if (local) {
+        setSelected(local.id)
+        return
+      }
+      setMoving(true)
+      try {
+        const other = await getPage({ ...filters, page: target })
+        if (current !== generation.current || location !== window.location.href) return
+        const item = other.items.at(step === 1 ? 0 : -1)
+        if (!item || item.id === selected) {
+          setMoveError('结果已变化，请刷新列表')
+          return
+        }
+        const next = new URLSearchParams(params)
+        next.set('page', String(target))
+        setParams(next, { replace: true })
+        setSelected(item.id)
+      } catch {
+        if (current === generation.current) setMoveError('翻页失败，请重试')
+      } finally {
+        if (current === generation.current) setMoving(false)
+      }
+    }
+  }
   return (
     <div className="space-y-4 xl:space-y-5">
       <PageHeader
@@ -44,7 +108,7 @@ export default function ArticlesPage() {
             e.preventDefault()
             const fields = new FormData(e.currentTarget)
             const next = new URLSearchParams()
-            for (const key of ['q', 'channelId', 'status']) {
+            for (const key of ['q', 'channelId', 'status', 'publishedFrom', 'publishedTo']) {
               const value = String(fields.get(key) ?? '').trim()
               if (value) next.set(key, value)
             }
@@ -74,6 +138,18 @@ export default function ArticlesPage() {
             <option value="success">成功</option>
             <option value="failed">失败</option>
           </Select>
+          <Input
+            type="date"
+            name="publishedFrom"
+            label="发布起日（东八区）"
+            defaultValue={filters.publishedFrom}
+          />
+          <Input
+            type="date"
+            name="publishedTo"
+            label="发布止日（东八区）"
+            defaultValue={filters.publishedTo}
+          />
           <Button type="submit">搜索</Button>
           <Button variant="outline" type="reset" onClick={() => setParams({})}>
             重置
@@ -96,13 +172,18 @@ export default function ArticlesPage() {
                   header: '标题',
                   slot: 'title',
                   render: (row) => (
-                    <button
-                      type="button"
-                      className="panel-link text-left break-all"
-                      onClick={() => setSelected(row.id)}
-                    >
-                      {row.title || '详情 #' + row.detailId + ' · ' + row.lastError}
-                    </button>
+                    <div>
+                      <button
+                        type="button"
+                        className="panel-link text-left break-all"
+                        onClick={() => setSelected(row.id)}
+                      >
+                        {row.title || '详情 #' + row.detailId + ' · ' + row.lastError}
+                      </button>
+                      {row.matchContext && (
+                        <MatchContext term={filters.q.trim()} text={row.matchContext} />
+                      )}
+                    </div>
                   ),
                 },
                 {
@@ -120,6 +201,12 @@ export default function ArticlesPage() {
                   header: '加工状态',
                   slot: 'status',
                   render: (row) => <ArticleState row={row} />,
+                },
+                {
+                  key: 'published',
+                  header: '发布时间',
+                  render: (row) =>
+                    row.publishedAt ? <TableTime value={row.publishedAt} absolute /> : '未知',
                 },
                 {
                   key: 'updated',
@@ -143,7 +230,20 @@ export default function ArticlesPage() {
         )}
       </Card>
       {selected && (
-        <ArticleDrawer key={selected} id={selected} onClose={() => setSelected(undefined)} />
+        <ArticleDrawer
+          key={selected}
+          id={selected}
+          previous={adjacent(-1)}
+          next={adjacent(1)}
+          moving={moving}
+          moveError={moveError}
+          onClose={() => {
+            generation.current++
+            setMoving(false)
+            setMoveError(undefined)
+            setSelected(undefined)
+          }}
+        />
       )}
     </div>
   )

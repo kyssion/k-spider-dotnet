@@ -25,13 +25,46 @@ export function ArticleState({ row }: { row: Article }) {
   )
 }
 
+interface ReaderProps {
+  /** 当前文章编号，切换时重建抽屉并退出原文模式。 */
+  id: number
+  /** 当前筛选结果中没有相邻记录时禁用对应方向。 */
+  previous?: () => void
+  next?: () => void
+  /** 跨页等待期间禁止重复翻页。 */
+  moving: boolean
+  /** 遇到空页或查询错误时保留当前文章。 */
+  moveError?: string
+  onClose: () => void
+}
+
 /** 正文和原文共用已核实的详情编号，不信任历史链接中的非网页协议。 */
-export function ArticleDrawer({ id, onClose }: { id: number; onClose: () => void }) {
+export function ArticleDrawer({ id, onClose, previous, next, moving, moveError }: ReaderProps) {
   const query = useArticle(id)
   const [raw, setRaw] = useState(false)
   const article = query.data
   return (
-    <Dialog placement="right" open title={'文章 #' + id} onClose={onClose}>
+    <Dialog
+      placement="right"
+      open
+      title={'文章 #' + id}
+      onClose={onClose}
+      footer={
+        <>
+          {moveError && (
+            <span className="text-sm text-destructive" role="alert">
+              {moveError}
+            </span>
+          )}
+          <Button variant="outline" disabled={moving || !previous} onClick={previous}>
+            上一篇
+          </Button>
+          <Button variant="outline" disabled={moving || !next} onClick={next}>
+            下一篇
+          </Button>
+        </>
+      }
+    >
       {query.isError ? (
         <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />
       ) : !article ? (
@@ -44,7 +77,13 @@ export function ArticleDrawer({ id, onClose }: { id: number; onClose: () => void
             <Link to={'/channels/' + article.channelId} className="panel-link">
               {article.channelName}
             </Link>
-            <TableTime value={article.updatedAt} absolute />
+            <span>
+              发布时间 ·{' '}
+              {article.publishedAt ? <TableTime value={article.publishedAt} absolute /> : '未知'}
+            </span>
+            <span>
+              最近加工 · <TableTime value={article.updatedAt} absolute />
+            </span>
             {/^https?:[/][/]/i.test(article.sourceUrl) && (
               <a href={article.sourceUrl} target="_blank" rel="noreferrer" className="panel-link">
                 访问来源

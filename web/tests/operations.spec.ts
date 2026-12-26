@@ -77,7 +77,11 @@ test('搜索文章并核对原文，重放须确认详情编号而非文章编�
   await page.route('**/api/article-jobs', (route) => {
     if (route.request().method() === 'POST') {
       requests++
-      expect(route.request().postDataJSON()).toEqual({ fromId: 12, toId: 12 })
+      expect(route.request().postDataJSON()).toEqual({
+        fromId: 12,
+        toId: 12,
+        requestId: expect.stringMatching(/^[0-9a-f-]{36}$/),
+      })
       return route.fulfill({ status: 202, json: { id: 15 } })
     }
     return route.fulfill({ json: [] })
@@ -592,4 +596,296 @@ test('区分最近尝试、历史报告与主机等待，冲突后重新核对�
   await expect(review).toHaveCount(0)
   await expect(page.getByText('cool.example')).toBeVisible()
   expect(posted).toEqual(ids.map((id) => 'POST /api/host-reviews/' + id + '/resume'))
+})
+
+test('重放丢失回执后沿用编号，成功后再提交使用新编号', async ({ page }) => {
+  const keys: string[] = []
+  await page.route('**/api/operations', (route) => route.fulfill({ json: metrics }))
+  await page.route('**/api/article-jobs/history?**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 10 } }),
+  )
+  await page.route('**/api/article-jobs', (route) => {
+    keys.push(route.request().postDataJSON().requestId)
+    if (keys.length === 1) return route.abort()
+    return route.fulfill({ status: 202, json: { id: keys.length } })
+  })
+  await page.goto('/operations?detail=12')
+  for (let i = 1; i <= 3; i++) {
+    await page.getByLabel('起始详情编号').fill('12')
+    await page.getByLabel('结束详情编号').fill('12')
+    await page.getByRole('button', { name: '提交重放' }).click()
+    await page.getByRole('button', { name: '确认重放' }).click()
+    if (i === 1) {
+      await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+      await page.getByRole('button', { name: '取消' }).click()
+    } else {
+      await expect(page.getByLabel('作业编号')).toHaveValue(String(i))
+    }
+  }
+  expect(keys).toHaveLength(3)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[0]).toBe(keys[1])
+  expect(keys[2]).not.toBe(keys[1])
+})
+
+test('重放回执丢失后刷新与离开页面，按区间核对且不自动重发', async ({ page }) => {
+  const keys: string[] = []
+  await page.route('**/api/operations', (route) => route.fulfill({ json: metrics }))
+  await page.route('**/api/article-jobs/history?**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 10 } }),
+  )
+  await page.route('**/api/article-jobs', (route) => {
+    const { fromId, toId, requestId } = route.request().postDataJSON()
+    expect(fromId).toBe(12)
+    expect(toId).toBe(keys.length === 1 ? 13 : 12)
+    keys.push(requestId)
+    if (keys.length < 3) return route.abort()
+    return route.fulfill({ status: 202, json: { id: keys.length + 40 } })
+  })
+  await page.goto('/operations?detail=12')
+  const confirm = async () => {
+    await page.getByRole('button', { name: '提交重放' }).click()
+    await page.getByRole('button', { name: '确认重放' }).click()
+  }
+  await confirm()
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  await page.reload()
+  await page.getByLabel('结束详情编号').fill('13')
+  expect(keys).toHaveLength(1)
+  await confirm()
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  // 等待中转页真正读完列表，避免仅凭跳转速度取消请求而漏测离开面板。
+  await page.route('**/api/tasks?**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }),
+  )
+  await page.goto('/tasks')
+  await expect(page.getByText('暂无任务', { exact: true })).toBeVisible()
+  await page.goto('/operations?detail=12')
+  await expect(page.getByLabel('结束详情编号')).toHaveValue('12')
+  await expect(page.getByRole('button', { name: '核对 #12 至 #13' })).toBeVisible()
+  expect(keys).toHaveLength(2)
+  await confirm()
+  await expect(page.getByLabel('作业编号')).toHaveValue('43')
+  await expect(page.getByText('重放作业 #43 已核对，请查看当前进度')).toBeVisible()
+  await expect(page.getByRole('button', { name: '核对 #12 至 #12' })).toHaveCount(0)
+  await page.getByRole('button', { name: '核对 #12 至 #13' }).click()
+  await expect(page.getByRole('dialog')).toContainText('原请求编号')
+  await page.getByRole('button', { name: '取消' }).click()
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).not.toBe(keys[0])
+  expect(keys[2]).toBe(keys[0])
+  await page.reload()
+  await confirm()
+  await expect(page.getByLabel('作业编号')).toHaveValue('44')
+  expect(keys[3]).not.toBe(keys[0])
+})
+
+test('会话存储被禁用时保留当前面板重试能力并提示刷新风险', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'sessionStorage', {
+      get() {
+        throw new DOMException('拒绝存储', 'SecurityError')
+      },
+    })
+  })
+  const keys: string[] = []
+  await page.route('**/api/operations', (route) => route.fulfill({ json: metrics }))
+  await page.route('**/api/article-jobs/history?**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 10 } }),
+  )
+  await page.route('**/api/article-jobs', (route) => {
+    keys.push(route.request().postDataJSON().requestId)
+    return route.abort()
+  })
+  await page.goto('/operations?detail=12')
+  await expect(page.getByText(/会话存储不可用/)).toBeVisible()
+  await page.getByRole('button', { name: '提交重放' }).click()
+  for (let i = 0; i < 2; i++) {
+    await page.getByRole('button', { name: '确认重放' }).click()
+    await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+    await page.getByRole('button', { name: '取消' }).click()
+    if (i === 0) await page.getByRole('button', { name: '核对 #12 至 #12' }).click()
+  }
+  expect(keys).toHaveLength(2)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[1]).toBe(keys[0])
+})
+
+test('文章质量按需查询，缺测与零值分开，重试后能定位到未读稿件', async ({ page }) => {
+  let queries = 0
+  const empty = {
+    channelId: 1,
+    name: '空渠道',
+    sources: 0,
+    sourceFailures: 0,
+    details: 0,
+    readable: 0,
+    failed: 0,
+    waiting: 0,
+    unsupported: 0,
+    readableRate: null,
+    lagP95Ms: null,
+    sampleSourceId: null,
+    sampleDetailId: null,
+  }
+  await page.route('**/api/operations', (route) => route.fulfill({ json: metrics }))
+  await page.route('**/api/article-jobs/history?**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 20 } }),
+  )
+  // 第一次响应由用例放行，确保确实展示了独立的加载态。
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/operations/article-quality', async (route) => {
+    expect(route.request().method()).toBe('GET')
+    queries++
+    if (queries === 1) {
+      await pending
+      return route.fulfill({ status: 503, json: { message: '暂不可用' } })
+    }
+    return route.fulfill({
+      json: [
+        empty,
+        {
+          ...empty,
+          channelId: 2,
+          name: '待查',
+          sources: 4,
+          sourceFailures: 1,
+          details: 3,
+          failed: 1,
+          waiting: 1,
+          unsupported: 1,
+          readableRate: 0,
+          sampleSourceId: 8,
+          sampleDetailId: 12,
+        },
+        {
+          ...empty,
+          channelId: 3,
+          name: '有正文',
+          sources: 2,
+          details: 2,
+          readable: 2,
+          readableRate: 1,
+          lagP95Ms: queries === 2 ? 0 : 1200,
+        },
+      ],
+    })
+  })
+  await page.route('**/api/raw-data/details/12', (route) =>
+    route.fulfill({
+      json: {
+        id: 12,
+        sourceId: 8,
+        recordKey: '原稿编号',
+        rawEncoding: 'base64',
+        rawBase64: 'YWJj',
+        rawSize: 3,
+        fetchUrl: article.sourceUrl,
+        adapter: 'web.html.detail',
+        execStatus: 'success',
+        dataStatus: 'normal',
+        createTime: updatedAt,
+        updateTime: updatedAt,
+      },
+    }),
+  )
+  await page.goto('/operations')
+  await expect(page.getByRole('region', { name: '运行指标' })).toBeVisible()
+  expect(queries).toBe(0)
+  await page.getByText('分渠道文章质量', { exact: true }).click()
+  await expect(page.getByText('正在统计文章质量…')).toBeVisible()
+  release()
+  const table = page.getByRole('table', { name: '分渠道文章质量' })
+  await expect(page.getByText('文章质量查询失败')).toBeVisible()
+  await expect(table).toHaveCount(0)
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(table.getByRole('row').filter({ hasText: '空渠道' }).getByText('缺测')).toHaveCount(
+    2,
+  )
+  await expect(table.getByRole('row').filter({ hasText: '待查' }).getByRole('cell')).toHaveText(
+    ['待查 #2', '4', '1', '3', '0', '0%', '1', '1', '1', '缺测', '核对详情 #12'],
+    { useInnerText: true },
+  )
+  await expect(table.getByText('0 ms')).toBeVisible()
+  await page.getByRole('button', { name: '刷新文章质量' }).click()
+  await expect(table.getByText('1200 ms')).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await table.getByRole('button', { name: '核对详情 #12' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText('原稿编号')).toBeVisible()
+  await expect(dialog.getByRole('link', { name: '查看资源 #8' })).toHaveAttribute(
+    'href',
+    '/raw-data/sources/8',
+  )
+  expect(queries).toBe(3)
+})
+
+test('按发布日期检索并跨页连续阅读，原文与筛选随当前稿件保持一致', async ({ page }) => {
+  const publishedAt = '2026-09-07T11:44:01Z'
+  const rows = [1, 2, 3].map((id) => ({
+    ...article,
+    id,
+    title: '稿件' + id,
+    detailId: id + 10,
+    publishedAt: id === 1 ? null : publishedAt,
+    matchContext: '前文 <script>吴清</script> 后文',
+  }))
+  let failed = false
+  await page.route('**/api/articles?**', (route) => {
+    const params = new URL(route.request().url()).searchParams
+    const number = Number(params.get('page'))
+    if (number === 2 && !failed) {
+      failed = true
+      return route.fulfill({ status: 503, json: { message: '不可用' } })
+    }
+    if (params.has('q')) {
+      expect(params.get('publishedFrom')).toBe('2026-09-01')
+      expect(params.get('publishedTo')).toBe('2026-09-30')
+      expect(params.get('channelId')).toBe('2')
+    }
+    return route.fulfill({
+      json: {
+        items: number === 2 ? rows.slice(2) : rows.slice(0, 2),
+        total: 3,
+        page: number,
+        pageSize: 2,
+      },
+    })
+  })
+  await page.route('**/api/articles/*', (route) => {
+    const id = Number(route.request().url().split('/').at(-1))
+    return route.fulfill({ json: { ...rows[id - 1], body: '当前正文' + id } })
+  })
+  await page.goto('/articles?channelId=2')
+  await page.getByLabel('发布起日').fill('2026-09-01')
+  await page.getByLabel('发布止日').fill('2026-09-30')
+  await page.getByLabel('关键词').fill('吴清')
+  await page.getByRole('button', { name: '搜索' }).click()
+  const table = page.getByRole('table', { name: '文章结果' })
+  await expect(table.locator('mark')).toHaveText(['吴清', '吴清'])
+  await expect(table.locator('script')).toHaveCount(0)
+  await table.getByRole('button', { name: '稿件1' }).click()
+  const drawer = page.getByRole('dialog')
+  const next = drawer.getByRole('button', { name: '下一篇' })
+  const previous = drawer.getByRole('button', { name: '上一篇' })
+  await expect(previous).toBeDisabled()
+  await expect(drawer.getByText('发布时间 · 未知')).toBeVisible()
+  await next.click()
+  await expect(drawer.locator('article')).toHaveText('当前正文2')
+  await next.click()
+  await expect(drawer.getByRole('alert')).toContainText('翻页失败')
+  await expect(drawer.locator('article')).toHaveText('当前正文2')
+  await next.click()
+  await expect(drawer.locator('article')).toHaveText('当前正文3')
+  await expect(next).toBeDisabled()
+  await expect(drawer.getByRole('button', { name: '核对原文 #13' })).toBeVisible()
+  await expect(page).toHaveURL(/page=2/)
+  await previous.click()
+  await expect(drawer.locator('article')).toHaveText('当前正文2')
+  await page.keyboard.press('Escape')
+  await expect(page.getByLabel('发布起日')).toHaveValue('2026-09-01')
+  await expect(page.getByLabel('关键词')).toHaveValue('吴清')
 })

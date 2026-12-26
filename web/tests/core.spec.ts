@@ -352,6 +352,12 @@ test('取消任务需要二次确认', async ({ page }) => {
 })
 
 test('节点页展示节点状态', async ({ page }) => {
+  // 当前连接数为零时仍应显示持久镜像，离线测试不向本机管理端请求目录。
+  await page.route('**/api/crawler-adapters/catalog', (route) =>
+    route.fulfill({
+      json: { onlineCount: 0, reportedCount: 0, nodeLoads: [], executionNodes: [], items: [] },
+    }),
+  )
   await page.route('**/api/nodes', (route) =>
     route.fulfill({
       status: 200,
@@ -372,6 +378,7 @@ test('节点页展示节点状态', async ({ page }) => {
 
   await page.goto('/nodes')
 
+  await expect(page.getByText('暂无在线采集节点', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '节点' })).toBeVisible()
   await expect(page.getByText('在线', { exact: true })).toBeVisible()
 })

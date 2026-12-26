@@ -1,11 +1,17 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Input } from '../components/ui/Input'
 import { Select } from '../components/ui/Select'
 import { Dialog } from '../components/ui/Dialog'
-import { StatusBadge } from '../components/data/StatusBadge'
+import { ChannelDiagnostics } from '../features/operations/ChannelDiagnostics'
+import { ArticleQualityPanel } from '../features/operations/ArticleQualityPanel'
+import { TrendPanel } from '../features/operations/TrendPanel'
+import { alertTarget, structuredTarget } from '../features/operations/diagnostics'
+import { diagnosisPath } from '../lib/diagnostics'
+import { useIsFetching, useQueryClient } from '@tanstack/react-query'
+import { queryKeys } from '../lib/query-keys'
 import type { ArticleJob } from '../api/endpoints/operations'
 import { Pagination } from '../components/data/Pagination'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useOperations, useArticleJobs, useResumeOperation } from '../features/operations/queries'
 import { FaultPanel } from '../features/operations/FaultPanel'
 import { ReplayPanel } from '../features/operations/ReplayPanel'
@@ -16,29 +22,6 @@ import { Card } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { ErrorState } from '../components/feedback/ErrorState'
-
-// 旧报告按原有页码和完成标记展示，未知提交需要先核对入库结果。
-const listStopLabels = {
-  completed: '列表完成',
-  scan_limit: '扫描触顶',
-  read_error: '读取失败',
-  parse_error: '解析失败',
-  write_error: '写入已回滚',
-  unknown: '写入结果待核对',
-}
-
-/** 任务定位只使用已确认的编号，复核入口可附带状态。
- * @param id 调度记录编号。
- * @param label 可选的告警或复核文案。
- * @returns 指向任务详情的入口。
- */
-function taskLink(id: number | string, label = '任务 #' + id) {
-  return (
-    <Link className="panel-link" to={'/tasks?task=' + id}>
-      {label}
-    </Link>
-  )
-}
 
 /** 多个诊断字段共用绝对时间，便于核对数据库记录。
  * @param value 服务端记录的时刻。
@@ -60,14 +43,43 @@ export default function OperationsPage() {
     page: Number(params.get('page') || 1),
   }
   const jobs = useArticleJobs(filters)
+  const location = useLocation()
+  // 页内过滤通过路由完成，需要主动把键盘焦点移到对应作业列表。
+  useEffect(() => {
+    if (location.hash === '#jobs') document.getElementById('jobs')?.focus()
+  }, [location])
   const resume = useResumeOperation()
   // 选中时冻结恢复编号，自动刷新不得把确认操作转移到新许可。
   const [selected, setSelected] = useState<ArticleJob | { host: string; id: string }>()
   const review = selected && 'host' in selected
   // 保留原文预填编号，筛选不清空提交结果。切换条件时从第一页开始。
-  const filter = (values: Record<string, string>) =>
-    setParams(initial ? { ...values, detail: initial } : values)
+  const jobParams = (values: Record<string, string>) => {
+    const next = new URLSearchParams(params)
+    for (const key of ['id', 'kind', 'status', 'page']) next.delete(key)
+    for (const [key, value] of Object.entries(values)) next.set(key, value)
+    return next
+  }
+  const filter = (values: Record<string, string>) => setParams(jobParams(values))
   const data = query.data
+  const known = new Set(data?.channels.map((c) => c.channelId))
+  // 仅旧服务退回文案匹配。告警级别筛选只约束展示，不改变待核对渠道的全集。
+  const [level, setLevel] = useState('')
+  const alerts =
+    data?.alertItems?.map((item) => ({ ...item, ...structuredTarget(item, known) })) ??
+    data?.alerts.map((message) => ({
+      key: message,
+      message,
+      severity: '',
+      source: undefined,
+      job: undefined,
+      ...alertTarget(message, known),
+    })) ??
+    []
+  const visible = data?.alertItems && level ? alerts.filter((a) => a.severity === level) : alerts
+  const alerted = new Set(alerts.flatMap(({ id }) => (id ? [id] : [])))
+  // 手动刷新还要复核当前游标的两类隔离记录，不请求已翻过的历史页。
+  const client = useQueryClient()
+  const monitoring = useIsFetching({ queryKey: queryKeys.operations })
   // 从服务端取可执行队列的最早等待项，避免分页或用户筛选隐藏停滞的重放。
   const ready = data?.oldestReadyReplay
   // 心跳只证明进程在工作，成功产出和换版等待使用各自的数据库时间。
@@ -79,13 +91,21 @@ export default function OperationsPage() {
         description="监测采集与加工进度，查看保留期影响"
         actions={
           <>
+            {data && !query.isError && (
+              <Link className="panel-link" to={'?' + params + '#diagnostics'}>
+                渠道诊断
+              </Link>
+            )}
+            <Link className="panel-link" to="/nodes">
+              节点能力
+            </Link>
             <Link className="panel-link" to="/articles">
               浏览文章
             </Link>
             <RefreshButton
-              busy={query.isFetching || jobs.isFetching}
+              busy={monitoring > 0 || jobs.isFetching}
               onClick={() => {
-                void query.refetch()
+                void client.refetchQueries({ queryKey: queryKeys.operations, type: 'active' })
                 void jobs.refetch()
               }}
             />
@@ -108,7 +128,7 @@ export default function OperationsPage() {
               ['暂停重放', data.pausedJobs],
               ['当前待加工原文', data.waitingArticles],
               ['不支持的原文', data.unsupportedDetails],
-              ['增量拒写', data.incrementalFaults ?? 0],
+              ['增量拒写', data.incrementalFaults ?? '—'],
               ['新稿或变更', cycle?.freshPending ?? '—'],
               ['换版待办', cycle?.upgradePending ?? '—'],
               ['到期重试', cycle?.retryPending ?? '—'],
@@ -127,6 +147,18 @@ export default function OperationsPage() {
                   {data.alerts.length ? data.alerts.length + ' 项' : '正常'}
                 </Badge>
               </h2>
+              {data.alertItems && data.alerts.length > 0 && (
+                <select
+                  aria-label="告警级别"
+                  className="appearance-auto pr-3"
+                  value={level}
+                  onChange={(e) => setLevel(e.target.value)}
+                >
+                  <option value="">全部级别</option>
+                  <option value="critical">紧急</option>
+                  <option value="warning">提醒</option>
+                </select>
+              )}
               <span className="text-sm text-muted-foreground">
                 最近周期加工 {data.lastCycleAt ? absoluteTime(data.lastCycleAt) : '尚无记录'}
               </span>
@@ -163,16 +195,56 @@ export default function OperationsPage() {
             )}
             {data.alerts.length > 0 && (
               <ul className="space-y-2 p-4 text-sm">
-                {data.alerts.map((alert) => {
-                  // 只对包含明确任务号的异常生成入口，不从任意日志中提取链接。
-                  const task = /^任务 #(\d+) /.exec(alert)?.[1]
-                  return <li key={alert}>{task ? taskLink(task, alert) : alert}</li>
-                })}
+                {!visible.length && <li>当前级别无告警</li>}
+                {visible.map(({ key, severity, message, task, id, conflicts, source, job }) => (
+                  <li key={key} className="flex flex-wrap items-center gap-2 break-all">
+                    {severity &&
+                      (severity === 'critical' ? (
+                        <Badge tone="danger">紧急</Badge>
+                      ) : (
+                        <Badge tone="warning">提醒</Badge>
+                      ))}
+                    {job ? (
+                      <Link
+                        className="panel-link"
+                        to={'?' + jobParams({ id: String(job) }) + '#jobs'}
+                      >
+                        {message}
+                      </Link>
+                    ) : task ? (
+                      <Link className="panel-link" to={'/tasks?task=' + task}>
+                        {message}
+                      </Link>
+                    ) : id ? (
+                      <Link className="panel-link" to={diagnosisPath(id, params)}>
+                        {message}
+                      </Link>
+                    ) : (
+                      message
+                    )}
+                    {source && (
+                      <Link
+                        className="panel-link"
+                        to={'/raw-data/sources/' + source + '?channelId=' + id}
+                      >
+                        资源 #{source}
+                      </Link>
+                    )}
+                    {conflicts.map((value) => (
+                      <Link key={value} className="panel-link" to={'/tasks?task=' + value}>
+                        核对任务 #{value}
+                      </Link>
+                    ))}
+                  </li>
+                ))}
               </ul>
             )}
             {data.pausedJobs > 0 && (
               <div className="p-4">
-                <Link className="panel-link" to="/operations?kind=replay&status=paused">
+                <Link
+                  className="panel-link"
+                  to={'?' + jobParams({ kind: 'replay', status: 'paused' })}
+                >
                   查看暂停作业
                 </Link>
               </div>
@@ -215,11 +287,13 @@ export default function OperationsPage() {
           )}
         </>
       )}
+      <ArticleQualityPanel />
+      <TrendPanel />
       <ReplayPanel key={initial} initial={initial} onQueued={(id) => filter({ id: String(id) })} />
-      <Card>
+      <Card id="jobs" tabIndex={-1}>
         <TableToolbar icon="clock" label="加工作业" total={jobs.data?.total} />
         <form
-          key={params.toString()}
+          key={JSON.stringify(filters)}
           className="flex flex-wrap items-end gap-3 border-b p-4"
           onSubmit={(e) => {
             e.preventDefault()
@@ -382,148 +456,7 @@ export default function OperationsPage() {
           {resume.error && <p role="alert">{resume.error.message}</p>}
         </Dialog>
       )}
-      {data && !query.isError && (
-        <Card>
-          <TableToolbar icon="layers" label="渠道新鲜度与保留期预览" />
-          <p className="px-4 py-3 text-sm text-muted-foreground">
-            仅统计到期资源及相关详情和文章，所有数据继续保留。
-          </p>
-          <DataTable
-            ariaLabel="保留期预览"
-            rows={data.channels}
-            rowKey={(c) => c.channelId}
-            emptyTitle="暂无渠道"
-            columns={[
-              {
-                key: 'name',
-                header: '渠道',
-                slot: 'title',
-                render: (c) => (
-                  <div>
-                    <Link to={'/channels/' + c.channelId} className="panel-link">
-                      {c.name} #{c.channelId}
-                    </Link>
-                    {c.stale && <Badge tone="warning">已过期</Badge>}
-                    {c.noNewData && !c.stale && <Badge tone="warning">长期无新增</Badge>}
-                  </div>
-                ),
-              },
-              {
-                key: 'latest',
-                header: '最近任务',
-                render: (c) =>
-                  c.latestTaskId ? (
-                    <div className="space-y-1">
-                      {taskLink(c.latestTaskId)}{' '}
-                      {c.latestTaskStatus && (
-                        <StatusBadge kind="task" status={c.latestTaskStatus} />
-                      )}
-                      {c.latestTaskAt && <p>{absoluteTime(c.latestTaskAt)}</p>}
-                      {c.latestTaskError && <p className="break-all">{c.latestTaskError}</p>}
-                    </div>
-                  ) : (
-                    '—'
-                  ),
-              },
-              {
-                key: 'production',
-                header: '最近采集产出',
-                render: (c) =>
-                  c.reportTaskId ? (
-                    <div className="space-y-1">
-                      {taskLink(c.reportTaskId)}
-                      {typeof c.completedPages === 'number' && (
-                        <p>
-                          本次已完成 {c.completedPages} 页 ·{' '}
-                          {typeof c.failedPage === 'number' ? (
-                            <Badge tone="warning">
-                              第 {c.failedPage} 页
-                              {c.listStopReason ? listStopLabels[c.listStopReason] : '失败'}
-                            </Badge>
-                          ) : c.listStopReason ? (
-                            listStopLabels[c.listStopReason]
-                          ) : c.listComplete ? (
-                            '列表完成'
-                          ) : (
-                            '列表未完成'
-                          )}
-                        </p>
-                      )}
-                      <p>
-                        发现 {c.discovered} · 去重后 {c.uniqueLinks} · 写入 {c.listed}
-                      </p>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {c.unlisted > 0 ? (
-                          <Badge tone="warning">未保存 {c.unlisted}</Badge>
-                        ) : (
-                          <span>未保存 {c.unlisted ?? '—'}</span>
-                        )}
-                        {c.discoveryLimitStreak > 0 && (
-                          <Badge tone="warning">列表连续触顶 {c.discoveryLimitStreak} 轮</Badge>
-                        )}
-                        {c.scanCapped && <Badge tone="warning">已达扫描上限</Badge>}
-                      </div>
-                      <p>
-                        新增详情 {c.added} · 覆盖 {c.updated}
-                      </p>
-                    </div>
-                  ) : (
-                    '—'
-                  ),
-              },
-              {
-                key: 'backfill',
-                header: '待回填',
-                render: (c) => (
-                  <div>
-                    {c.pendingDetails ?? '—'}
-                    {c.oldestPendingAt && <p>最早待办 {absoluteTime(c.oldestPendingAt)}</p>}
-                    {[
-                      ['重试时间', c.invalidRetryDetails, c.invalidRetrySourceId],
-                      ['失败计数', c.invalidFailureCountDetails, c.invalidFailureCountSourceId],
-                    ].map(([name, count, id]) =>
-                      count ? (
-                        <p key={name}>
-                          {name}异常 {count} 条{id && ' · 资源 #' + id}
-                        </p>
-                      ) : null,
-                    )}
-                    {!!c.retryingDetails && <p>内容退避 {c.retryingDetails}</p>}
-                    {!!c.isolatedDetails && <p>存储隔离 {c.isolatedDetails}</p>}
-                    {c.blockedDetails > 0 && (
-                      <Badge tone="warning">等待兼容节点 {c.blockedDetails}</Badge>
-                    )}
-                  </div>
-                ),
-              },
-              {
-                key: 'review',
-                header: '任务复核',
-                render: (c) => {
-                  const id = c.inactiveTaskId ?? c.abandonedTaskId
-                  return id ? taskLink(id, (c.inactiveTaskId ? '无进展 #' : '已放弃 #') + id) : '—'
-                },
-              },
-              ...(
-                ['lastAttemptAt', 'lastSuccessfulRoundAt', 'lastSuccessAt', 'lastAddedAt'] as const
-              ).map((key, i) => ({
-                key,
-                header: ['最近尝试', '最近成功轮次', '最近成功详情', '最近新增详情'][i],
-                render: (c: (typeof data.channels)[number]) =>
-                  c[key] ? <TableTime value={c[key]} /> : '—',
-              })),
-              {
-                key: 'days',
-                header: '保留期',
-                render: (c) => (c.retentionDays ? c.retentionDays + ' 天' : '永久'),
-              },
-              { key: 'expired', header: '到期资源', render: (c) => c.expiredSources },
-              { key: 'details', header: '相关详情', render: (c) => c.affectedDetails },
-              { key: 'articles', header: '相关文章', render: (c) => c.affectedArticles },
-            ]}
-          />
-        </Card>
-      )}
+      {data && !query.isError && <ChannelDiagnostics channels={data.channels} alerted={alerted} />}
     </div>
   )
 }

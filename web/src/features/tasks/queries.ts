@@ -8,12 +8,11 @@ import {
 } from '../../api/endpoints/tasks'
 import { queryKeys } from '../../lib/query-keys'
 
-/** 任务列表；保留上一页数据避免分页闪烁。 */
-export function useTasks(filters: TaskListFilters) {
+/** 任务按完整范围查询。换节点和翻页时不保留旧行，避免误点其他节点的取消或重派。 */
+export function useTasks(filters: TaskListFilters, valid = true) {
   return useQuery({
     queryKey: queryKeys.tasks.list(filters),
-    queryFn: () => listTasks(filters),
-    placeholderData: (previous) => previous,
+    queryFn: valid ? () => listTasks(filters) : skipToken,
   })
 }
 
@@ -35,6 +34,7 @@ export function useRetryTask() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
         queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.operations }),
       ])
     },
   })
@@ -45,6 +45,11 @@ export function useCancelTask() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: { id: number; reason?: string }) => cancelTask(input.id, input.reason),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
+    onSuccess: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
+        queryClient.invalidateQueries({ queryKey: queryKeys.operations }),
+      ]),
   })
 }

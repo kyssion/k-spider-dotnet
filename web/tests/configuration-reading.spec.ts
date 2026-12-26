@@ -32,6 +32,26 @@ async function directory(page: Page) {
   )
 }
 
+test('构建产物保留侧栏覆盖、抽屉阴影和键盘焦点', async ({ page }) => {
+  await directory(page)
+  await page.goto('/channels')
+  const collapse = page.getByRole('button', { name: '收起侧栏' })
+  await expect(collapse).toHaveCSS('justify-content', 'flex-start')
+  await expect(collapse).toHaveCSS('column-gap', '12px')
+  await collapse.click()
+  const link = page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '渠道' })
+  await expect(link).toHaveCSS('padding-left', '0px')
+  await expect(link.locator('svg')).toHaveCSS('width', '19px')
+  await page.getByRole('button', { name: '新建分类' }).click()
+  const drawer = page.getByRole('dialog')
+  await expect(drawer).toHaveCSS('box-shadow', /20px 25px/)
+  const field = drawer.getByLabel('分类名称')
+  await field.focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(field).toHaveCSS('box-shadow', /0px 0px 0px 2px/)
+  await expect(field).toHaveCSS('box-shadow', /0px 1px 3px/)
+})
+
 test('新建子分类，冲突时保留输入并可重试', async ({ page }) => {
   await directory(page)
   let writes = 0
@@ -280,8 +300,12 @@ test('配置 JSON 分页与 HTML 详情，按同一节点匹配能力', async ({
   await form.getByLabel('详情正文选择器').fill('#body')
   await form.getByLabel('详情域名').fill('other.example.org')
   await expect(form.getByText(/暂无匹配节点/)).toBeVisible()
+  await form.getByText('逐节点核对能力').click()
+  await expect(form.getByText(/未允许 other.example.org/)).toHaveCount(1)
+  await expect(form.getByText(/缺详情适配器 web.html.detail/)).toHaveCount(1)
   await form.getByLabel('详情域名').fill('news.example.org')
   await expect(form.getByText('1 个在线节点可执行')).toBeVisible()
+  await expect(form.getByText('· 能力匹配', { exact: false })).toHaveCount(1)
   await form.getByLabel('最多页数').fill('2')
   await form.getByLabel('每轮批量上限').fill('5')
   await form.getByLabel('分页地址模板').fill('https://feed.example.org/page/2')
@@ -306,4 +330,26 @@ test('配置 JSON 分页与 HTML 详情，按同一节点匹配能力', async ({
   })
   await expect(page.getByText('最多 2 页 · 每轮 5 条')).toBeVisible()
   await expect(page.getByText('1 个在线节点可执行')).toBeVisible()
+})
+
+test('编辑渠道保留打开时的微秒版本，暂停冲突后仍可核对输入', async ({ page }) => {
+  await directory(page)
+  const updateTime = '2026-12-11T01:00:00.123456Z'
+  await page.route('**/api/channels?*', (route) =>
+    route.fulfill({
+      json: { items: [{ ...channel, updateTime }], total: 1, page: 1, pageSize: 100 },
+    }),
+  )
+  await page.route('**/api/channels/5', (route) => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().postDataJSON().expectedUpdateTime).toBe(updateTime)
+    return route.fulfill({ status: 409, json: { error: 'conflict', message: '渠道已更改' } })
+  })
+  await page.goto('/channels?category=3')
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('渠道名称').fill('保留输入')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('渠道已更改')
+  await expect(dialog.getByLabel('渠道名称')).toHaveValue('保留输入')
 })

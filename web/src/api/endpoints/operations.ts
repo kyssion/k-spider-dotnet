@@ -16,12 +16,18 @@ export interface Article {
   lastError: string | null
   nextRetryAt: string | null
   updatedAt: string
+  /** 仅原文有可靠时间时提供，历史结果可能为空。 */
+  publishedAt: string | null
+  /** 关键词命中附近的纯文本，单篇接口不返回片段。 */
+  matchContext: string | null
   body?: string | null
 }
 
 /** 文章筛选条件在地址栏保留，分页不改变筛选。 */
 export interface ArticleFilters {
   page: number
+  publishedFrom?: string
+  publishedTo?: string
   q: string
   channelId?: number
   status: string
@@ -120,6 +126,65 @@ export function resumeHost(id: string) {
   })
 }
 
+/** 保留日志键与规则名，定位一律取服务端给出的编号。 */
+export interface MonitorAlert {
+  key: string
+  code: string
+  severity: 'critical' | 'warning'
+  message: string
+  channelId?: number | null
+  taskIds?: number[] | null
+  sourceId?: number | null
+  jobId?: number | null
+  host?: string | null
+}
+
+/** 每个渠道仅一行。空值表示缺少分母、有效延迟或待核对样例。 */
+export interface ChannelArticleQuality {
+  channelId: number
+  name: string
+  sources: number
+  sourceFailures: number
+  details: number
+  readable: number
+  failed: number
+  waiting: number
+  unsupported: number
+  readableRate: number | null
+  lagP95Ms: number | null
+  sampleSourceId: number | null
+  sampleDetailId: number | null
+}
+
+/** 仅按需查询存量，收起面板时允许取消聚合。
+ * @param signal 当前查询的取消信号。
+ * @returns 含空渠道的质量快照。
+ */
+export function getArticleQuality(signal: AbortSignal) {
+  return apiRequest<ChannelArticleQuality[]>('/api/operations/article-quality', { signal })
+}
+
+/** 缺测保留时间轴位置，单项为空时不补零。 */
+export interface MonitorPoint {
+  bucket: string
+  sampledAt: string | null
+  alerts: number | null
+  onlineNodes: number | null
+  runningTasks: number | null
+  pending: number | null
+  failedArticles: number | null
+  queuedJobs: number | null
+}
+
+/**
+ * 窗口与采样精度由管理端限定，浏览器不对时间分组。
+ * @param period 可用的历史窗口。
+ * @returns 已按时段起点升序排列的汇总点。
+ */
+export function getTrends(period: '24h' | '7d') {
+  return apiRequest<MonitorPoint[]>('/api/operations/trends?window=' + period)
+}
+
 /** 没有心跳时待办为空，页面不能将其解释为零。 */
 export interface Operations {
   onlineNodes: number
@@ -153,16 +218,19 @@ export interface Operations {
   hostWaits?: HostWait[]
   channels: ChannelHealth[]
   alerts: string[]
+  alertItems?: MonitorAlert[]
 }
 
 /**
  * 检索文章标题与正文。
  * @param filters 用户提交的筛选及页码。
+ * @param signal 最后一位读者离开时撤销检索。
  * @returns 不含正文的结果页。
  */
-export function listArticles(filters: ArticleFilters) {
+export function listArticles(filters: ArticleFilters, signal?: AbortSignal) {
   return apiRequest<PageResponse<Article>>(
     '/api/articles' + buildQuery({ ...filters, pageSize: 20 }),
+    { signal },
   )
 }
 
@@ -213,9 +281,10 @@ export function getOperations() {
  * @param range 经用户确认的详情编号闭区间。
  * @param range.fromId 起始详情编号。
  * @param range.toId 结束详情编号。
+ * @param range.requestId 同一次确认的重试共用编号。
  * @returns 可用于追踪进度的作业编号。
  */
-export function replayArticles(range: { fromId: number; toId: number }) {
+export function replayArticles(range: { fromId: number; toId: number; requestId: string }) {
   return apiRequest<{ id: number }>('/api/article-jobs', {
     method: 'POST',
     body: JSON.stringify(range),

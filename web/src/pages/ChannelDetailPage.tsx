@@ -13,6 +13,7 @@ import { PauseChannelDialog } from '../features/channels/PauseChannelDialog'
 import { splitExtra, statsPreset } from '../features/channels/crawl'
 import { ExecutionHint } from '../features/channels/CrawlFields'
 import { scheduleSummary } from '../features/channels/schedule'
+import { diagnosisPath } from '../lib/diagnostics'
 import { formatJson } from '../lib/format'
 
 /**
@@ -54,6 +55,9 @@ export function ChannelDetailPage() {
             <Link className="panel-link" to="/channels">
               <Icon name="arrow-left" className="h-3.5 w-3.5" />
               返回列表
+            </Link>
+            <Link className="panel-link" to={diagnosisPath(data.id)}>
+              运行诊断
             </Link>
             <Link className="panel-link" to={'/raw-data?channelId=' + data.id}>
               <Icon name="inbox" />

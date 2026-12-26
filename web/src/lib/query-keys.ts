@@ -41,7 +41,10 @@ export const queryKeys = {
     jobs: ['articles', 'jobs'] as const,
     history: (filters: JobFilters) => ['articles', 'jobs', filters] as const,
   },
+  // 全量统计只由质量面板刷新，和运行指标的轮询、写入失效分开。
+  articleQuality: ['article-quality'] as const,
   operations: ['operations'] as const,
+  trends: (period: string) => ['operations', 'trends', period] as const,
   /** 按游标分页，复用运行保障前缀统一失效。
    * @param kind 区分详情和文章写入，避免同编号命中错误缓存。
    * @param after 前一页最后的隔离编号。

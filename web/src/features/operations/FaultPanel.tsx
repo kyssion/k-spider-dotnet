@@ -1,3 +1,5 @@
+import { Link, useSearchParams } from 'react-router-dom'
+import { diagnosisPath } from '../../lib/diagnostics'
 import { useState } from 'react'
 import type { ArticleFault, DetailFault } from '../../api/endpoints/operations'
 import { DataTable, TableTime, TableToolbar } from '../../components/data/DataTable'
@@ -14,6 +16,7 @@ import { useFaults, useResumeFault } from './queries'
  */
 export function FaultPanel(props: { kind: 'article' | 'detail' }) {
   const label = props.kind === 'detail' ? '详情' : '增量'
+  const [params] = useSearchParams()
   const [history, setHistory] = useState<number[]>([0])
   const [selected, setSelected] = useState<ArticleFault | DetailFault>()
   const query = useFaults(props.kind, history.at(-1) ?? 0)
@@ -36,9 +39,18 @@ export function FaultPanel(props: { kind: 'article' | 'detail' }) {
               header: props.kind === 'detail' ? '资源' : '原文',
               slot: 'title',
               render: (row) =>
-                '渠道 #' +
-                row.channelId +
-                ('sourceId' in row ? ' · 资源 #' + row.sourceId : ' · 详情 #' + row.detailId),
+                'sourceId' in row ? (
+                  <Link
+                    className="panel-link"
+                    to={'/raw-data/sources/' + row.sourceId + '?channelId=' + row.channelId}
+                  >
+                    渠道 #{row.channelId} · 资源 #{row.sourceId}
+                  </Link>
+                ) : (
+                  <Link className="panel-link" to={diagnosisPath(row.channelId, params)}>
+                    渠道 #{row.channelId} · 详情 #{row.detailId}
+                  </Link>
+                ),
             },
             {
               key: 'version',

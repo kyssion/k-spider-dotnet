@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Input } from '../components/ui/Input'
+import { diagnosisPath, nodeTasksPath, taskChannel } from '../lib/diagnostics'
+import { Link, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
 import { Button, RefreshButton } from '../components/ui/Button'
@@ -16,6 +18,7 @@ import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { useCancelTask, useRetryTask, useTask, useTasks } from '../features/tasks/queries'
+import { TaskHostReview } from '../features/tasks/TaskHostReview'
 import { isApiError } from '../api/errors'
 import { formatJson, truncate } from '../lib/format'
 import { getTaskStatus, TASK_STATUSES } from '../lib/status'
@@ -23,6 +26,8 @@ import type { TaskView } from '../api/types'
 
 /** 服务端分页固定页大小。 */
 const PAGE_SIZE = 20
+// 只接受节点目录使用的完整 UUID。错误地址不能退化为查询所有节点。
+const NODE_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 /** 终态不再提供取消入口；与后端状态机保持一致。 */
 const TERMINAL = new Set(['success', 'abandoned', 'cancelled'])
 
@@ -56,7 +61,9 @@ export function TasksPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const page = positiveInt(searchParams.get('page'), 1)
   const status = searchParams.get('status') ?? undefined
-  const tasks = useTasks({ page, pageSize: PAGE_SIZE, status })
+  const nodeId = searchParams.get('nodeId') || undefined
+  const valid = !nodeId || NODE_ID.test(nodeId)
+  const tasks = useTasks({ page, pageSize: PAGE_SIZE, status, nodeId }, valid)
   const cancel = useCancelTask()
   const retry = useRetryTask()
   const busy = cancel.isPending || retry.isPending
@@ -66,14 +73,12 @@ export function TasksPage() {
   const [retryId, setRetryId] = useState<number | null>(null)
   const [dispatchedId, setDispatchedId] = useState<number | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  // 总览按更新时间排序，列表按 ID 排序。等本页返回后再补查，避免重复请求或误用翻页占位数据。
-  const onPage = tasks.isPlaceholderData
-    ? undefined
-    : tasks.data?.items.find((item) => item.id === taskId)
-  const detail = useTask(
-    !taskId || onPage || tasks.isPending || tasks.isPlaceholderData ? null : taskId,
-  )
+  // 列表筛选与单条任务定位独立。列表无效或失败时仍可按明确的任务号单查。
+  const onPage = tasks.isError ? undefined : tasks.data?.items.find((item) => item.id === taskId)
+  const detail = useTask(!taskId || onPage || (valid && tasks.isPending) ? null : taskId)
   const activeTask = onPage ?? (detail.isError ? null : detail.data)
+  const channelId =
+    activeTask?.taskType === 'channel_round' ? taskChannel(activeTask.taskDetailJson) : undefined
   const failure = activeTask && failureInfo(activeTask.extraJson)
   const confirmingRetry = activeTask && retryId === taskId && canRetry(activeTask)
 
@@ -229,7 +234,9 @@ export function TasksPage() {
       <PageHeader
         title="任务管理"
         description="跟踪任务进度，查看执行详情与失败原因"
-        actions={<RefreshButton busy={tasks.isFetching} onClick={() => void tasks.refetch()} />}
+        actions={
+          valid && <RefreshButton busy={tasks.isFetching} onClick={() => void tasks.refetch()} />
+        }
       />
 
       {dispatchedId !== null && (
@@ -259,7 +266,31 @@ export function TasksPage() {
           }}
         />
 
-        {tasks.isLoading ? (
+        <form
+          key={nodeId ?? ''}
+          className="flex flex-wrap items-end gap-3 border-t p-4"
+          onSubmit={(event) => {
+            event.preventDefault()
+            updateParam('nodeId', String(new FormData(event.currentTarget).get('nodeId')).trim())
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <Input
+              name="nodeId"
+              label="节点编号"
+              placeholder="全部节点，或输入完整 UUID"
+              defaultValue={nodeId}
+              error={valid ? undefined : '节点编号无效，请输入完整 UUID 或清空筛选'}
+            />
+          </div>
+          <Button type="submit">筛选节点</Button>
+          {nodeId && (
+            <Button variant="outline" onClick={() => updateParam('nodeId', null)}>
+              清空节点
+            </Button>
+          )}
+        </form>
+        {!valid ? null : tasks.isLoading ? (
           <LoadingState />
         ) : tasks.isError ? (
           <ErrorState message={tasks.error.message} onRetry={() => void tasks.refetch()} />
@@ -269,9 +300,11 @@ export function TasksPage() {
               columns={columns}
               rows={tasks.data?.items ?? []}
               rowKey={(task) => task.id}
-              emptyTitle={status ? '没有符合条件的任务' : '暂无任务'}
+              emptyTitle={status || nodeId ? '没有符合条件的任务' : '暂无任务'}
               emptyDescription={
-                status ? '切换其他状态或选择全部状态' : '渠道开始调度后，任务记录会显示在这里'
+                status || nodeId
+                  ? '请核对节点编号或切换状态'
+                  : '渠道开始调度后，任务记录会显示在这里'
               }
               ariaLabel="任务列表"
             />
@@ -341,8 +374,30 @@ export function TasksPage() {
             <div className="space-y-2 border-y py-4">
               <Info
                 label="节点"
-                value={<span className="font-mono text-xs">{activeTask.nodeId}</span>}
+                value={
+                  busy ? (
+                    activeTask.nodeId
+                  ) : (
+                    <Link
+                      className="panel-link font-mono text-xs"
+                      onClick={closeDialog}
+                      to={nodeTasksPath(activeTask.nodeId)}
+                    >
+                      {activeTask.nodeId}
+                    </Link>
+                  )
+                }
               />
+              {channelId && !busy && (
+                <Info
+                  label="所属渠道"
+                  value={
+                    <Link className="panel-link" to={diagnosisPath(channelId)}>
+                      渠道 #{channelId} 运行诊断
+                    </Link>
+                  }
+                />
+              )}
               <Info label="创建时间" value={<TableTime value={activeTask.createTime} absolute />} />
               <Info label="更新时间" value={<TableTime value={activeTask.updateTime} absolute />} />
               <Info label="自动重试次数" value={failure?.count} />
@@ -353,6 +408,9 @@ export function TasksPage() {
                 />
               )}
             </div>
+            {channelId && !busy && activeTask.status === 'run_failed' && (
+              <TaskHostReview key={activeTask.id} json={activeTask.taskDetailJson} />
+            )}
             <JsonBlock title="task_detail" value={activeTask.taskDetailJson} />
             <JsonBlock title="extra" value={activeTask.extraJson} />
           </div>
