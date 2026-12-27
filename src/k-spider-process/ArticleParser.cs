@@ -23,37 +23,43 @@ internal sealed record ArticleParser(string Host, string Code, int Version, stri
     /// <summary>只读取可见文本，缺少标题或正文时不得把整个导航页当作文章。</summary>
     internal (string Title, string Body, DateTime? PublishedAt)? Parse(byte[] raw, string? sourceUrl = null)
     {
-        if (Code is InlineFlash.Glh or InlineFlash.Ths)
+        var isFlash = Code is InlineFlash.Glh or InlineFlash.Ths;
+        if (!isFlash && Code is not (JsonArticle.Wscn or JsonArticle.Eastmoney))
         {
-            try
+            return ParseHtml(raw);
+        }
+
+        try
+        {
+            // 快讯的列表条目就是完整原文，不要求另有详情请求地址。
+            if (isFlash)
             {
                 var flash = InlineFlash.Read(Code, JsonArticle.Parse(raw));
                 return (flash.Title, flash.Body, PublicationTime.Unix(flash.Seconds));
             }
-            catch (InvalidDataException)
-            {
-                return null;
-            }
-        }
-        // 重放不信任曾经的采集校验。用已保存的请求地址复核稿号，不能按当前渠道猜测来源。
-        if (Code is JsonArticle.Wscn or JsonArticle.Eastmoney)
-        {
+
+            // 重放仍须用入库时的详情地址核对稿号，不能按当前渠道猜测来源。
             if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var address))
             {
                 return null;
             }
-            try
-            {
-                var (headline, fragment, data) = JsonArticle.Read(Code, raw, address);
-                var content = Text(fragment);
-                return content.Length > 0 && !content.Contains('\0') ? (headline, content, PublicationTime.Json(Code, data)) : null;
-            }
-            catch (InvalidDataException)
-            {
-                return null;
-            }
+            var (headline, fragment, data) = JsonArticle.Read(Code, raw, address);
+            var content = Text(fragment);
+            return IsUsable(content) ? (headline, content, PublicationTime.Json(Code, data)) : null;
         }
+        catch (InvalidDataException)
+        {
+            // 两类 JSON 的身份或载荷校验失败都按内容失败处理，其他异常交给批次调用方。
+            return null;
+        }
+    }
 
+    /// <summary>正文和标题必须能作为 PostgreSQL 文本写入，不能让空字符导致整批拒写。</summary>
+    private static bool IsUsable(string value) => value.Length > 0 && !value.Contains('\0');
+
+    /// <summary>正文和标题只从可见节点提取。每日经济新闻的发布时间依赖清理前的脚本元数据。</summary>
+    private (string Title, string Body, DateTime? PublishedAt)? ParseHtml(byte[] raw)
+    {
         // 原文字节由严格 UTF-8 解码。XPath 直接匹配属性，无需按 id 查找或收集未闭合标签诊断。
         var document = new HtmlDocument
         {
@@ -70,22 +76,33 @@ internal sealed record ArticleParser(string Host, string Code, int Version, stri
             return null;
         }
         var root = document.DocumentNode;
-        // 在选择标题和容器之前剪去隐藏子树，避免不可见的同名节点遮挡后面的真实内容。
-        // 每经的 JSON-LD 在脚本节点中，仅取元数据后按原有规则排除脚本。
-        var published = Code == "nbd.news" ? PublicationTime.Html(Code, root) : null;
+        var usesJsonLd = Code == "nbd.news";
+        var published = usesJsonLd ? PublicationTime.Html(Code, root) : null;
         JsonArticle.RemoveHidden(root);
-        if (Code != "nbd.news")
+        if (!usesJsonLd)
         {
             published = PublicationTime.Html(Code, root);
         }
-        // 总会网页的 h1 属于页脚的政府网站年度报表，不能用作稿件标题。
+        var title = ReadTitle(root);
+        var body = ReadBody(root);
+        return IsUsable(title) && IsUsable(body) ? (title, body, published) : null;
+    }
+
+    /// <summary>证监会的 h1 属于页脚年度报表。统计局标题由脚本渲染，回退时只读页面元数据。</summary>
+    private string ReadTitle(HtmlNode root)
+    {
         var title = Code == "csrc.news" ? string.Empty : Text(root.SelectSingleNode("//h1"));
-        // 统计局标题由脚本渲染。只读页面自带的元数据，不执行脚本。
-        if (title.Length == 0)
+        if (title.Length > 0)
         {
-            var meta = root.SelectSingleNode("//meta[@name='ArticleTitle']");
-            title = HtmlEntity.DeEntitize(meta?.GetAttributeValue("content", "") ?? "").Trim();
+            return title;
         }
+        var meta = root.SelectSingleNode("//meta[@name='ArticleTitle']");
+        return HtmlEntity.DeEntitize(meta?.GetAttributeValue("content", "") ?? "").Trim();
+    }
+
+    /// <summary>仅在登记的正文容器内清理来源特有的非正文节点，保留历史版本的重放行为。</summary>
+    private string ReadBody(HtmlNode root)
+    {
         var container = root.SelectSingleNode(BodyPath);
         if (Code == "csrc.news")
         {
@@ -104,9 +121,7 @@ internal sealed record ArticleParser(string Host, string Code, int Version, stri
                 extra.Remove();
             }
         }
-        var body = Text(container);
-        return title.Length > 0 && body.Length > 0 && !title.Contains('\0') && !body.Contains('\0')
-            ? (title, body, published) : null;
+        return Text(container);
     }
 
     private static string Text(HtmlNode? element)

@@ -10,6 +10,8 @@
         <PackageReference Include="MSTest.TestAdapter" />
         <PackageReference Include="MSTest.TestFramework" />
         <ProjectReference Include="../../src/k-spider-process/k-spider-process.csproj" />
+        <None Include="../../src/k-spider-test/TestData/glh_live_page1.json;../../src/k-spider-test/TestData/ths_flash_page1.json"
+              Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/wscn_article_detail.json;../../src/k-spider-test/TestData/wscn_article_detail_paid.json;../../src/k-spider-test/TestData/df_article_real.json"
               Link="Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../src/k-spider-test/TestData/csrc_policy_detail.html;../../src/k-spider-test/TestData/ths_article_detail.html"

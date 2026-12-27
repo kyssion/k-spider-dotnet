@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using LinqToDB;
 using LinqToDB.Data;
 
@@ -12,6 +13,17 @@ internal sealed class KDbException(Exception inner, int isolatedCount = 0) : Exc
 /// <summary>逐条记录输入版本代替单一高水位。晚提交、锁冲突或取消均可在下一批重新发现。</summary>
 internal sealed class ArticleRepository(string connection)
 {
+    // 独立命令不访问作业队列。周期重放推进区间游标，周期增量更新心跳，三者互斥。
+    private enum BatchKind { Standalone, QueuedReplay, Incremental }
+
+    // 无行可锁不等于没有待办。只有数据库明确返回空队列标记，心跳才可省去再次统计。
+    private readonly record struct Selection(List<long> Ids, int NextLane = 0, bool QueueEmpty = false);
+    private sealed record Replay(long Id, long From, long To, long Last);
+
+    // 同花顺文章和快讯共用主机，必须按 SQL 匹配的解析器编码取用，不能按主机建索引。
+    private static readonly FrozenDictionary<string, ArticleParser> Parsers =
+        ArticleParser.All.ToFrozenDictionary(parser => parser.Code, StringComparer.Ordinal);
+
     private sealed record Input(long Id, string? Code, int Failures, DateTime UpdatedAt, string Address);
     private readonly DataOptions _options = new DataOptions().UsePostgreSQL(connection);
 
@@ -63,7 +75,7 @@ internal sealed class ArticleRepository(string connection)
         """;
 
     /// <summary>一次生成轻量候选。三类各自按需跳锁，再交替取用，避免持锁的队首占用份额。</summary>
-    private static async Task<(List<long> Ids, int Next, bool Empty)> TakeFairAsync(
+    private static async Task<Selection> TakeFairAsync(
         DataConnection db, int limit, CancellationToken ct)
     {
         var first = await db.ExecuteAsync<int>("""
@@ -98,9 +110,9 @@ internal sealed class ArticleRepository(string connection)
                 new DataParameter("first", first), new DataParameter("limit", limit)]);
         if (rows.Count == 0 || rows[0].Lane < 0)
         {
-            return ([], first, rows.Count != 0);
+            return new Selection([], first, QueueEmpty: rows.Count != 0);
         }
-        return (rows.Select(r => r.Id).ToList(), (rows[^1].Lane + 1) % 3, false);
+        return new Selection(rows.ConvertAll(row => row.Id), (rows[^1].Lane + 1) % 3);
     }
 
     // 空队列使用本轮候选快照。其他周期在写入后复核，避免误减受锁、退避或换版项。
@@ -162,6 +174,7 @@ internal sealed class ArticleRepository(string connection)
           next_attempt_at=CASE WHEN f.attempts<4 THEN clock_timestamp()+interval '5 seconds'*power(2,f.attempts) END
         """;
 
+    /// <summary>独立命令仅按已扫描的详情推进区间，未匹配解析器的记录也占用扫描名额。</summary>
     internal async Task<(int Succeeded, int Failed, long LastId)> RunAsync(BatchOptions batch, CancellationToken ct)
     {
         // 增量命令只处理一批。显式重放按主键翻页，避免较大区间被批量上限截断。
@@ -170,7 +183,7 @@ internal sealed class ArticleRepository(string connection)
         var lastId = 0L;
         do
         {
-            var result = await RunBatchAsync(batch, ct);
+            var result = await RunBatchAsync(batch, BatchKind.Standalone, ct);
             succeeded += result.Succeeded;
             failed += result.Failed;
             if (result.LastId == 0)
@@ -187,21 +200,21 @@ internal sealed class ArticleRepository(string connection)
         return (succeeded, failed, lastId);
     }
 
-    // 周期内两种工作独立提交。没有重放也必须留下增量巡检记录。
+    /// <summary>周期内两种工作独立提交。没有重放也必须留下增量巡检记录。</summary>
     internal async Task RunCycleAsync(int limit, CancellationToken ct)
     {
         var batch = new BatchOptions(limit, null, null);
         try
         {
-            await RunBatchAsync(batch, ct, queued: true);
+            await RunBatchAsync(batch, BatchKind.QueuedReplay, ct);
         }
         catch (KDbException)
         {
             // 旧区间的约束冲突不能阻塞新文章。保留原异常让宿主记录重放失败。
-            await RunBatchAsync(batch, ct, incremental: true);
+            await RunBatchAsync(batch, BatchKind.Incremental, ct);
             throw;
         }
-        await RunBatchAsync(batch, ct, incremental: true);
+        await RunBatchAsync(batch, BatchKind.Incremental, ct);
     }
 
     /// <summary>让数据库先报告等锁失败，客户端仍有机会回滚保存点。多行依次等锁时还有语句总上限。</summary>
@@ -218,22 +231,83 @@ internal sealed class ArticleRepository(string connection)
             """, ct, new DataParameter("wait", wait), new DataParameter("statement", seconds * 800));
     }
 
-    private sealed record Replay(long Id, long From, long To, long Last);
+    /// <summary>区间重放不能跳过锁定行，否则游标前进后将永远遗漏该行。无区间的独立命令可在下批补做。</summary>
+    private static async Task<Selection> SelectAsync(DataConnection db, BatchOptions batch, BatchKind kind, CancellationToken ct)
+    {
+        if (kind == BatchKind.Incremental)
+        {
+            return await TakeFairAsync(db, batch.Limit, ct);
+        }
+        var sql = Candidates + OrderAndLock + (batch.From.HasValue ? "" : " SKIP LOCKED");
+        var ids = await db.QueryToListAsync(r => r.GetInt64(0), sql, ct, BatchParameters(batch));
+        return new Selection(ids);
+    }
 
-    private async Task<(int Succeeded, int Failed, long LastId, int Scanned)> RunBatchAsync(BatchOptions batch,
-        CancellationToken ct, bool queued = false, bool incremental = false)
+    private static DataParameter[] BatchParameters(BatchOptions batch) =>
+    [
+        .. ArticleInputs.Parameters(),
+        new DataParameter("limit", batch.Limit), new DataParameter("start", batch.From),
+        new DataParameter("finish", batch.To),
+    ];
+
+    /// <summary>详情锁不会刷新联表快照。锁后复核同版失败次数与处理资格，并还原选取顺序。</summary>
+    private static async Task<List<Input>> ReadLockedAsync(DataConnection db, BatchOptions batch,
+        List<long> locked, BatchKind kind, CancellationToken ct)
+    {
+        if (locked.Count == 0)
+        {
+            return [];
+        }
+
+        var query = kind == BatchKind.Incremental ? Incremental : Candidates;
+        var current = await db.QueryToListAsync(r => new Input(r.GetInt64(0),
+            r.IsDBNull(1) ? null : r.GetString(1), r.GetInt32(2), r.GetDateTime(3), r.GetString(7)),
+            query + " AND d.id=ANY(@locked::bigint[])", ct,
+            [.. ArticleInputs.Parameters(), new DataParameter("start", batch.From),
+                new DataParameter("finish", batch.To), new DataParameter("locked", locked.ToArray())]);
+
+        // ANY 不保证结果顺序，增量的轮转顺序和重放的主键顺序均以加锁时为准。
+        var byId = current.ToDictionary(row => row.Id);
+        var rows = new List<Input>(current.Count);
+        foreach (var id in locked)
+        {
+            if (byId.TryGetValue(id, out var row))
+            {
+                rows.Add(row);
+            }
+        }
+        return rows;
+    }
+
+    /// <summary>只在单次事务内使用。扫描数包含跳过和隔离的行，重放游标不能只按成功数推进。</summary>
+    private sealed class BatchProgress
+    {
+        internal int Scanned { get; set; }
+        internal long LastId { get; set; }
+        internal int Skipped { get; set; }
+        internal int Failed { get; set; }
+        internal int Rejected { get; set; }
+        internal int Succeeded => Scanned - Skipped - Failed - Rejected;
+
+        // 只在写入期间保留当前输入，重放失败时凭编号和版本阻止增量误接手。
+        internal Input? Writing { get; set; }
+        // 增量隔离后仍要提交健康结果。第一次拒写的原因留到提交成功后报告。
+        internal Npgsql.PostgresException? FirstRejection { get; set; }
+    }
+
+    /// <summary>作业游标与文章在同一事务提交。增量只隔离明确拒写的单行，重放失败则回退整批。</summary>
+    private async Task<(int Succeeded, int Failed, long LastId, int Scanned)> RunBatchAsync(
+        BatchOptions batch, BatchKind kind, CancellationToken ct)
     {
         try
         {
             await using var db = new DataConnection(_options);
             await using var transaction = await db.BeginTransactionAsync(ct);
             Replay? job = null;
-            Input? writing = null;
-            Npgsql.PostgresException? isolated = null;
-            var rejected = 0;
+            var progress = new BatchProgress();
             try
             {
-                if (queued)
+                if (kind == BatchKind.QueuedReplay)
                 {
                     // 队列行锁与详情写入共享事务，进程中断时无需回收租约。
                     job = (await db.QueryToListAsync(r => new Replay(r.GetInt64(0), r.GetInt64(1),
@@ -252,114 +326,23 @@ internal sealed class ArticleRepository(string connection)
                     await db.ExecuteAsync("SAVEPOINT replay_batch", ct);
                     await LimitReplayWaitAsync(db, ct);
                 }
-                var parsers = ArticleParser.All;
-                DataParameter[] Parameters() =>
-                [
-                    .. ArticleInputs.Parameters(),
-                    new DataParameter("limit", batch.Limit), new DataParameter("start", batch.From),
-                    new DataParameter("finish", batch.To),
-                ];
-                var selection = incremental ? await TakeFairAsync(db, batch.Limit, ct) : default;
-                var locked = incremental
-                    ? selection.Ids
-                    : await db.QueryToListAsync(r => r.GetInt64(0), Candidates + OrderAndLock +
-                        (batch.From.HasValue ? "" : " SKIP LOCKED"), ct, Parameters());
-                List<Input> rows = [];
-                if (locked.Count > 0)
-                {
-                    // 详情锁不刷新联表快照。重放可能等锁，跳锁增量也可能恰逢另一事务提交。
-                    // 重新核对同版失败次数与增量资格，只处理本批已锁定的行，保留原选取顺序。
-                    var current = await db.QueryToListAsync(r => new Input(r.GetInt64(0),
-                        r.IsDBNull(1) ? null : r.GetString(1), r.GetInt32(2), r.GetDateTime(3), r.GetString(7)),
-                        (incremental ? Incremental : Candidates) + " AND d.id=ANY(@locked::bigint[])", ct,
-                        [.. ArticleInputs.Parameters(), new DataParameter("start", batch.From),
-                            new DataParameter("finish", batch.To), new DataParameter("locked", locked.ToArray())]);
-                    var byId = current.ToDictionary(row => row.Id);
-                    rows.AddRange(locked.Where(byId.ContainsKey).Select(id => byId[id]));
-                }
-                var failed = 0;
-                var skipped = 0;
-                foreach (var row in rows)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    if (row.Code is null)
-                    {
-                        skipped++;
-                        continue;
-                    }
-                    var parser = parsers.Single(p => p.Code == row.Code);
-                    var id = new DataParameter("id", row.Id);
-                    var raw = await db.ExecuteAsync<byte[]>("SELECT raw FROM data_detail WHERE id=@id", ct, id);
-                    var article = parser.Parse(raw, row.Address);
-                    writing = row;
-                    try
-                    {
-                        await db.ExecuteAsync(incremental ? SaveIncremental : Save, ct, id, new DataParameter("code", parser.Code),
-                            new DataParameter("version", parser.Version), new DataParameter("title", article?.Title),
-                            new DataParameter("published", article?.PublishedAt?.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
-                            new DataParameter("body", article?.Body), new DataParameter("count", article is null ? row.Failures + 1 : 0));
-                        if (article is null)
-                        {
-                            failed++;
-                        }
-                    }
-                    catch (Npgsql.PostgresException ex) when (incremental && !ct.IsCancellationRequested &&
-                        (ex.SqlState[..2] is "22" or "23" || ex.SqlState == "P0001"))
-                    {
-                        // 只识别结果写入明确返回的数据与约束拒绝。连接、超时、隔离表异常仍回滚整批。
-                        await db.ExecuteAsync("ROLLBACK TO SAVEPOINT article_write", ct);
-                        await db.ExecuteAsync(Isolate, ct, id, new DataParameter("code", parser.Code),
-                            new DataParameter("version", parser.Version), new DataParameter("error", $"增量存储失败（{ex.SqlState}）"));
-                        isolated ??= ex;
-                        rejected++;
-                        await db.ExecuteAsync("RELEASE SAVEPOINT article_write", ct);
-                        continue;
-                    }
-                    if (incremental || queued)
-                    {
-                        await db.ExecuteAsync(incremental ? FinishIncremental : ClearFault, ct, id);
-                    }
-                    writing = null;
-                }
-                var last = rows.LastOrDefault()?.Id ?? 0;
-                var succeeded = rows.Count - failed - skipped - rejected;
+                var selection = await SelectAsync(db, batch, kind, ct);
+                var rows = await ReadLockedAsync(db, batch, selection.Ids, kind, ct);
+                await WriteRowsAsync(db, rows, kind, progress, ct);
                 if (job is not null)
                 {
-                    await db.ExecuteAsync("""
-                        UPDATE sys_article_job SET last_id=greatest(last_id,@last), update_time=clock_timestamp(),
-                            last_progress_at=CASE WHEN @last>last_id THEN clock_timestamp() ELSE last_progress_at END,
-                            succeeded=succeeded+@ok, failed=failed+@failed, skipped=coalesce(skipped,0)+@skipped,
-                            storage_failures=0, storage_detail_id=NULL, storage_input_time=NULL, last_error=NULL, next_attempt_at=NULL,
-                            status=CASE WHEN @done THEN 'completed' ELSE 'queued' END
-                        WHERE id=@id
-                        """, ct, new DataParameter("last", last), new DataParameter("ok", succeeded),
-                        new DataParameter("skipped", skipped), new DataParameter("failed", failed), new DataParameter("done", rows.Count < batch.Limit || last >= job.To),
-                        new DataParameter("id", job.Id));
+                    await AdvanceReplayAsync(db, job, batch.Limit, progress, ct);
                 }
-                if (incremental)
+                else if (kind == BatchKind.Incremental)
                 {
-                    await db.ExecuteAsync(Heartbeat(selection.Empty), ct,
-                        [.. Parameters(), new DataParameter("retryFirst", selection.Next == 2),
-                            new DataParameter("next", selection.Next), new DataParameter("last", last),
-                            new DataParameter("ok", succeeded), new DataParameter("failed", failed)]);
-                    // 清理受锁行留到下一次心跳，不能为历史回收撤销本轮健康结果。
-                    await db.ExecuteAsync("""
-                        WITH history AS (
-                            SELECT id,row_number() OVER(PARTITION BY kind ORDER BY update_time DESC,id DESC) AS rn
-                            FROM sys_article_job WHERE status='completed'
-                        )
-                        DELETE FROM sys_article_job WHERE id IN (
-                            SELECT j.id FROM sys_article_job j JOIN history h USING(id)
-                            WHERE h.rn>100 FOR UPDATE OF j SKIP LOCKED
-                        )
-                        """, ct);
+                    await SaveHeartbeatAsync(db, batch, selection, progress, ct);
                 }
                 // 提交结果不明时不能再记一次故障，交由下一轮按数据库中已提交的游标续做。
                 job = null;
                 await transaction.CommitAsync(ct);
-                if (isolated is null)
+                if (progress.FirstRejection is null)
                 {
-                    return (succeeded, failed, last, rows.Count);
+                    return (progress.Succeeded, progress.Failed, progress.LastId, progress.Scanned);
                 }
             }
             catch (Exception error) when (job is not null && !ct.IsCancellationRequested &&
@@ -367,19 +350,7 @@ internal sealed class ArticleRepository(string connection)
             {
                 try
                 {
-                    await db.ExecuteAsync("ROLLBACK TO SAVEPOINT replay_batch", ct);
-                    await db.ExecuteAsync("""
-                        UPDATE sys_article_job SET storage_failures=storage_failures+1, update_time=clock_timestamp(),
-                            storage_detail_id=@detail::bigint,storage_input_time=@input::timestamptz,
-                            last_error=@error, status=CASE WHEN storage_failures>=4 THEN 'paused' ELSE 'queued' END,
-                            next_attempt_at=CASE WHEN storage_failures<4
-                                THEN clock_timestamp()+interval '5 seconds'*power(2,storage_failures) END
-                        WHERE id=@id
-                        """, ct, new DataParameter("id", job.Id),
-                        new DataParameter("detail", writing?.Id),
-                        new DataParameter("input", writing?.UpdatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
-                        new DataParameter("error", error is Npgsql.PostgresException pg
-                            ? $"重放存储失败（{pg.SqlState}）" : "重放存储失败"));
+                    await RecordReplayFailureAsync(db, job, progress.Writing, error, ct);
                     await transaction.CommitAsync(ct);
                 }
                 catch
@@ -395,11 +366,118 @@ internal sealed class ArticleRepository(string connection)
                 throw;
             }
             // 提交成功后再通知宿主，避免把已提交的心跳和健康结果当作未提交批次回滚。
-            throw new KDbException(isolated, rejected);
+            throw new KDbException(progress.FirstRejection, progress.Rejected);
         }
         catch (Exception ex) when (ex is Npgsql.NpgsqlException or LinqToDBException or TimeoutException)
         {
             throw new KDbException(ex);
         }
+    }
+
+    /// <summary>逐篇读取原文。解析失败计入内容退避，存储拒写走独立保存点，二者不能重复计数。</summary>
+    private static async Task WriteRowsAsync(DataConnection db, List<Input> rows, BatchKind kind,
+        BatchProgress progress, CancellationToken ct)
+    {
+        var incremental = kind == BatchKind.Incremental;
+        progress.Scanned = rows.Count;
+        progress.LastId = rows.LastOrDefault()?.Id ?? 0;
+        foreach (var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (row.Code is null)
+            {
+                progress.Skipped++;
+                continue;
+            }
+            var parser = Parsers[row.Code];
+            var id = new DataParameter("id", row.Id);
+            var raw = await db.ExecuteAsync<byte[]>("SELECT raw FROM data_detail WHERE id=@id", ct, id);
+            var article = parser.Parse(raw, row.Address);
+            progress.Writing = row;
+            try
+            {
+                await db.ExecuteAsync(incremental ? SaveIncremental : Save, ct, id, new DataParameter("code", parser.Code),
+                    new DataParameter("version", parser.Version), new DataParameter("title", article?.Title),
+                    new DataParameter("published", article?.PublishedAt?.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
+                    new DataParameter("body", article?.Body), new DataParameter("count", article is null ? row.Failures + 1 : 0));
+                if (article is null)
+                {
+                    progress.Failed++;
+                }
+            }
+            catch (Npgsql.PostgresException ex) when (incremental && !ct.IsCancellationRequested &&
+                (ex.SqlState[..2] is "22" or "23" || ex.SqlState == "P0001"))
+            {
+                // 只识别结果写入明确返回的数据与约束拒绝。连接、超时、隔离表异常仍回滚整批。
+                await db.ExecuteAsync("ROLLBACK TO SAVEPOINT article_write", ct);
+                await db.ExecuteAsync(Isolate, ct, id, new DataParameter("code", parser.Code),
+                    new DataParameter("version", parser.Version), new DataParameter("error", $"增量存储失败（{ex.SqlState}）"));
+                progress.FirstRejection ??= ex;
+                progress.Rejected++;
+                await db.ExecuteAsync("RELEASE SAVEPOINT article_write", ct);
+                progress.Writing = null;
+                continue;
+            }
+            if (kind != BatchKind.Standalone)
+            {
+                await db.ExecuteAsync(incremental ? FinishIncremental : ClearFault, ct, id);
+            }
+            progress.Writing = null;
+        }
+    }
+
+    /// <summary>未读满或到达闭区间末端表示扫描完成，内容失败仍随本批累计。</summary>
+    private static async Task AdvanceReplayAsync(DataConnection db, Replay job, int limit, BatchProgress progress, CancellationToken ct)
+    {
+        await db.ExecuteAsync("""
+            UPDATE sys_article_job SET last_id=greatest(last_id,@last), update_time=clock_timestamp(),
+                last_progress_at=CASE WHEN @last>last_id THEN clock_timestamp() ELSE last_progress_at END,
+                succeeded=succeeded+@ok, failed=failed+@failed, skipped=coalesce(skipped,0)+@skipped,
+                storage_failures=0, storage_detail_id=NULL, storage_input_time=NULL, last_error=NULL, next_attempt_at=NULL,
+                status=CASE WHEN @done THEN 'completed' ELSE 'queued' END
+            WHERE id=@id
+            """, ct, new DataParameter("last", progress.LastId), new DataParameter("ok", progress.Succeeded),
+            new DataParameter("skipped", progress.Skipped), new DataParameter("failed", progress.Failed),
+            new DataParameter("done", progress.Scanned < limit || progress.LastId >= job.To),
+            new DataParameter("id", job.Id));
+    }
+
+    /// <summary>仅撤销本批文章写入，保留作业锁，在同一事务登记故障与退避位置。</summary>
+    private static async Task RecordReplayFailureAsync(DataConnection db, Replay job, Input? writing, Exception error, CancellationToken ct)
+    {
+        await db.ExecuteAsync("ROLLBACK TO SAVEPOINT replay_batch", ct);
+        await db.ExecuteAsync("""
+            UPDATE sys_article_job SET storage_failures=storage_failures+1, update_time=clock_timestamp(),
+                storage_detail_id=@detail::bigint,storage_input_time=@input::timestamptz,
+                last_error=@error, status=CASE WHEN storage_failures>=4 THEN 'paused' ELSE 'queued' END,
+                next_attempt_at=CASE WHEN storage_failures<4
+                    THEN clock_timestamp()+interval '5 seconds'*power(2,storage_failures) END
+            WHERE id=@id
+            """, ct, new DataParameter("id", job.Id),
+            new DataParameter("detail", writing?.Id),
+            new DataParameter("input", writing?.UpdatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
+            new DataParameter("error", error is Npgsql.PostgresException pg
+                ? $"重放存储失败（{pg.SqlState}）" : "重放存储失败"));
+    }
+
+    /// <summary>保存本次轮转位置和积压快照。兼容旧心跳的 retry_first 与 next_lane 一起写入。</summary>
+    private static async Task SaveHeartbeatAsync(DataConnection db, BatchOptions batch, Selection selection,
+        BatchProgress progress, CancellationToken ct)
+    {
+        await db.ExecuteAsync(Heartbeat(selection.QueueEmpty), ct,
+            [.. BatchParameters(batch), new DataParameter("retryFirst", selection.NextLane == 2),
+                new DataParameter("next", selection.NextLane), new DataParameter("last", progress.LastId),
+                new DataParameter("ok", progress.Succeeded), new DataParameter("failed", progress.Failed)]);
+        // 清理受锁行留到下一次心跳，不能为历史回收撤销本轮健康结果。
+        await db.ExecuteAsync("""
+            WITH history AS (
+                SELECT id,row_number() OVER(PARTITION BY kind ORDER BY update_time DESC,id DESC) AS rn
+                FROM sys_article_job WHERE status='completed'
+            )
+            DELETE FROM sys_article_job WHERE id IN (
+                SELECT j.id FROM sys_article_job j JOIN history h USING(id)
+                WHERE h.rn>100 FOR UPDATE OF j SKIP LOCKED
+            )
+            """, ct);
     }
 }

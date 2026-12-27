@@ -1,5 +1,34 @@
 import { describe, expect, it } from 'vitest'
-import { scheduleSummary } from './schedule'
+import { scheduleDefaults, scheduleSummary } from './schedule'
+
+describe('scheduleDefaults', () => {
+  it('空配置默认停用，原有间隔可以直接编辑', () => {
+    expect(scheduleDefaults('{}')).toEqual({ enabled: false, requiresConfirmation: false })
+    expect(scheduleDefaults('{"enabled":true,"interval_seconds":90}')).toEqual({
+      enabled: true,
+      interval: 90,
+      requiresConfirmation: false,
+    })
+  })
+
+  it.each([
+    'null',
+    '[]',
+    'bad-json',
+    '{"enabled":1}',
+    '{"interval_seconds":1.5}',
+    '{"cron":"0 9 * * *"}',
+    '{"cron":"0 9 * * *","timezone":"UTC","interval_seconds":60}',
+  ])('无法无损回填的配置必须确认替换 %s', (json) => {
+    expect(scheduleDefaults(json)).toEqual({ enabled: false, requiresConfirmation: true })
+  })
+
+  it('列表可显示带未知扩展的日历，编辑器不能静默覆盖扩展', () => {
+    const raw = '{"enabled":true,"cron":"0 9 * * *","timezone":"UTC","version":2}'
+    expect(scheduleSummary(raw)).toBe('0 9 * * * · UTC')
+    expect(scheduleDefaults(raw)).toEqual({ enabled: false, requiresConfirmation: true })
+  })
+})
 
 describe('scheduleSummary', () => {
   it('秒级间隔直接展示', () => {

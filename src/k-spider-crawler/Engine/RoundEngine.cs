@@ -12,6 +12,10 @@ namespace KSpider.Crawler.Engine;
 /// <summary>一轮包含列表发现与有界回填。网络、解析、存储三个阶段均保留取消检查点。</summary>
 internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway, RoundRepository repository)
 {
+    // 推迟的资源不消耗详情名额，单独设限避免一次派发扫完整个历史队列。
+    private const int MaxDeferred = 32;
+
+    /// <summary>以数据库剩余时间约束整轮。主动取消与派发到期必须向上层报告不同结果。</summary>
     internal async Task RunAsync(Dispatch task, CancellationToken ct)
     {
         var round = await repository.LoadAsync(task, ct);
@@ -40,11 +44,9 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
 
     private async Task ExecuteAsync(ChannelRound round, CancellationToken ct)
     {
-        var task = round.Dispatch;
         ExceptionDispatchInfo? listFailure = null;
         // 只在本次派发内避让不可用主机，跨轮仍由数据库许可判定等待期限。
         var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        ExceptionDispatchInfo? hostFailure = null;
         string? listHost = null;
         try
         {
@@ -67,14 +69,21 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             blocked.Add(listHost);
         }
 
-        // 存量待办也参与回填，避免列表滚动后丢失上轮中断的资源。
+        await BackfillAsync(round, blocked, listFailure, ct);
+    }
+
+    /// <summary>回填本轮和历史待办。批末优先报告列表中断，其次为首个主机故障、写入隔离和内容失败。</summary>
+    private async Task BackfillAsync(ChannelRound round, HashSet<string> blocked,
+        ExceptionDispatchInfo? firstFailure, CancellationToken ct)
+    {
+        var task = round.Dispatch;
         Resource? after = null;
         var incomplete = false;
         var isolated = false;
         var hosts = gateway.Hosts.Select(h => h.ToLowerInvariant()).ToArray();
         var deferred = 0;
-        // 不兼容资源不占本轮详情名额。为一次性切换大量历史来源设置额外扫描预算。
-        for (var index = 0; index < round.Limit && deferred < 32;)
+        var attempted = 0;
+        while (attempted < round.Limit && deferred < MaxDeferred)
         {
             ct.ThrowIfCancellationRequested();
             var source = await repository.TakeAsync(round, ct, after, hosts, bindings.Codes, [.. blocked]);
@@ -91,7 +100,6 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
                 deferred++;
                 continue;
             }
-            index++;
             try
             {
                 var (address, raw) = await FetchDetailAsync(task, source, blocked, ct);
@@ -103,25 +111,19 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             catch (HttpRequestException ex) when (SourceFailure.WasDeferred(ex))
             {
                 await repository.ReturnPendingAsync(task, source, ct);
-                hostFailure ??= ExceptionDispatchInfo.Capture(ex);
-                index--;
+                firstFailure ??= ExceptionDispatchInfo.Capture(ex);
                 deferred++;
+                continue;
             }
             catch (MissingHostException ex)
             {
                 await repository.DeferAsync(task, source, ex.Host, ct);
-                index--;
                 deferred++;
+                continue;
             }
-            catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException)
+            catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or InvalidDataException)
             {
-                // 旧资源规则损坏只影响该行，禁止套用新配置猜测地址。
-                await repository.FailAsync(task, source, Describe(ex), ct);
-                incomplete = true;
-            }
-            catch (InvalidDataException ex)
-            {
-                // 单条内容异常不阻塞后续稿件，批末仍向调度服务报告本轮未全部完成。
+                // 旧快照损坏和单篇内容异常只计罚当前资源，不能套用新配置猜测地址。
                 await repository.FailAsync(task, source, Describe(ex), ct);
                 incomplete = true;
             }
@@ -129,11 +131,12 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             {
                 // 本次请求已经发送，只计罚本条。后续仍可推进其他主机，批末保留原始失败原因。
                 await repository.FailAsync(task, source, Describe(ex), ct);
-                hostFailure ??= ExceptionDispatchInfo.Capture(ex);
+                firstFailure ??= ExceptionDispatchInfo.Capture(ex);
             }
+            // 只有推迟或归还待办才跳过计数。内容失败和写入隔离也消耗名额。
+            attempted++;
         }
-        listFailure?.Throw();
-        hostFailure?.Throw();
+        firstFailure?.Throw();
         if (isolated)
         {
             throw new DetailWriteException();
@@ -144,24 +147,30 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
     }
 
-    /// <summary>内置列表只有一页。与分页入口共用提交和失败报告，首屏异常也要留下本次尝试。</summary>
-    private async Task DiscoverNativeAsync(ChannelRound round, IListEndpoint list, IListParser parser, CancellationToken ct)
+    /// <summary>主机许可归还前完成解析。仅逐页记进度的路径报告失败页，整批写入时不推断失败位置。</summary>
+    private async Task ReadPageAsync(ChannelRound round, Uri address, int? reportPage, Action<byte[]> inspect, CancellationToken ct)
     {
-        IReadOnlyList<Listing> items = [];
         var parsing = false;
         try
         {
-            await gateway.GetAsync(list.Address, ct, store: repository, dispatch: round.Dispatch, inspect: page =>
+            await gateway.GetAsync(address, ct, round.Crawl, repository, raw =>
             {
                 parsing = true;
-                items = parser.ReadList(page);
-            });
+                inspect(raw);
+            }, round.Dispatch);
         }
-        catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
+        catch (Exception ex) when (reportPage is int page && ex is HttpRequestException or InvalidDataException)
         {
-            await repository.RecordFailedPageAsync(round.Dispatch, 1, ct, parsing ? "parse_error" : "read_error");
+            await repository.RecordFailedPageAsync(round.Dispatch, page, ct, parsing ? "parse_error" : "read_error");
             throw;
         }
+    }
+
+    /// <summary>内置列表只有一页。三种写入模式均保留首屏失败记录。</summary>
+    private async Task DiscoverNativeAsync(ChannelRound round, IListEndpoint list, IListParser parser, CancellationToken ct)
+    {
+        IReadOnlyList<Listing> items = [];
+        await ReadPageAsync(round, list.Address, 1, raw => items = parser.ReadList(raw), ct);
         ct.ThrowIfCancellationRequested();
         // 三种模式沿用原来的单页窗口，只有追新模式可以在列表受阻后继续回填。
         var progress = new PageProgress(1, round.Limit, items.Count >= ChannelRound.ScanLimit, true);
@@ -197,30 +206,22 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         for (var page = cursor is null ? 1 : 2; page <= rule.MaxPages; page++)
         {
             var address = parser.Page(rule, page, cursor);
-            var parsing = false;
             List<Listing> rows = [];
             long? next = null;
-            try
+            await ReadPageAsync(round, address, page, raw =>
             {
-                await gateway.GetAsync(address, ct, rule, repository, raw =>
+                (rows, next) = parser.ReadPage(raw, address, cursor);
+                if (page == 1 && rows.Count == 0)
                 {
-                    parsing = true;
-                    (rows, next) = parser.ReadPage(raw, address, cursor);
-                    if (page == 1 && rows.Count == 0)
-                    {
-                        throw new InvalidDataException("快讯首页没有有效记录");
-                    }
-                }, round.Dispatch);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or InvalidDataException)
-            {
-                await repository.RecordFailedPageAsync(round.Dispatch, page, ct, parsing ? "parse_error" : "read_error");
-                throw;
-            }
+                    throw new InvalidDataException("快讯首页没有有效记录");
+                }
+            }, ct);
             var complete = next is null || page == rule.MaxPages;
+            // 页码型来源不保存游标。游标型来源用零标记窗口已完成，重派时不会再读首页。
+            long? liveCursor = parser.UsesCursor ? (complete ? 0 : next) : null;
             var entries = rows.Where(row => seen.Add(row.Address)).ToList();
-            await CommitPageAsync(round, "web", entries, rows.Count, new PageProgress(page, round.Limit, false,
-                complete, parser.UsesCursor ? complete ? 0 : next : null, Inline: true), ct);
+            var progress = new PageProgress(page, round.Limit, false, complete, liveCursor, Inline: true);
+            await CommitPageAsync(round, "web", entries, rows.Count, progress, ct);
             if (complete)
             {
                 break;
@@ -242,79 +243,28 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         var prefix = round.Source == "stats.zxfb.list" ? "stats.zxfb" : "web";
         var skip = round.Mode == "skip";
         var remaining = rule.DiscoveryLimit ?? round.Limit;
-        var rows = new List<Listing>();
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var bytes = 0;
-        var retained = 0;
-        var discovered = 0;
+        // 追新的保存名额由仓储扣除已有键后计算，不能用详情批量提前截断发现。
+        var window = new DiscoveryWindow(parser, rule, batchLimit: skip ? null : round.Limit);
         for (var number = 1; number <= rule.MaxPages; number++)
         {
             var page = rule.Page(number);
-            var before = discovered;
-            var parsing = false;
-            // 在网关许可内完成惰性枚举，限制页和异常业务状态必须先公布冷却再允许其他节点请求。
-            void InspectPage(byte[] raw)
-            {
-                parsing = true;
-                bytes += raw.Length;
-                if (bytes > 32 * 1024 * 1024)
-                {
-                    throw new InvalidDataException("列表响应累计超限");
-                }
-                foreach (var row in parser.Read(raw, rule, page))
-                {
-                    ct.ThrowIfCancellationRequested();
-                    discovered++;
-                    if (!seen.Add(row.Address.AbsoluteUri))
-                    {
-                        continue;
-                    }
-                    // 嵌套 HTML 条目可能重复包含同一段页面，另行限制实际保留的字节数。
-                    retained += row.Raw.Length;
-                    if (retained > 32 * 1024 * 1024)
-                    {
-                        throw new InvalidDataException("列表条目累计超限");
-                    }
-                    rows.Add(row);
-                    if (seen.Count == ChannelRound.ScanLimit || !skip && rows.Count == round.Limit)
-                    {
-                        break;
-                    }
-                }
-                if (seen.Count == 0)
-                {
-                    throw new InvalidDataException("列表未发现允许的资源");
-                }
-            }
-            try
-            {
-                await gateway.GetAsync(page, ct, rule, repository, InspectPage, round.Dispatch);
-            }
-            catch (Exception ex) when (skip && ex is HttpRequestException or InvalidDataException)
-            {
-                await repository.RecordFailedPageAsync(round.Dispatch, number, ct, parsing ? "parse_error" : "read_error");
-                throw;
-            }
+            await ReadPageAsync(round, page, skip ? number : null, raw => window.ReadPage(raw, page, ct), ct);
 
-            var capped = seen.Count == ChannelRound.ScanLimit;
-            // 全部重复的页面仍有合规条目，不能据此推断后续为空。
-            var complete = number == rule.MaxPages || discovered == before || capped;
+            var complete = number == rule.MaxPages || window.ShouldStop;
             if (skip)
             {
                 // 名额耗尽后仍核对后页未保存的新键，数据库已有行和跨页重复项不占名额。
-                remaining -= await CommitPageAsync(round, prefix, rows, discovered,
-                    new PageProgress(number, remaining, capped, complete), ct);
-                rows.Clear();
-                discovered = 0;
+                var progress = new PageProgress(number, remaining, window.Capped, complete);
+                remaining -= await CommitPageAsync(round, prefix, window.Rows, window.Discovered, progress, ct);
             }
-            if (complete || !skip && rows.Count == round.Limit)
+            if (complete)
             {
                 break;
             }
         }
         if (!skip)
         {
-            await repository.SaveListAsync(round, prefix, rows, ct, discovered);
+            await repository.SaveListAsync(round, prefix, window.Rows, ct, window.Discovered);
         }
     }
 

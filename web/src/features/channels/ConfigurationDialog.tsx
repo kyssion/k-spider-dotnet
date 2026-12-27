@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import type { ChannelCategoryView, ChannelView } from '../../api/types'
 import type { AdapterOption, ConfigurationWrite } from '../../api/endpoints/channels'
 import { Button } from '../../components/ui/Button'
@@ -15,6 +15,7 @@ import {
   mergeExtra,
 } from './crawl'
 import { CrawlFields } from './CrawlFields'
+import { scheduleDefaults, type ScheduleDefaults } from './schedule'
 import { useAdapters, useWriteConfiguration } from './queries'
 
 /** 表单始终针对打开时的快照，刷新列表不会重置未提交字段。 */
@@ -35,15 +36,16 @@ interface Props {
 
 /** 写请求只在表单通过校验后提交。冲突提示放在固定页脚，长表单也可看到。 */
 export function ConfigurationDialog({ editor, categories, selected, onClose, onSaved }: Props) {
-  const adapters = useAdapters(editor.kind === 'channel' && !editor.remove)
+  const { item, remove, kind } = editor
+  const needsCatalog = kind === 'channel' && !remove
+  const adapters = useAdapters(needsCatalog)
   const mutation = useWriteConfiguration()
   const [error, setError] = useState('')
-  const { item, remove, kind } = editor
   const title = (remove ? '删除' : item ? '编辑' : '新建') + (kind === 'channel' ? '渠道' : '分类')
-  const sources = adapters.data?.filter((a) => a.type === 'source') ?? []
-  const needsCatalog = kind === 'channel' && !remove
+  // 目录由查询缓存管理，只有目录变化才重新匹配预设。表单状态变化无需逐项扫描。
+  const catalog = useMemo(() => adapterChoices(adapters.data ?? []), [adapters.data])
   const blocked =
-    needsCatalog && (!categories.length || !adapters.data || (!item && !sources.length))
+    needsCatalog && (!categories.length || !adapters.data || (!item && !catalog.sources.length))
 
   /** 表单错误不关闭弹层，提交期间锁定写入。 */
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -109,15 +111,14 @@ export function ConfigurationDialog({ editor, categories, selected, onClose, onS
             </p>
           ) : !adapters.data ? (
             <p>正在读取适配器目录…</p>
-          ) : !sources.length && !item ? (
+          ) : !catalog.sources.length && !item ? (
             <p>尚无可用的列表适配器。请先部署包含列表适配器的 crawler，启动后会自动登记。</p>
           ) : (
             <ChannelFields
               item={editor.item}
               selected={selected}
               categories={categories}
-              sources={sources}
-              details={adapters.data.filter((a) => a.type === 'detail')}
+              catalog={catalog}
             />
           )}
         </fieldset>
@@ -127,6 +128,16 @@ export function ConfigurationDialog({ editor, categories, selected, onClose, onS
 }
 
 type Fields = Pick<Props, 'categories' | 'selected'>
+
+/** 两个选择框沿用相同的路径展示，同名分类可由父级路径区分。 */
+function categoryOption(category: ChannelCategoryView) {
+  const { id, name, path } = category
+  return (
+    <option key={id} value={id}>
+      {name === path ? name : name + ' · ' + path}
+    </option>
+  )
+}
 
 /** 当前节点与子树不作为候选父级，服务端在事务内再次校验父链。 */
 function CategoryFields({ item, categories, selected }: Fields & { item?: ChannelCategoryView }) {
@@ -143,11 +154,7 @@ function CategoryFields({ item, categories, selected }: Fields & { item?: Channe
         <option value="">顶级分类</option>
         {categories
           .filter((c) => !item || (c.id !== item.id && !c.path.startsWith(item.path + '/')))
-          .map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.name === c.path ? c.name : c.name + ' · ' + c.path}
-            </option>
-          ))}
+          .map(categoryOption)}
       </Select>
       <Input
         label="排序值"
@@ -186,90 +193,70 @@ function options(adapters: AdapterOption[], legacy?: string) {
   )
 }
 
-/** 缺失调度默认停用。遇到不能由表单表达的历史配置时要求显式确认重置。 */
-function scheduleDefaults(json: string) {
-  try {
-    const value = JSON.parse(json)
-    if (
-      value &&
-      typeof value.cron === 'string' &&
-      typeof value.timezone === 'string' &&
-      (value.enabled === undefined || typeof value.enabled === 'boolean') &&
-      Object.keys(value).every((k) => ['enabled', 'cron', 'timezone'].includes(k))
-    )
-      return {
-        enabled: value.enabled === true,
-        cron: String(value.cron),
-        timezone: String(value.timezone),
-        unknown: false,
-      }
-    if (
-      value &&
-      typeof value === 'object' &&
-      !Array.isArray(value) &&
-      Object.keys(value).every((k) => ['enabled', 'interval_seconds'].includes(k)) &&
-      (value.enabled === undefined || typeof value.enabled === 'boolean') &&
-      (value.interval_seconds === undefined ||
-        (Number.isInteger(value.interval_seconds) && value.interval_seconds > 0))
-    )
-      return {
-        enabled: value.enabled === true,
-        interval: Number(value.interval_seconds) || undefined,
-        unknown: false,
-      }
-  } catch {
-    /* 损坏的历史配置需用户确认后再替换 */
-  }
-  return { enabled: false, interval: undefined, unknown: true }
+/** 配对校验按编码查找，选择框和预设按钮仍保留各自原有顺序。 */
+function adapterChoices(adapters: AdapterOption[]) {
+  const sources = adapters.filter((adapter) => adapter.type === 'source')
+  const details = adapters.filter((adapter) => adapter.type === 'detail')
+  const sourceCodes = new Set(sources.map((adapter) => adapter.code))
+  const detailCodes = new Set(details.map((adapter) => adapter.code))
+  const available = Object.values(presets).filter(
+    (preset) => sourceCodes.has(preset.source) && detailCodes.has(preset.detail),
+  )
+  return { sources, details, available }
 }
 
+/** 历史渠道可保留已下线的适配器。新建渠道只能从当前目录中选择。 */
+type ChannelFieldsProps = Fields & {
+  item?: ChannelView
+  catalog: ReturnType<typeof adapterChoices>
+}
+
+// 新建预设和手动切换到持续追新使用相同预算，提示文字也从这里取值。
+const trackingDefaults = { batch: 20, discovery: 10000 }
+
 /** 调度开关与渠道状态独立，退役后不提供恢复入口。 */
-function ChannelFields({
-  item,
-  categories,
-  selected,
-  sources,
-  details,
-}: Fields & { item?: ChannelView; sources: AdapterOption[]; details: AdapterOption[] }) {
-  const schedule = scheduleDefaults(item?.scheduleJson ?? '{}')
-  const [calendar, setCalendar] = useState(schedule.cron !== undefined)
+function ChannelFields({ item, categories, selected, catalog }: ChannelFieldsProps) {
+  const { sources, details, available } = catalog
+  const schedule = useMemo(() => scheduleDefaults(item?.scheduleJson ?? '{}'), [item?.scheduleJson])
+  // 拆分扩展字段需扫描原始 JSON 保留大整数，只在原文变化后重新拆分。
+  const { rule, extra } = useMemo(() => splitExtra(item?.extraJson ?? '{}'), [item?.extraJson])
   // 允许连续套用相同适配器的预设，每次只替换采集规则，保留独立的扩展字段。
   const [preset, setPreset] = useState<{ rule: CrawlRule; revision: number }>()
   // 已有配置只在用户选择方案时改变，新建新闻渠道默认追新。
   const [mode, setMode] = useState(item?.writeMode ?? 'overwrite')
   const [tracking, setTracking] = useState<TrackingBudget>()
-  /** 每次明确选择方案才重置批量输入，保留操作者已修改的地址、解析规则和频率。
-   * @param batch 每轮详情请求上限。
-   * @param discovery 追新方案独立保存的链接上限。
-   */
-  function applyBatch(batch: number, discovery?: number) {
-    setTracking((current) => ({ batch, discovery, revision: (current?.revision ?? 0) + 1 }))
-  }
-  const available = Object.values(presets).filter(
-    (p) => sources.some((a) => a.code === p.source) && details.some((a) => a.code === p.detail),
-  )
   const [enabled, setEnabled] = useState(schedule.enabled)
   const [status, setStatus] = useState(item?.status ?? 'paused')
   const [source, setSource] = useState(item?.sourceAdapter ?? sources[0]?.code ?? '')
-  const [detail, setDetail] = useState(
-    item
-      ? item.detailAdapter !== item.sourceAdapter
-        ? item.detailAdapter
-        : ''
-      : defaultDetail(source),
-  )
-  const { rule, extra } = splitExtra(item?.extraJson ?? '{}')
+  // 同码表示沿用列表适配器，表单用空选项表示，提交时再还原原编码。
+  const legacyDetail = item?.detailAdapter !== item?.sourceAdapter ? item?.detailAdapter : undefined
+  const preferred = defaultDetail(source)
+  const [detail, setDetail] = useState(item ? (legacyDetail ?? '') : preferred)
   const flash = flashPreset(source)
-  const configured = !!defaultDetail(source)
-  const compatible = configured
-    ? details.filter((a) =>
-        source === 'web.html.list' || source === 'web.json.list'
-          ? ['web.html.detail', 'web.json.detail'].includes(a.code)
-          : a.code === defaultDetail(source),
+  const writeMode = flash ? 'skip' : mode
+  // 通用列表可配两种详情，专用来源只能使用登记的配对。旧渠道无配对规则时保留完整目录。
+  const generic = source === 'web.html.list' || source === 'web.json.list'
+  const compatible = preferred
+    ? details.filter((adapter) =>
+        generic
+          ? adapter.code === 'web.html.detail' || adapter.code === 'web.json.detail'
+          : adapter.code === preferred,
       )
     : details
   const sourceHelp = sources.find((option) => option.code === source)?.description
   const detailHelp = details.find((option) => option.code === detail)?.description
+
+  /** 只重置批量输入。试采关闭自动调度，切回追新仍需用户主动开启。 */
+  function applyPlan(plan: 'sample' | 'tracking') {
+    const sample = plan === 'sample'
+    if (sample) setEnabled(false)
+    setMode(sample ? 'overwrite' : 'skip')
+    setTracking((current) => ({
+      ...(sample ? { batch: 1 } : trackingDefaults),
+      revision: (current?.revision ?? 0) + 1,
+    }))
+  }
+
   return (
     <>
       <Input label="渠道名称" name="name" required defaultValue={item?.channelName} />
@@ -280,11 +267,7 @@ function ChannelFields({
         defaultValue={item?.categoryId ?? selected ?? ''}
       >
         <option value="">请选择分类</option>
-        {categories.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.name === c.path ? c.name : c.name + ' · ' + c.path}
-          </option>
-        ))}
+        {categories.map(categoryOption)}
       </Select>
       {available.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -296,10 +279,7 @@ function ChannelFields({
               variant="outline"
               size="sm"
               onClick={() => {
-                if (!item) {
-                  setMode('skip')
-                  applyBatch(20, 10000)
-                }
+                if (!item) applyPlan('tracking')
                 setSource(p.source)
                 setDetail(p.detail)
                 setPreset((current) => ({ rule: p.rule, revision: (current?.revision ?? 0) + 1 }))
@@ -318,33 +298,17 @@ function ChannelFields({
       {preset && !flash && (
         <div className="space-y-2 rounded-md border p-3">
           <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                applyBatch(1)
-                setMode('overwrite')
-                setEnabled(false)
-              }}
-            >
+            <Button type="button" size="sm" variant="outline" onClick={() => applyPlan('sample')}>
               单条试采
             </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                applyBatch(20, 10000)
-                setMode('skip')
-              }}
-            >
+            <Button type="button" size="sm" variant="outline" onClick={() => applyPlan('tracking')}>
               持续追新
             </Button>
           </div>
           <p className="text-xs text-muted-foreground">
-            试采会关闭自动调度，每轮覆盖首条。持续追新默认每轮最多保存 10000 个新链接，
-            按等待顺序请求 20 条详情。请按来源频率调整上限并单独确认调度。
+            试采会关闭自动调度，每轮覆盖首条。持续追新默认每轮最多保存 {trackingDefaults.discovery}{' '}
+            个新链接， 按等待顺序请求 {trackingDefaults.batch}{' '}
+            条详情。请按来源频率调整上限并单独确认调度。
           </p>
         </div>
       )}
@@ -364,17 +328,12 @@ function ChannelFields({
       <Select
         label="详情适配器"
         name="detail"
-        required={configured}
+        required={!!preferred}
         value={detail}
         onChange={(e) => setDetail(e.target.value)}
       >
-        {!configured && <option value="">沿用列表适配器</option>}
-        {options(
-          compatible,
-          source === item?.sourceAdapter && item.detailAdapter !== item.sourceAdapter
-            ? item.detailAdapter
-            : undefined,
-        )}
+        {!preferred && <option value="">沿用列表适配器</option>}
+        {options(compatible, source === item?.sourceAdapter ? legacyDetail : undefined)}
       </Select>
       {(sourceHelp || detailHelp) && (
         <details className="rounded-md bg-muted p-3">
@@ -383,13 +342,13 @@ function ChannelFields({
           {detailHelp && <p className="mt-2 break-all whitespace-pre-wrap">详情 · {detailHelp}</p>}
         </details>
       )}
-      {configured && (
+      {preferred && (
         <CrawlFields
           key={source + ':' + (preset?.revision ?? 0)}
           source={source}
           detail={detail}
           legacy={source === item?.sourceAdapter}
-          writeMode={flash ? 'skip' : mode}
+          writeMode={writeMode}
           tracking={preset && !flash ? tracking : undefined}
           initial={preset?.rule ?? (source === item?.sourceAdapter ? rule : undefined)}
         />
@@ -398,7 +357,7 @@ function ChannelFields({
         <Select
           label="写入模式"
           name="mode"
-          value={flash ? 'skip' : mode}
+          value={writeMode}
           onChange={(event) => setMode(event.target.value)}
         >
           <option value="skip">跳过重复</option>
@@ -435,9 +394,44 @@ function ChannelFields({
           <input type="checkbox" required /> 确认退役，退役后无法恢复或编辑
         </label>
       )}
-      {schedule.unknown && (
+      <ScheduleFields
+        schedule={schedule}
+        original={item?.scheduleJson}
+        enabled={enabled}
+        onEnabledChange={setEnabled}
+      />
+      <label className="block space-y-1.5">
+        其他扩展参数（JSON 对象）
+        <textarea
+          className="block w-full rounded-md border bg-background p-3 font-mono text-xs"
+          rows={5}
+          name="extra"
+          required
+          defaultValue={extra}
+        />
+      </label>
+      <p className="text-xs text-muted-foreground">凭据只填写引用名，请勿在扩展参数中保存密钥。</p>
+    </>
+  )
+}
+
+/** 启用开关由父表单管理，单条试采可关闭调度。切换方式只改变当前可提交的字段。 */
+interface ScheduleFieldsProps {
+  schedule: ScheduleDefaults
+  /** 未知配置需要展示原文，供操作者确认是否覆盖。 */
+  original?: string
+  enabled: boolean
+  onEnabledChange: (enabled: boolean) => void
+}
+
+/** 日历和固定间隔互斥，隐藏的输入不进入 FormData。 */
+function ScheduleFields({ schedule, original, enabled, onEnabledChange }: ScheduleFieldsProps) {
+  const [calendar, setCalendar] = useState(schedule.cron !== undefined)
+  return (
+    <>
+      {schedule.requiresConfirmation && (
         <label className="block break-all text-destructive">
-          <input type="checkbox" required /> 确认替换无法识别的调度配置 {item?.scheduleJson}
+          <input type="checkbox" required /> 确认替换无法识别的调度配置 {original}
         </label>
       )}
       <label className="block">
@@ -445,7 +439,7 @@ function ChannelFields({
           type="checkbox"
           name="enabled"
           checked={enabled}
-          onChange={(e) => setEnabled(e.target.checked)}
+          onChange={(e) => onEnabledChange(e.target.checked)}
         />{' '}
         启用定时调度
       </label>
@@ -487,17 +481,6 @@ function ChannelFields({
           hint="渠道启用且开启调度后才会定时建单"
         />
       )}
-      <label className="block space-y-1.5">
-        其他扩展参数（JSON 对象）
-        <textarea
-          className="block w-full rounded-md border bg-background p-3 font-mono text-xs"
-          rows={5}
-          name="extra"
-          required
-          defaultValue={extra}
-        />
-      </label>
-      <p className="text-xs text-muted-foreground">凭据只填写引用名，请勿在扩展参数中保存密钥。</p>
     </>
   )
 }

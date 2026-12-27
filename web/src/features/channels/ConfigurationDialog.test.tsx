@@ -58,6 +58,26 @@ it('空目录阻止新建渠道，说明缺少的配置', async () => {
   expect(screen.getByText('保存')).toBeDisabled()
 })
 
+it('未知调度需先确认覆盖，确认后只提交当前可见的间隔字段', async () => {
+  const scheduleJson = '{"enabled":true,"interval_seconds":60,"version":2}'
+  const { user, write, saved } = openEditor({
+    kind: 'channel',
+    item: { ...channel, scheduleJson },
+  })
+  const confirm = await screen.findByLabelText(/确认替换无法识别的调度配置/)
+  expect(screen.getByText(/确认替换无法识别的调度配置/)).toHaveTextContent(scheduleJson)
+  expect(screen.getByLabelText('启用定时调度')).not.toBeChecked()
+  await user.click(screen.getByText('保存'))
+  expect(write).not.toHaveBeenCalled()
+  await user.click(confirm)
+  await user.type(screen.getByLabelText('调度间隔（秒）'), '120')
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  expect(write.mock.calls[0][0]).toMatchObject({
+    input: { scheduleJson: '{"enabled":false,"interval_seconds":120}' },
+  })
+})
+
 it('历史渠道保留未登记编码与扩展参数，退役需要明确确认', async () => {
   const { user, write, saved } = openEditor({ kind: 'channel', item: channel })
   await user.selectOptions(await screen.findByLabelText('渠道状态'), 'retired')
