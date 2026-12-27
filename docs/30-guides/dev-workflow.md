@@ -190,16 +190,16 @@ journalctl -u 'k-spider-*' --since '10 minutes ago' --no-pager
 ## 脚本行为
 
 - [measure-capacity.sh](../../scripts/measure-capacity.sh) 在 macOS 或 Linux 使用 PATH 中的 initdb、pg_ctl 和 .NET SDK。脚本可识别用户主目录 .dotnet 下的安装，其他非标准安装需设置 DOTNET_ROOT 供子进程定位运行时。脚本不接受外部库，使用私有套接字临时实例，退出时停机回收。
-  参数依次为初始文章数（100 至 300000）、每秒详情数（1 至 4 或 5 至 200 之间的 5 的倍数）、加工批量（20 至 1000）、观察秒数（4 至 180）和停机秒数（0 至 15，零表示不注入故障）。可选第六项为样文代号，支持 csrc（默认）、ths、stats、三来源轮转的 mixed、分来源并发的 mixed-concurrent 和六篇并发轮换检索的 corpus。按每个来源各自的追新轮次核对上限，含预热首篇均不得超过一万条。每次只跑一档，保留控制台逐秒输出，计时见 [testing.md](testing.md)「混合负载」。
+  参数依次为初始文章数（100 至 300000）、每秒详情数（1 至 4 或 5 至 200 之间的 5 的倍数）、加工批量（20 至 1000）、观察秒数（4 至 180）和停机秒数（0 至 15，零表示不注入故障）。可选第六项为样文代号，支持 csrc（默认）、ths、stats、三来源轮转的 mixed、分来源并发的 mixed-concurrent 和六篇并发轮换检索的 corpus。按每个来源各自的追新轮次核对上限，含预热首篇均不得超过一万条。每次只跑一档，保留控制台逐秒输出，计时见 [measurements.md](measurements.md)「混合负载」。
   例如 `bash scripts/measure-capacity.sh 1000 80 150 20 5 ths`。长文同时用于存量和实时写入，先用小库量估算空间。脚本仅对本次私有实例启用事务提交时间记录。
   可选第七项指定本地检索试验组。默认 `base` 和 `gin` 使用 C 字符分类，`zh-base` 和 `zh-gin` 额外需要本机提供 zh_CN.UTF-8。仅两个 gin 组要求本机 PostgreSQL 提供 pg_trgm，边界见 [0044-isolated-search-index.md](../20-adr/0044-isolated-search-index.md)。例如 `bash scripts/measure-capacity.sh 300000 90 150 120 0 mixed-concurrent zh-gin`。缺少区域设置或扩展时本档失败，不会改跑对照组。
   第八、九项可分别指定加工轮间等待（1 至 30 秒，默认 1）和重放间隔（1 至 180 秒，默认 4）。包含故障前和故障期间的总投递量必须是 5 的倍数，重放不超过 100 次。部署模板对照示例为 `bash scripts/measure-capacity.sh 10000 2 100 94 5 mixed-concurrent base 30 60`。
-  存储恢复档使用 `bash scripts/measure-capacity.sh --storage stats 1000`，样文可选 csrc、ths、stats、nbd、sina、sina-rich，存量 100 至 9999 篇。需同一安装的 pg_dump、createdb、pg_restore，预留原库、备份与还原库的磁盘空间。只在临时套接字与服务标记一致时测量。退出回收该实例和备份。结果见 [testing.md](testing.md)「按来源的存储与恢复」。
-  日期与并发检索档使用 `bash scripts/measure-capacity.sh --search 600`。篇数还可选 `30000` 或 `300000`，后两档会突发 60 个请求并复制六篇原文，先确认本机空间与空闲负载。沿用 C 字符分类与原表，不接收索引、投递或停机参数。口径见 [testing.md](testing.md)「日期筛选与并发取消」。
-  宽范围检索与加工写入对照使用 `bash scripts/measure-capacity.sh --pressure 600`。篇数与日期档相同，自动依次运行只读和带写阶段，保留整段输出。大库需为两个阶段预留连续运行时间。口径见 [testing.md](testing.md)「宽范围检索与加工写入」。
+  存储恢复档使用 `bash scripts/measure-capacity.sh --storage stats 1000`，样文可选 csrc、ths、stats、nbd、sina、sina-rich，存量 100 至 9999 篇。需同一安装的 pg_dump、createdb、pg_restore，预留原库、备份与还原库的磁盘空间。只在临时套接字与服务标记一致时测量。退出回收该实例和备份。结果见 [measurements.md](measurements.md)「按来源的存储与恢复」。
+  日期与并发检索档使用 `bash scripts/measure-capacity.sh --search 600`。篇数还可选 `30000` 或 `300000`，后两档会突发 60 个请求并复制六篇原文，先确认本机空间与空闲负载。沿用 C 字符分类与原表，不接收索引、投递或停机参数。口径见 [measurements.md](measurements.md)「日期筛选与并发取消」。
+  宽范围检索与加工写入对照使用 `bash scripts/measure-capacity.sh --pressure 600`。篇数与日期档相同，自动依次运行只读和带写阶段，保留整段输出。大库需为两个阶段预留连续运行时间。口径见 [measurements.md](measurements.md)「宽范围检索与加工写入」。
 
-  测试端排队对照使用 `bash scripts/measure-capacity.sh --queue 600`。存量档与日期检索相同。全程带加工写入，不修改服务端并发或连接池设置。口径见 [testing.md](testing.md)「检索排队和请求期限」。
-  多客户端名额对照使用 `bash scripts/measure-capacity.sh --clients 600`。沿用相同的存量档和独立实例防护，一次运行顺序和逆序两轮，口径见 [testing.md](testing.md)「多客户端检索与日期预留」。
+  测试端排队对照使用 `bash scripts/measure-capacity.sh --queue 600`。存量档与日期检索相同。全程带加工写入，不修改服务端并发或连接池设置。口径见 [measurements.md](measurements.md)「检索排队和请求期限」。
+  多客户端名额对照使用 `bash scripts/measure-capacity.sh --clients 600`。沿用相同的存量档和独立实例防护，一次运行顺序和逆序两轮，口径见 [measurements.md](measurements.md)「多客户端检索与日期预留」。
 - `scripts/verify.sh`：依次跑文档引用 / 重复 / 结构 / 状态四检查、技能清单、离线切换回归、前端校验
   （lint / format / 单元 / build / 体积 / 注释一致性）、E2E、后端构建（XML 注释一致性）、格式校验、v2 解决方案测试与 v1 过渡测试
   （排除 `TestCategory=Live`），最后核对 [legacy-tests.md](legacy-tests.md) 中的逐例清单。默认要求 dotnet / Node / pnpm / Playwright 浏览器齐全；

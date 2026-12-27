@@ -9,28 +9,20 @@
 | 管理（旁路） | `k-spider-admin` | 实现中 |
 | 展示（顶层） | `web/`（前端项目） | 实现中 |
 
-状态口径：**未开始 / 骨架 / 实现中 / 可用**。模块职责与依赖见 [system-overview.md](docs/10-architecture/system-overview.md)；数据模型见 [data-model.md](docs/10-architecture/data-model.md)；功能清单见 [features.md](docs/00-overview/features.md)；里程碑与下一步见 [roadmap.md](docs/00-overview/roadmap.md)；已知问题见 [issue-tracker.md](docs/00-overview/issue-tracker.md)。
-
-当前进度见 [roadmap.md](docs/00-overview/roadmap.md)，验证覆盖边界见 [testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」。
+模块状态按未开始、骨架、实现中、可用标记。控制台与管理 API 当前匿名开放，部署边界见 [SECURITY.md](SECURITY.md)。
 
 ## 常用入口
 
-| 我想知道 | 去看 |
-|---|---|
-| 项目定位、目标与非目标 | [vision.md](docs/00-overview/vision.md) |
-| 里程碑、下一步与暂不考虑事项 | [roadmap.md](docs/00-overview/roadmap.md) |
-| 已知问题与处理结论 | [issue-tracker.md](docs/00-overview/issue-tracker.md) |
-| 第一次跑通：环境、数据库、启动、验证 | [getting-started.md](docs/30-guides/getting-started.md) |
-| 常用命令、端口、脚本、进程收尾、排错 | [dev-workflow.md](docs/30-guides/dev-workflow.md) |
-| 测试分层、Live 用例、门禁 | [testing.md](docs/30-guides/testing.md) |
-| 新增一个完整特性 | [add-a-feature.md](docs/30-guides/add-a-feature.md) |
-| 平台能力与数据源 | [features.md](docs/00-overview/features.md) |
-| 系统架构、调度、认证 | [10-architecture/README.md](docs/10-architecture/README.md) |
-| 历史决策与待确认事项 | [20-adr/README.md](docs/20-adr/README.md) |
-| 贡献流程与提交前入口 | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| 安全报告渠道与已知限制 | [SECURITY.md](SECURITY.md) |
-| AI 协作红线与代码约定 | [AGENTS.md](AGENTS.md) |
-| 文档索引与写作规则 | [docs/README.md](docs/README.md) |
+| 开发任务 | 从这里开始 |
+| --- | --- |
+| 第一次启动、联调与排错 | [getting-started.md](docs/30-guides/getting-started.md) → [dev-workflow.md](docs/30-guides/dev-workflow.md) |
+| 了解当前来源与数据流 | [features.md](docs/00-overview/features.md) → [system-overview.md](docs/10-architecture/system-overview.md) |
+| 选择下一项工作 | [roadmap.md](docs/00-overview/roadmap.md) → [issue-tracker.md](docs/00-overview/issue-tracker.md) |
+| 扩展功能或修改契约 | [add-a-feature.md](docs/30-guides/add-a-feature.md) → [20-adr/README.md](docs/20-adr/README.md) |
+| 验证与交付 | [testing.md](docs/30-guides/testing.md) → [CONTRIBUTING.md](CONTRIBUTING.md) |
+| 查找文档、维护约定与技能 | [docs/README.md](docs/README.md) → [AGENTS.md](AGENTS.md) |
+
+交付前在仓库根目录执行 `./scripts/verify.sh`，覆盖范围见 [testing.md](docs/30-guides/testing.md)「当前门禁与目标门禁」。
 
 ## 项目结构
 
@@ -63,23 +55,3 @@ k-spider-dotnet/                     仓库根 = 解决方案根
 ```
 
 v1 测试在独立门禁引用归档项目，逐例对照与保留边界见 [legacy-tests.md](docs/30-guides/legacy-tests.md)。v2 仅复用已登记的响应夹具。
-
-## 快速开始
-
-完整步骤（环境要求、数据库初始化、启动、验证）见 [getting-started.md](docs/30-guides/getting-started.md)。配置约定（含优先级）与凭据注入规则见 [AGENTS.md](AGENTS.md)。
-
-## 一键校验
-
-```bash
-./scripts/verify.sh
-```
-
-跑哪些环节、门禁边界与 `--skip-tests` 的差别见 [dev-workflow.md](docs/30-guides/dev-workflow.md)「脚本行为」。交付前必须全绿。
-
-## 技能
-
-通用 Agent Skills 放在 `.agents/skills/`；目录、跨 agent 发现方式与上游同步见 [skills.md](docs/50-ai/skills.md)。
-
-## 文档
-
-文档索引、目录级索引、各主题唯一权威与维护要求见 [docs/README.md](docs/README.md)。

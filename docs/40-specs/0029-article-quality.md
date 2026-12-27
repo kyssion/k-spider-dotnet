@@ -35,6 +35,6 @@
 
 2026-12-26，本机隔离样本通过。范围限仓库登记的五个站点、六篇原文。正文覆盖统计局月度调查、证监会会见稿、同花顺政策稿、每经电池回收稿以及新浪美光和奥多比稿。时间线索分别来自前两者的 PubDate、同花顺可见时间、每经内嵌 pubDate 和新浪 article:published_time。奥多比稿的发布时间与更新时间不同，未用后者代替前者。实际时间与首末段断言只在 [QualityTests.cs](../../tests/k-spider-process-tests/QualityTests.cs) 维护。
 
-- [queries.test.tsx](../../web/src/features/operations/queries.test.tsx) 验证共用读者和取消。[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 核对分页、转义和快照，并持表锁确认断开 HTTP 后数据库不再等待，下一次同词查询仍可执行。检索成本见 [testing.md](../30-guides/testing.md)「六篇原文检索与写入」。
+- [queries.test.tsx](../../web/src/features/operations/queries.test.tsx) 验证共用读者和取消。[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 核对分页、转义和快照，并持表锁确认断开 HTTP 后数据库不再等待，下一次同词查询仍可执行。检索成本见 [measurements.md](../30-guides/measurements.md)「六篇原文检索与写入」。
 - [RecoveryLiveTests.cs](../../tests/k-spider-process-tests/RecoveryLiveTests.cs) 保留版本 2 的五篇完整摘要和隐藏内容回归。新浪另核对两篇新版全文摘要、仅余推广时拒绝、保留相似类名与普通文字，以及原稿不变时的单条换版与闭区间重放。
 - [CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 经真实接口按渠道检索六篇，核对文章状态、资源归属、来源地址及详情原始响应，推广语匹配零篇。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 在隔离演练库检索证监会稿件，打开正文、核对原文再返回。

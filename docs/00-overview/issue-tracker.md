@@ -1,33 +1,23 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-12-26
+> 最后更新：2026-12-27
 
-已发现但尚未处理的问题，以及**可复现步骤、当前影响、处理方向**。
-
-存在的意义：让「我知道这里有问题」不再只存在于某次对话里。条目被修复后**不删除**，
-改为在「结论」列写明结果 —— 记录「曾经错在哪、怎么定的」比只留一份待办更有价值。
-
-> 开放中只列可定位的问题；尚未落地的模块能力见本文「能力缺口」，其进度以
-> 根 [README.md](../../README.md) 状态表和 [roadmap.md](roadmap.md) 为准。
+仅登记可定位的问题。能力规划见 [roadmap.md](roadmap.md)。修复后保留编号、结论和回归证据。
 
 ## 开放中
 
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
 | 26 | 证监会要闻实站试采尚未通过 | 现站详情入库和加工缺少实证 | [testing.md](../30-guides/testing.md)「四站小批量实测」 | 核实官方公开直达入口与访问条件，取得授权后再小批量复测，保留跳转限制 |
-| 73 | 大库全文检索并发超时 | 偏载时共享名额可能拖慢轻载客户端。隔离测试按日期预留能缩短单日等待，仍有宽日期超期 | [testing.md](../30-guides/testing.md)「多客户端检索与日期预留」「检索排队和请求期限」及「隔离库文章检索索引对照」 | 对照固定预留和临时借用，核对后到请求的等待与取消，保留字面匹配和精确总数 |
-| 76 | 两页快讯任务完成仍可能漏稿 | 格隆汇突发超过窗口时缩短间隔仍会漏稿，额外页数受起点和批量影响。同花顺重派时页码移动也可能跳过旧稿 | [testing.md](../30-guides/testing.md)「格隆汇补读预算」「快讯轮询间隔与重派成本」及「快讯缺口的可辨识性」 | 核对预算不足及续读异常时的停止条件和时效，避免把未知缺口报成精确漏稿数 |
-
-## 能力缺口（按 roadmap 推进）
-
-后续能力按 [roadmap.md](roadmap.md) 的阶段安排推进。
+| 73 | 大库全文检索并发超时 | 偏载时共享名额可能拖慢轻载客户端。隔离测试按日期预留能缩短单日等待，仍有宽日期超期 | [measurements.md](../30-guides/measurements.md)「多客户端检索与日期预留」「检索排队和请求期限」及「隔离库文章检索索引对照」 | 对照固定预留和临时借用，核对后到请求的等待与取消，保留字面匹配和精确总数 |
+| 76 | 两页快讯任务完成仍可能漏稿 | 格隆汇突发超过窗口时缩短间隔仍会漏稿，额外页数受起点和批量影响。同花顺重派时页码移动也可能跳过旧稿 | [measurements.md](../30-guides/measurements.md)「格隆汇补读预算」「快讯轮询间隔与重派成本」及「快讯缺口的可辨识性」 | 核对预算不足及续读异常时的停止条件和时效，避免把未知缺口报成精确漏稿数 |
 
 ## 已处理
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
-| 75 | 主机休眠时容量测量可能低估吞吐，原迟到检查仍通过 | [CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 新增墙钟偏差检查，异常样本与重跑见 [testing.md](../30-guides/testing.md)「部署模板与快速轮询」 |
+| 75 | 主机休眠时容量测量可能低估吞吐，原迟到检查仍通过 | [CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 新增墙钟偏差检查，异常样本与重跑见 [measurements.md](../30-guides/measurements.md)「部署模板与快速轮询」 |
 | 74 | 新浪财经稿件尾部推广和责任编辑进入正文，搜索推广词误命中 | [QualityTests.cs](../../tests/k-spider-process-tests/QualityTests.cs) 对照同一原稿升级前后的内容与重放。[CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 核对推广语零命中和原文字节，规则见 [process.md](../10-architecture/process.md)「结构与约定」 |
 | 69 | 渠道到期却没有任务时无法区分节点离线、能力和容量 | 按 [0042-schedule-wait.md](../20-adr/0042-schedule-wait.md) 补充诊断。[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 覆盖心跳与库内配额、原因切换、建单解除及去重，[diagnostics.spec.ts](../../web/tests/diagnostics.spec.ts) 核对告警定位 |
 | 70 | 列表主机许可过期未释放时，未发送请求仍触发自动重派 | 按 [0043-unreleased-host-retry.md](../20-adr/0043-unreleased-host-retry.md) 扩展保护。[RetryCooldownLiveTests.cs](../../tests/k-spider-admin-tests/Live/RetryCooldownLiveTests.cs) 核对三种写入模式、有效占用、整轮期限、推送失败和可执行的异域历史 |

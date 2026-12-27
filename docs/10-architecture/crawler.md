@@ -1,7 +1,7 @@
 # k-spider-crawler 技术文档
 
 > 状态：已确认
-> 最后更新：2026-12-26
+> 最后更新：2026-12-27
 
 本文定义抓取服务的分层、适配器边界、抓取流程、反爬与数据访问；模块状态见根
 [README.md](../../README.md) 状态表。数据模型、调度与平台架构见本文「相关文档」。
@@ -130,7 +130,7 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 
 ### 数据源
 
-能力清单见 [features.md](../00-overview/features.md)“数据源清单”（v1 已实现源；v2 按适配器逐个迁移），本文不重复维护源清单。
+能力清单见 [features.md](../00-overview/features.md)「数据源清单」，本文不重复维护源清单。
 
 ### 持续采集和回填
 

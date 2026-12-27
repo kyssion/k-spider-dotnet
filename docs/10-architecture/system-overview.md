@@ -1,16 +1,14 @@
 # k-spider 架构
 
 > 状态：持续更新
-> 最后更新：2026-12-23
+> 最后更新：2026-12-27
 
 本文定义系统分层、模块边界与依赖方向；各机制的细节以对应主题文档为准。平台定位、模块状态与
 主要契约见本文「相关文档」。
 
 ## 定位与职责
 
-k-spider 是“抓取 → 处理 → 展示”的数据平台。crawler 把外部数据站的原始载荷抓回 PostgreSQL，process 消费原始载荷并产出结构化/格式化数据，web 负责展示与操作；admin 是旁路控制面，负责中央调度、集群维护与前端托管，不在数据链路上。用户系统已暂缓移除（ADR 0014），控制台匿名可访问。
-
-依赖方向：web → admin HTTP API；admin 调度 crawler，process 独立运行；crawler 与 process 通过 PostgreSQL 数据契约衔接，互不依赖实现。各模块不得绕过契约直接读取对方的内部实现。
+web 通过 admin 的 HTTP API 读写业务数据。admin 负责调度和运行监控，通过 gRPC 向 crawler 派发采集任务。process 独立运行，通过 PostgreSQL 接收采集结果和重放作业。各服务不直接依赖对方的内部实现。
 
 ## 结构与约定
 
@@ -50,8 +48,8 @@ k-spider 是“抓取 → 处理 → 展示”的数据平台。crawler 把外�
 ## 核心流程
 
 1. admin 读取 `channel.schedule` 规划渠道轮任务包，按节点负载派发给 crawler；
-2. crawler 按任务包执行列表轮，把列表条目写入 `data_source`；在同一轮内回填详情，写入 `data_detail`；
-3. process 从成功详情提取文章并写入独立结果表；
+2. crawler 把列表资源写入 `data_source`，按预算领取当前或历史待办。普通文章下载详情，快讯从列表条目取得全文，两条路径都写入 `data_detail`。任务完成不保证积压清空或快讯无缺口；
+3. process 按 [ArticleInputs.cs](../../src/ArticleInputs.cs) 匹配成功详情和解析器版本，增量加工或按范围重放，结果写入 `processed_article`。admin 查询时用相同判据识别当前结果；
 4. web 通过 admin 的同源 REST API 检索文章、核对原文、发起采集与重放，入口见 [web.md](web.md)；
 5. admin 周期对账非终态任务，处理节点失联、任务超时、重派与取消。
 
