@@ -1,7 +1,7 @@
 # 0018. 追新保存与公平回填
 
 > 状态：已实现
-> 最后更新：2026-12-24
+> 最后更新：2026-12-30
 > 关联 ADR：[0031-discovery-queue.md](../20-adr/0031-discovery-queue.md)
 
 ## 目标
@@ -35,6 +35,6 @@
 
 2026-12-24 使用 [ExecutionContractTests.cs](../../tests/k-spider-grpc-tests/ExecutionContractTests.cs) 和 [ConfigurationApiTests.cs](../../tests/k-spider-admin-tests/ConfigurationApiTests.cs) 核对旧规则、无效输入及重派快照。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 覆盖新建、切换方案、编辑和保存。
 
-[DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 在隔离 PostgreSQL 中使用已登记的新浪两页列表验证重启后继续回填。仓储容量用例用原条目派生一万个不同键，核对扫描边界。置顶、失败重排和同轮游标分别回归，不兼容资源见 [ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs)。[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs)、[MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs) 核对基线缺列、旧报告、退避等待和告警恢复，[operations.spec.ts](../../web/tests/operations.spec.ts) 核对可见提示。
+[DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 在隔离 PostgreSQL 中使用已登记的新浪两页列表验证重启后继续回填。仓储容量用例用原条目派生一万个不同键，核对扫描边界。置顶、失败重排和同轮游标分别回归，不兼容资源见 [ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs)。[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs)、[MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs) 核对基线缺列、旧报告、退避等待和告警恢复，[recovery.spec.ts](../../web/tests/recovery.spec.ts) 核对可见提示。
 
 另在隔离事务中载入 `5af8c20` 的业务基线及四种执行状态，重复执行新版基线两次。逐行比对既有列与渠道配置一致，队列索引存在。未访问新闻站点。

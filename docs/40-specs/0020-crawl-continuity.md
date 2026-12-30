@@ -36,4 +36,4 @@
 - [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 覆盖前五项，包括内置列表与规则来源切换、首屏解析异常、提交阶段异常和已提交页保护。[DispatchLiveTests.cs](../../tests/k-spider-crawler-tests/DispatchLiveTests.cs)、[DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 复核旧派发失权和满窗口计数。[ReleaseTests.cs](../../tests/k-spider-crawler-tests/ReleaseTests.cs) 核对成功响应的字节限制。
 - [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 另核对发送前取消、正文受限时的发布顺序和短暂归还故障。隔离方式见 [testing.md](../30-guides/testing.md)「crawler PostgreSQL Live」。
 - [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 用独立管理端服务容器和模拟下行复核第六项，覆盖间隔与日历计划。[PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 另核对旧冲突数据下的重试保护。
-- 运行保障通过真实接口核对旧报告和未知结果，[operations.spec.ts](../../web/tests/operations.spec.ts) 通过离线浏览器核对展示。测试范围见 [testing.md](../30-guides/testing.md)。
+- 运行保障通过真实接口核对旧报告和未知结果，[operations.spec.ts](../../web/tests/operations.spec.ts)、[recovery.spec.ts](../../web/tests/recovery.spec.ts) 通过离线浏览器核对展示。测试范围见 [testing.md](../30-guides/testing.md)。

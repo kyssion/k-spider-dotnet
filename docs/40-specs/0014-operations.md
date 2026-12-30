@@ -1,7 +1,7 @@
 # 0014. 从手动采集到文章运维
 
 > 状态：已实现
-> 最后更新：2026-12-23
+> 最后更新：2026-12-30
 > 关联 ADR：[0024-scheduling-recovery.md](../20-adr/0024-scheduling-recovery.md)、[0025-article-operations.md](../20-adr/0025-article-operations.md)、[0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)
 
 ## 目标
@@ -35,4 +35,4 @@
 
 2026-12-23 首期通过。调度回归见 [issue-tracker.md](../00-overview/issue-tracker.md)「已处理」。[TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖并发建单，[DispatchLiveTests.cs](../../tests/k-spider-crawler-tests/DispatchLiveTests.cs) 验证排队取消。[ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 验证重放断点、故障回滚与增量隔离。
 
-[OperationsLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsLiveTests.cs)、[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 在 PostgreSQL 上检查检索、预览去重、失败告警和启动约束。[operations.spec.ts](../../web/tests/operations.spec.ts) 覆盖检索、原文和重放确认。自包含包在本机连接两个节点，以 3 条已登记响应验证分批重放、告警恢复和周期进程停机。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 核对真实控制台与接口。未访问外站或跨机部署。
+[OperationsLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsLiveTests.cs)、[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 在 PostgreSQL 上检查检索、预览去重、失败告警和启动约束。[replay.spec.ts](../../web/tests/replay.spec.ts) 覆盖检索、原文和重放确认。自包含包在本机连接两个节点，以 3 条已登记响应验证分批重放、告警恢复和周期进程停机。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 核对真实控制台与接口。未访问外站或跨机部署。

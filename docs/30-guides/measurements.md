@@ -389,7 +389,7 @@ A 在每秒 90 条时有波动，85 条两轮均未持续积压。B 在 90 至 9
 
 2026-12-25 至 26 日，沿用「并发检索与运行保障临时写入」的主机、三十万篇和最终版服务。同一字符分类内比较原库与试建双 GIN 的副本。两组的管理端、加工端发布文件分别逐字节相同，保留精确计数、字面匹配和请求期限。操作边界见 [0044-isolated-search-index.md](../20-adr/0044-isolated-search-index.md)，单档复测参数见 [dev-workflow.md](dev-workflow.md)「脚本行为」。
 
-**字符分类和空间**。两组均为 UTF8、`LC_COLLATE=C`，另一组只在初始化时改用 `LC_CTYPE=zh_CN.UTF-8`。使用 PostgreSQL 16.11 随附的 pg_trgm 1.6。按 [CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 中的表达式分别建普通非并发索引。维护内存 64 MiB，GIN 待处理列表上限 4 MiB。计时只覆盖建索引，大小取主文件，另核对文章表含索引和 TOAST 的总增量。
+**字符分类和空间**。两组均为 UTF8、`LC_COLLATE=C`，另一组只在初始化时改用 `LC_CTYPE=zh_CN.UTF-8`。使用 PostgreSQL 16.11 随附的 pg_trgm 1.6。按 [CapacitySamples.cs](../../tests/k-spider-crawler-tests/CapacitySamples.cs) 中的表达式分别建普通非并发索引。维护内存 64 MiB，GIN 待处理列表上限 4 MiB。计时只覆盖建索引，大小取主文件，另核对文章表含索引和 TOAST 的总增量。
 
 | 字符分类 | “中国经济”的三元组数 | 标题 / 正文建索引秒数 | 标题 / 正文 MiB | 文章表总增量 MiB | 相对原库大小 |
 | --- | ---: | ---: | ---: | ---: | ---: |

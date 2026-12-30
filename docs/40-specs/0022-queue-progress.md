@@ -1,7 +1,7 @@
 # 0022 异常隔离与队列推进
 
 > 状态：已实现
-> 最后更新：2026-12-24
+> 最后更新：2026-12-30
 > 关联 ADR：[0035-queue-progress.md](../20-adr/0035-queue-progress.md)
 
 ## 目标
@@ -35,4 +35,4 @@
 
 - 限制页来自 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 的特征样本。每份样本仅首次发出请求，第二个网关均在发送前停止。宽选择器未写入滑块页。没有访问新闻外站。
 - 客户端期限缩短到 1 秒时，锁冲突作业首轮退避，独立区间第二轮完成。等锁期间的主动取消保持已提交的进度和次数。
-- [QueueLiveTests.cs](../../tests/k-spider-admin-tests/Live/QueueLiveTests.cs) 中 ProgressUpgradeIsRepeatable 核对缺列启动保护和重复升级。ReadyReplayAndBrokenRetryAreVisible 在增量心跳正常时核对重放告警与异常日期定位。[operations.spec.ts](../../web/tests/operations.spec.ts) 覆盖旧响应和从等待记录筛选作业。
+- [QueueLiveTests.cs](../../tests/k-spider-admin-tests/Live/QueueLiveTests.cs) 中 ProgressUpgradeIsRepeatable 核对缺列启动保护和重复升级。ReadyReplayAndBrokenRetryAreVisible 在增量心跳正常时核对重放告警与异常日期定位。[recovery.spec.ts](../../web/tests/recovery.spec.ts) 覆盖旧响应和从等待记录筛选作业。

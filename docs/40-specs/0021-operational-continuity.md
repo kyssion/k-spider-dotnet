@@ -1,7 +1,7 @@
 # 0021. 持续运行与积压诊断
 
 > 状态：已实现
-> 最后更新：2026-12-24
+> 最后更新：2026-12-30
 > 关联 ADR：[0034-operational-continuity.md](../20-adr/0034-operational-continuity.md)
 
 ## 目标
@@ -35,4 +35,4 @@
 
 - 另用 macOS ARM64 自包含包复测第 41 项的积压规模。以登记的异源响应模拟内容失败，加入一篇有效的统计局原文。首批成功加工新稿，另重试 99 条，剩余可执行待办 12001 条。这是单批验证，未做长期负载测试。
 - [ContinuityLiveTests.cs](../../tests/k-spider-admin-tests/Live/ContinuityLiveTests.cs) 通过回环 HTTP 核对许可、冷却、恢复编号和超龄告警。[PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 补充人工与自动重派的仓储保护。
-- [operations.spec.ts](../../web/tests/operations.spec.ts) 复核新旧报告、分类等待、取消确认与冲突后重新核对。操作说明见 [dev-workflow.md](../30-guides/dev-workflow.md)「持续运行核对」。
+- [recovery.spec.ts](../../web/tests/recovery.spec.ts) 复核新旧报告、分类等待、取消确认与冲突后重新核对。操作说明见 [dev-workflow.md](../30-guides/dev-workflow.md)「持续运行核对」。

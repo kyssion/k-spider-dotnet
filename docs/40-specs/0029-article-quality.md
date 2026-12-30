@@ -1,7 +1,7 @@
 # 文章检索与正文质量
 
 > 状态：已实现
-> 最后更新：2026-12-26
+> 最后更新：2026-12-30
 > 关联 ADR：[0036-request-and-recovery.md](../20-adr/0036-request-and-recovery.md)、[0044-isolated-search-index.md](../20-adr/0044-isolated-search-index.md)
 
 ## 目标
@@ -37,4 +37,4 @@
 
 - [queries.test.tsx](../../web/src/features/operations/queries.test.tsx) 验证共用读者和取消。[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 核对分页、转义和快照，并持表锁确认断开 HTTP 后数据库不再等待，下一次同词查询仍可执行。检索成本见 [measurements.md](../30-guides/measurements.md)「六篇原文检索与写入」。
 - [RecoveryLiveTests.cs](../../tests/k-spider-process-tests/RecoveryLiveTests.cs) 保留版本 2 的五篇完整摘要和隐藏内容回归。新浪另核对两篇新版全文摘要、仅余推广时拒绝、保留相似类名与普通文字，以及原稿不变时的单条换版与闭区间重放。
-- [CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 经真实接口按渠道检索六篇，核对文章状态、资源归属、来源地址及详情原始响应，推广语匹配零篇。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 在隔离演练库检索证监会稿件，打开正文、核对原文再返回。
+- [CapacityResults.cs](../../tests/k-spider-crawler-tests/CapacityResults.cs) 经真实接口按渠道检索六篇，核对文章状态、资源归属、来源地址及详情原始响应，推广语匹配零篇。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 在隔离演练库检索证监会稿件，打开正文、核对原文再返回。

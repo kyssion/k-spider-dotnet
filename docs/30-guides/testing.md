@@ -116,7 +116,7 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 [0021-operational-continuity.md](../40-specs/0021-operational-continuity.md) 联合本节与后两节的用例验收。用数据库拒写模拟许可释放失败，通过修改测试行的到期时间验证接管边界。操作界面使用离线响应分别覆盖过期编号和刷新后的确认。
 
-容量与快讯专项的运行条件、测量方法和结果见 [measurements.md](measurements.md)「混合负载」「快讯窗口覆盖」。
+[CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 保留五个容量入口、参数校验与服务释放。[CapacitySamples.cs](../../tests/k-spider-crawler-tests/CapacitySamples.cs) 准备登记原稿、存量和回填队列。[CapacityTraffic.cs](../../tests/k-spider-crawler-tests/CapacityTraffic.cs) 按同一计时起点投递和采样，退出前等待在途读写。[CapacityResults.cs](../../tests/k-spider-crawler-tests/CapacityResults.cs) 核对停机、渠道归属、重放与原文，完成后输出对账标记。普通 Live 使用小样本，显式负载只允许脚本创建的独立实例。测量方法与结果见 [measurements.md](measurements.md)「混合负载」「快讯窗口覆盖」。
 
 ### process PostgreSQL Live
 
@@ -196,6 +196,7 @@ v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 
 ## 测试隔离
 
+- 运行保障浏览器用例按场景分组。[operations.spec.ts](../../web/tests/operations.spec.ts) 覆盖巡检与质量，[replay.spec.ts](../../web/tests/replay.spec.ts) 核对重放确认和回执，[recovery.spec.ts](../../web/tests/recovery.spec.ts) 覆盖作业、隔离与主机恢复，[article-reading.spec.ts](../../web/tests/article-reading.spec.ts) 核对阅读和筛选。只共享 [operations.ts](../../web/tests/fixtures/operations.ts) 中的静态响应，各用例独立设置请求拦截、计数与会话状态。
 - 每条用例独立准备状态，不依赖执行顺序或前一条用例的残留；
 - 宿主或仓储存在共享单例时，每个用例自建实例，避免跨用例污染；
 - 时间、随机数等外部不确定性用可控替身；默认门禁不依赖真实网络与真实账号。

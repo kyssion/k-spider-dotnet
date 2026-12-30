@@ -1,7 +1,7 @@
 # 0023 请求保护与恢复验收
 
 > 状态：已实现
-> 最后更新：2026-12-24
+> 最后更新：2026-12-30
 > 关联 ADR：[0036-request-and-recovery.md](../20-adr/0036-request-and-recovery.md)
 
 ## 目标
@@ -36,7 +36,7 @@
 
 ## 验收结论
 
-2026-12-24 在 macOS ARM64、PostgreSQL 16.11 复核。第 51 至 57 项的回归入口见 [issue-tracker.md](../00-overview/issue-tracker.md)。[operations.spec.ts](../../web/tests/operations.spec.ts) 核对同一渠道同时出现两种异常时分别展示资源编号。发布演练范围见 [testing.md](../30-guides/testing.md)「发布演练」。
+2026-12-24 在 macOS ARM64、PostgreSQL 16.11 复核。第 51 至 57 项的回归入口见 [issue-tracker.md](../00-overview/issue-tracker.md)。[recovery.spec.ts](../../web/tests/recovery.spec.ts) 核对同一渠道同时出现两种异常时分别展示资源编号。发布演练范围见 [testing.md](../30-guides/testing.md)「发布演练」。
 
 - 许可等待期间失去派发权的三组试验均未发出首个请求。分页和跨主机详情在第二次许可时取消，仅保留首屏请求。两种等待头与正常页均有对照。
 - 仅锁定文章结果时，连续两轮保留一条待办，健康文章和心跳已经提交。解锁后下一轮补偿。恢复旧作业后无需伪造进度，重新超过阈值时再次告警。

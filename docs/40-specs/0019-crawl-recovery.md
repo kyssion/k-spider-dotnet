@@ -1,7 +1,7 @@
 # 0019. 持续采集故障恢复
 
 > 状态：已实现
-> 最后更新：2026-12-24
+> 最后更新：2026-12-30
 > 关联 ADR：[0032-crawl-recovery.md](../20-adr/0032-crawl-recovery.md)
 
 ## 目标
@@ -34,6 +34,6 @@
 
 2026-12-24 在本机隔离 PostgreSQL 16.11 上验证，当前回归入口见 [DetailWritesLiveTests.cs](../../tests/k-spider-crawler-tests/DetailWritesLiveTests.cs)、[DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs)、[HostCooldownLiveTests.cs](../../tests/k-spider-crawler-tests/HostCooldownLiveTests.cs)。使用登记的统计局和新浪响应、单行约束与模拟的 HTTP 状态，复核 [issue-tracker.md](../00-overview/issue-tracker.md) 第 30 至 32 项。使用独立网关和独立仓储连接同一临时 schema，覆盖并发占用、失联代次、相对与绝对等待期限及共享表不可用。未访问新闻站点。
 
-[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 通过真实管理端核对首屏失败、当前输入过滤、游标与恢复冲突。[operations.spec.ts](../../web/tests/operations.spec.ts) 使用离线浏览器验证页面展示、二次确认和恢复后刷新。
+[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 通过真实管理端核对首屏失败、当前输入过滤、游标与恢复冲突。[recovery.spec.ts](../../web/tests/recovery.spec.ts) 使用离线浏览器验证页面展示、二次确认和恢复后刷新。
 
 在隔离事务加载 `3a2ab99` 的系统基线及资源、任务样本，连续应用两次 [002_sys_tables.sql](../../db/002_sys_tables.sql)，逐行比对原有样本一致。发布演练范围见 [testing.md](../30-guides/testing.md)「发布演练」。

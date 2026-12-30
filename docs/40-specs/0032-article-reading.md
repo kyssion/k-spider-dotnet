@@ -1,7 +1,7 @@
 # 文章时间与连续阅读
 
 > 状态：已实现
-> 最后更新：2026-12-26
+> 最后更新：2026-12-30
 > 关联 ADR：[0047-publication-time.md](../20-adr/0047-publication-time.md)
 
 ## 目标
@@ -36,4 +36,4 @@
 
 - [PublicationTests.cs](../../tests/k-spider-process-tests/PublicationTests.cs) 与 [JsonNewsTests.cs](../../tests/k-spider-process-tests/JsonNewsTests.cs) 对照七类文章的 UTC 时刻和失效时间线索。[QualityTests.cs](../../tests/k-spider-process-tests/QualityTests.cs) 覆盖旧稿保持空值、按需重放和原文不变。
 - [ReadingLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReadingLiveTests.cs) 在有数据的旧结构上连续执行两次基线，核对单篇和组合筛选、东八区跨日、越界页、特殊字符与片段上界。[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 检查缺列时拒绝启动。
-- [operations.spec.ts](../../web/tests/operations.spec.ts) 覆盖文本高亮、跨页重试、回退、当前原文定位与保留筛选。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 在发布包演练库中限定发布日期检索证监会稿件，核对源站时间、命中片段、高亮、正文和原文。
+- [article-reading.spec.ts](../../web/tests/article-reading.spec.ts) 覆盖文本高亮、跨页重试、回退、当前原文定位与保留筛选。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 在发布包演练库中限定发布日期检索证监会稿件，核对源站时间、命中片段、高亮、正文和原文。
