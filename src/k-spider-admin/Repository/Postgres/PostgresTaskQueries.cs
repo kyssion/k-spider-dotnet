@@ -67,7 +67,7 @@ internal sealed partial class PostgresTaskRepository
 
         return ExecuteAsync(
             async db => (IReadOnlyList<SysTaskRecord>)await db.QueryToListAsync(
-                ReadTask,
+                ReadReconciliationTask,
                 sql,
                 cancellationToken,
                 Parameter("nodeId", nodeId)),
@@ -94,7 +94,7 @@ internal sealed partial class PostgresTaskRepository
 
         return ExecuteAsync(
             async db => (IReadOnlyList<SysTaskRecord>)await db.QueryToListAsync(
-                ReadTask,
+                ReadReconciliationTask,
                 sql,
                 cancellationToken,
                 Parameter("observedAt", observedAt?.ToString("O", CultureInfo.InvariantCulture)),
@@ -160,8 +160,12 @@ internal sealed partial class PostgresTaskRepository
             ReadTask, parameters, cancellationToken);
     }
 
-    /// <summary>建单和查询共享基础列的顺序，只有对账投影会附加渠道状态。</summary>
-    private static SysTaskRecord ReadTask(DbDataReader reader)
+    // 对账与分页都在基础列后追加一列，不能用字段数把分页总数认作渠道状态。
+    private static SysTaskRecord ReadReconciliationTask(DbDataReader reader) => MapTask(reader, GetNullableString(reader, 8));
+
+    private static SysTaskRecord ReadTask(DbDataReader reader) => MapTask(reader, null);
+
+    private static SysTaskRecord MapTask(DbDataReader reader, string? channelStatus)
     {
         return new SysTaskRecord(
             reader.GetInt64(0),
@@ -173,7 +177,7 @@ internal sealed partial class PostgresTaskRepository
             GetDateTime(reader, 6),
             GetDateTime(reader, 7))
         {
-            ChannelStatus = reader.FieldCount > 8 ? GetNullableString(reader, 8) : null,
+            ChannelStatus = channelStatus,
         };
     }
 

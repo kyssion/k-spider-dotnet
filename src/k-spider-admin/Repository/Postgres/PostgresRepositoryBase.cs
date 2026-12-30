@@ -101,21 +101,32 @@ internal abstract class PostgresRepositoryBase
         return new DataParameter(name, value);
     }
 
-    /// <summary>管理列表的总数和当页共用同一组筛选条件。表名、列和稳定排序由仓储指定，用户输入只走参数。</summary>
+    /// <summary>总数与当页必须在同一条语句内读取。排序只用投影中的唯一列名，筛选值全部参数化。</summary>
     protected Task<PageResult<T>> QueryPageAsync<T>(
         PageWindow window, string columns, string fromAndWhere, string orderBy,
-        Func<DbDataReader, T> read, IReadOnlyList<DataParameter> filters, CancellationToken ct)
+        Func<DbDataReader, T> read, IReadOnlyList<DataParameter> filters, CancellationToken ct) where T : class
     {
-        return ExecuteAsync(async db =>
-        {
-            var total = await db.ExecuteAsync<long>($"SELECT count(*) FROM {fromAndWhere}", ct, [.. filters]);
-            var items = await db.QueryToListAsync(read, $"""
+        // 计数与有序取页各自选索引。页外层再次排序只涉及本页，不能依赖连接保留子查询的顺序。
+        var sql = $"""
+            SELECT page.*, totals.total FROM (SELECT count(*) AS total FROM {fromAndWhere}) totals
+            LEFT JOIN (
                 SELECT {columns} FROM {fromAndWhere}
                 ORDER BY {orderBy}
                 LIMIT @limit::int OFFSET @offset::bigint
-                """, ct, [.. filters, Parameter("limit", window.PageSize), Parameter("offset", window.Offset)]);
-            return new PageResult<T>(items, window.Page, window.PageSize, total);
-        }, ct);
+            ) page ON true
+            ORDER BY {orderBy}
+            """;
+        return ExecuteAsync(db => ReadPageResultAsync(db, window, read, sql,
+            [.. filters, Parameter("limit", window.PageSize), Parameter("offset", window.Offset)], ct), ct);
+    }
+
+    /// <summary>首列为非空主键，末列为总数。越界时左连接只保留一行计数，不把空主键交给业务映射。</summary>
+    protected static async Task<PageResult<T>> ReadPageResultAsync<T>(DataConnection db, PageWindow window,
+        Func<DbDataReader, T> read, string sql, DataParameter[] parameters, CancellationToken ct) where T : class
+    {
+        var rows = await db.QueryToListAsync(r => (Item: r.IsDBNull(0) ? null : read(r), Total: r.GetInt64(r.FieldCount - 1)),
+            sql, ct, parameters);
+        return new PageResult<T>(rows.Select(r => r.Item).OfType<T>().ToList(), window.Page, window.PageSize, rows[0].Total);
     }
 
     /// <summary>

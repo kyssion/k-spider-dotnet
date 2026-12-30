@@ -85,7 +85,7 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
         }
 
         return QueryPageAsync(new PageWindow(query.Page, query.PageSize), SourceColumns,
-            $"data_source ds JOIN channel c ON c.id=ds.channel_id {where}", "ds.create_time DESC, ds.id DESC",
+            $"data_source ds JOIN channel c ON c.id=ds.channel_id {where}", "create_time DESC, id DESC",
             ReadSourceList, parameters, cancellationToken);
     }
 
@@ -124,7 +124,7 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
         CancellationToken cancellationToken)
     {
         return QueryPageAsync(new PageWindow(page, pageSize), DetailColumns,
-            "data_detail dd WHERE dd.source_id=@sourceId::bigint", "dd.create_time DESC, dd.id DESC",
+            "data_detail dd WHERE dd.source_id=@sourceId::bigint", "create_time DESC, id DESC",
             ReadDetailList, [Parameter("sourceId", sourceId)], cancellationToken);
     }
 

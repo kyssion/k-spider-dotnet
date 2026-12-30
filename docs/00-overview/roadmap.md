@@ -56,7 +56,7 @@
 - **后端依赖方向**。M26.1–2 后按一级命名空间统计 `using`，管理端仓储和调度、仓储和任务模块互相引用。采集端内核与仓储、适配器与解析器、渠道与解析器也存在双向引用。这些是项目内部关系。[PostgresTaskRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresTaskRepository.cs) 的 `CheckRoundAsync` 和 [PostgresOperationsRows.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRows.cs) 都需要到期判断。M26.5 抽出共享规则并保留锁后复读。M26.6 消除了采集内核对具体仓储的引用。任务状态集合仍从原枚举派生。
 - **跨服务耦合**。[SolutionLayoutTests.cs](../../tests/k-spider-guards/SolutionLayoutTests.cs) 检查项目引用。另查到 M25 所列四个链接源码各有两个编译方。加工端的主要风险在 [ArticleQueue.cs](../../src/k-spider-process/ArticleQueue.cs) 的候选选择、[ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 的行级隔离与管理端展示是否使用相同的输入版本。来源扩展还要核对 [AdapterRules.cs](../../src/k-spider-grpc/AdapterRules.cs) 和 [AdapterRegistry.cs](../../src/k-spider-crawler/Adapter/AdapterRegistry.cs) 的声明及运行时能力。优先补双端行为对照，保留各服务独立实体。
 - **前端依赖方向**。用 TypeScript 语法树统计相对路径的导入、再导出及字面量动态导入，含类型引用。M26.1–2 完成后 83 个文件间有 377 条去重有向边，未发现环。三条跨功能引用中，文章抽屉和质量面板复用 [Reader.tsx](../../web/src/features/raw-data/Reader.tsx) 有明确用途。[TaskHostReview.tsx](../../web/src/features/tasks/TaskHostReview.tsx) 从 [crawl.ts](../../web/src/features/channels/crawl.ts) 读取 `statsPreset` 则让旧任务的主机判定依赖新建渠道的预设。修改预设前需锁定历史快照样例。
-- **证据范围**。M26.1–4 均有失败样例。M26.5–6 通过并发与故障注入对照既有行为。其余为代码审查发现的风险和维护成本，未推断线上事故、吞吐改进或覆盖率。默认门禁以外的发布、实站、检索与漏稿验证仍按本文「近期优先级」及各专项安排。
+- **证据范围**。M26.1–4、M26.7 均有失败样例。M26.5–6 通过并发与故障注入对照既有行为。其余为代码审查发现的风险和维护成本，未推断线上事故、吞吐改进或覆盖率。默认门禁以外的发布、实站、检索与漏稿验证仍按本文「近期优先级」及各专项安排。
 
 ### 分批优化
 
@@ -70,7 +70,7 @@
 | 已完成 M26.4 · P2 | [issue-tracker.md](issue-tracker.md) #91，登记失败与旧流退出需要区分当前连接 | 拆分首帧验证、发布、读循环和统一清理，见 [admin.md](../10-architecture/admin.md)「gRPC 节点通道」 | 非法首帧不改变归属，确认失败保留原连接，旧流退出不能下线新连接，正常关闭和宿主停机后无在线残留 |
 | 已完成 M26.5 · P2 | [TaskRetryService.cs](../../src/k-spider-admin/Scheduler/TaskRetryService.cs) 的重试流程与跨层到期判断 | 分开资格检查、换代未命中决定和发送。调度与巡检共享纯规则，见 [admin.md](../10-architecture/admin.md)「调度」 | 争抢同一任务只有一方换代，失败方不释放胜方占用。锁后复核、取消边界与宽限期对照通过 |
 | 已完成 M26.6 · P2 | [HttpGateway.cs](../../src/k-spider-crawler/Kernel/HttpGateway.cs) 曾允许单独省略派发身份，许可归还分散在请求异常处理中 | [HostGate.cs](../../src/k-spider-crawler/Kernel/HostGate.cs) 管理许可，生产入口要求派发身份。独立保留本机解析测试入口 | 等待中取消或换代零发送，限流先发布再放行，归还失败只补记许可，异域请求仍可执行 |
-| 待办 M26.7 · P2 | [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 的 `QueryPageAsync` 与 [PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs) 的 `HistoryAsync` 分两次读取总数和列表，并发写入可能改变后一条语句的可见行 | 先用两个连接控制提交时点，对照文章单语句查询。独立提取 [ArticleService.cs](../../src/k-spider-admin/Api/Queries/ArticleService.cs) 的日期、关键词和分页校验 | 记录插入、删除、空页、末页、深翻页的总数和行号，对比执行计划与耗时后决定是否改 SQL。固定东八区日界和字面匹配，不混入 M23.8 的并发实验 |
+| 已完成 M26.7 · P2 | [issue-tracker.md](issue-tracker.md) #92，分页计数和取页使用不同快照 | 通用分页与作业历史改用单语句，文章保留原查询。将日期、关键词和分页校验独立到 [ArticleQueryRules.cs](../../src/k-spider-admin/Api/Queries/ArticleQueryRules.cs) | 插入、删除时总数与当页一致，末页、越界、深页与排序对照通过。保持东八区日界和字面匹配 |
 | 待办 M26.8 · P2 | 新来源需同时修改声明、采集、加工和诊断，单项目编译不能证明规则一致 | 在现有守卫中核对链接编译方。选取同一来源的列表、同页正文与规则变更样例，对照快照、写入、重算和失效判定 | 未登记或角色不符的组合在派发前被拒绝。相同原稿仅改变解析输入时，增量与重放结果一致，管理端不显示过时隔离项 |
 | 待办 M26.9 · P2 | [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 主函数 329 行，直接引用 18 个文件，分类、编辑与行操作状态共存。全包余量见 [web.md](../10-architecture/web.md)「全包体积优化」 | 先记录包体，分离渠道行操作与确认，URL 和筛选仍归页面。固定任务历史主机样例后解除对编辑预设的依赖 | 切页和切分类不误操作旧行，冲突保留输入，键盘焦点可恢复。历史任务不随预设改变。对照十条路由和全包，不放宽预算 |
 | 待办 M26.10 · P3 | [operations.spec.ts](../../web/tests/operations.spec.ts) 958 行，[CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 714 行，多种场景共用准备逻辑 | 先按重放、恢复、巡检分离浏览器用例，再分离容量样本准备与结果核对，保留原触发条件和独立清理 | 对照测试发现清单、数据行、断言和隔离资源。按场景单跑与整组运行结果一致，普通 Live 与显式容量实测仍分开 |
@@ -82,6 +82,8 @@
 2026-12-30 · M26.3 的 3 项 Chromium 操作目标专项及 6 项真实管理端浏览器用例通过。包体复测见 [web.md](../10-architecture/web.md)「全包体积优化」。M26.4 将 [SchedulerGrpcService.cs](../../src/k-spider-admin/Grpc/SchedulerGrpcService.cs) 的 `Connect` 从 144 行收拢到 47 行。管理端 Live 80 项通过，节点恢复 4 项另连续执行 3 轮，均通过。
 
 2026-12-30 · M26.5 复测入口见 [0009-task-retry.md](../40-specs/0009-task-retry.md)「验收结论」，管理端 Live 84 项通过。M26.6 的请求故障对照见 [0020-crawl-continuity.md](../40-specs/0020-crawl-continuity.md)「验收结论」。另用隔离 PostgreSQL 连续执行 3 轮，每轮 4 项重试竞争、6 项归属与许可测试均通过。
+
+2026-12-30 · M26.7 改动前复现 4 项失败，文章查询两项对照通过。改动后管理端 Live 93 项通过。对照数据见 [measurements.md](../30-guides/measurements.md)「管理分页的快照与执行计划」。
 
 后续每批独立执行 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」和表中专项。若事务归属、请求对象或接口语义出现差异，保留失败用例，撤回本批实现并复查调用方。仅结构调整不得附带表迁移或放宽门禁。
 

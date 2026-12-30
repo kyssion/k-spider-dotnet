@@ -43,7 +43,7 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
 
         return ExecuteAsync(
             async db => (IReadOnlyList<ChannelRecord>)await db.QueryToListAsync(
-                ReadChannel,
+                ReadChannelWithWaiting,
                 sql,
                 cancellationToken),
             cancellationToken);
@@ -55,7 +55,7 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
         return ExecuteAsync(async db =>
         {
             var rows = await db.QueryToListAsync(
-                ReadChannel,
+                ReadChannelWithWaiting,
                 sql,
                 cancellationToken,
                 Parameter("id", id));
@@ -124,7 +124,13 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
             cancellationToken);
     }
 
-    private static ChannelRecord ReadChannel(DbDataReader reader)
+    // 只有调度读取包含历史待办，列表末列是总数，不能按列数推断投影类型。
+    private static ChannelRecord ReadChannelWithWaiting(DbDataReader reader) =>
+        MapChannel(reader, reader.IsDBNull(12) ? [] : System.Text.Json.JsonSerializer.Deserialize<string[][]>(reader.GetString(12)) ?? []);
+
+    private static ChannelRecord ReadChannel(DbDataReader reader) => MapChannel(reader, []);
+
+    private static ChannelRecord MapChannel(DbDataReader reader, string[][] waiting)
     {
         return new ChannelRecord(
             reader.GetInt64(0),
@@ -140,8 +146,7 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
             GetDateTime(reader, 10),
             GetDateTime(reader, 11))
         {
-            Waiting = reader.FieldCount > 12 && !reader.IsDBNull(12)
-                ? System.Text.Json.JsonSerializer.Deserialize<string[][]>(reader.GetString(12)) ?? [] : [],
+            Waiting = waiting,
         };
     }
 }

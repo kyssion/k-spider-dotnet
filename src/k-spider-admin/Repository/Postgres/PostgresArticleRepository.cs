@@ -30,8 +30,9 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
             token => ReadPageAsync(page, size, channel, status, text, publishedFrom, publishedTo, token), ct);
 
     private Task<PageResult<ArticleView>> ReadPageAsync(int page, int size, long? channel, string? status, string? text,
-        DateTimeOffset? publishedFrom, DateTimeOffset? publishedTo, CancellationToken ct) => ExecuteAsync(async db =>
+        DateTimeOffset? publishedFrom, DateTimeOffset? publishedTo, CancellationToken ct) => ExecuteAsync(db =>
     {
+        var window = new PageWindow(page, size);
         // 先转义转义符自身，再转义两个通配符。大小写折叠沿用库的区域设置，匹配按字面进行。
         // LIKE 允许 PostgreSQL 对稀疏命中估算选择率，并在大表上采用并行扫描。
         var pattern = text is null ? null : "%" + text.Replace("!", "!!", StringComparison.Ordinal)
@@ -72,11 +73,10 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
             LEFT JOIN (SELECT {Columns}, NULL::text,a.published_at,{context} {Tables} JOIN ids ON ids.id=a.id) page ON true
             ORDER BY page.update_time DESC,page.id DESC
             """;
-        var rows = await db.QueryToListAsync(r => (Item: r.IsDBNull(0) ? null : Read(r), Total: r.GetInt64(16)),
-            sql, ct, [.. ArticleInputs.Parameters(), Parameter("channel", channel), Parameter("status", status),
+        return ReadPageResultAsync(db, window, Read, sql,
+            [.. ArticleInputs.Parameters(), Parameter("channel", channel), Parameter("status", status),
                 Parameter("first", publishedFrom), Parameter("last", publishedTo), Parameter("term", text),
-                Parameter("keyword", pattern), Parameter("size", size), Parameter("skip", (page - 1L) * size)]);
-        return new PageResult<ArticleView>(rows.Select(r => r.Item).OfType<ArticleView>().ToList(), page, size, rows[0].Total);
+                Parameter("keyword", pattern), Parameter("size", window.PageSize), Parameter("skip", window.Offset)], ct);
     }, ct);
 
     internal Task<ArticleView?> GetAsync(long id, CancellationToken ct) =>
@@ -93,9 +93,9 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
             RETURNING j.id
             """, ct, Parameter("start", fromId), Parameter("finish", toId), Parameter("request", requestId)), ct);
 
-    private const string Jobs = """
-        SELECT id,kind,status,from_id,to_id,last_id,succeeded,failed,update_time,create_time,
-            skipped,storage_failures,last_error,next_attempt_at,storage_detail_id,last_progress_at FROM sys_article_job
+    private const string JobColumns = """
+        id,kind,status,from_id,to_id,last_id,succeeded,failed,update_time,create_time,
+            skipped,storage_failures,last_error,next_attempt_at,storage_detail_id,last_progress_at
         """;
 
     private static ArticleJobView ReadJob(DbDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetString(2),
@@ -106,22 +106,16 @@ internal sealed class PostgresArticleRepository(IAdminDbConnectionFactory factor
 
     /// <summary>兼容原有数组调用，控制台按编号跟踪使用独立的分页查询。</summary>
     internal Task<List<ArticleJobView>> JobsAsync(CancellationToken ct) => ExecuteAsync(db =>
-        db.QueryToListAsync(ReadJob, Jobs + " ORDER BY (status='queued') DESC,update_time DESC,id DESC LIMIT 100", ct), ct);
+        db.QueryToListAsync(ReadJob, $"SELECT {JobColumns} FROM sys_article_job ORDER BY (status='queued') DESC,update_time DESC,id DESC LIMIT 100", ct), ct);
 
     /// <summary>先在所有保留记录中筛选，再按不可变编号排序，避免游标推进引起跨页移动。</summary>
     internal Task<PageResult<ArticleJobView>> HistoryAsync(int page, int size, long? id, string? kind, string? status,
-        CancellationToken ct) => ExecuteAsync(async db =>
-    {
-        const string where = """
+        CancellationToken ct) =>
+        QueryPageAsync(new PageWindow(page, size), JobColumns, """
+            sys_article_job
             WHERE (@id::bigint IS NULL OR id=@id) AND (@kind::text IS NULL OR kind=@kind)
                 AND (@status::text IS NULL OR status=@status)
-            """;
-        DataParameter[] Filters() => [Parameter("id", id), Parameter("kind", kind), Parameter("status", status)];
-        var total = await db.ExecuteAsync<long>("SELECT count(*) FROM sys_article_job " + where, ct, Filters());
-        var items = await db.QueryToListAsync(ReadJob, Jobs + " " + where + " ORDER BY id DESC LIMIT @size OFFSET @skip",
-            ct, [.. Filters(), Parameter("size", size), Parameter("skip", (page - 1L) * size)]);
-        return new PageResult<ArticleJobView>(items, page, size, total);
-    }, ct);
+            """, "id DESC", ReadJob, [Parameter("id", id), Parameter("kind", kind), Parameter("status", status)], ct);
 
     /// <summary>只复位暂停状态，保留已提交的区间、游标和计数。并发恢复只有一个请求成功。</summary>
     internal Task<int> ResumeAsync(long id, CancellationToken ct) => ExecuteAsync(async db =>

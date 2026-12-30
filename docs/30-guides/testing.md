@@ -128,6 +128,7 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 为每例创建独立 schema 和临时 HTTP 端口，关闭后台循环，先停止宿主再回收 schema。场景文件共用同一个测试类，按完整类名筛选仍会覆盖所有分文件。
 
 - [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在本例 schema 中设置延迟触发器和唯一约束，分别从任务仓储、渠道仓储检查提交结果。
+- [PageSnapshotLiveTests.cs](../../tests/k-spider-admin-tests/Live/PageSnapshotLiveTests.cs) 用表锁控制分页读取与并发提交的先后，另测原始资源和详情的排序。对照见 [measurements.md](measurements.md)「管理分页的快照与执行计划」。
 - [OverviewLiveTests.cs](../../tests/k-spider-admin-tests/Live/OverviewLiveTests.cs) 核对只读总览、异常历史和大页码。[OperationsLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsLiveTests.cs) 检查文章版本与保留期预览，[ReplayLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReplayLiveTests.cs) 负责重放去重、分页和并发恢复。
 - [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 验证调度进度、并发建单和手动重试竞争。离线 [ChannelScheduleEvaluatorTests.cs](../../tests/k-spider-admin-tests/ChannelScheduleEvaluatorTests.cs) 用同一组时刻对照调度和巡检。
 - [ReconciliationLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReconciliationLiveTests.cs) 覆盖对账续读和截止时间，[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 验证启动前拒绝结构漂移。

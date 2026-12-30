@@ -84,7 +84,9 @@ k-spider-admin/
 ### REST 管理 API
 
 REST 分组和实现状态见本文「REST 端点状态」。
-渠道、任务、原始资源和资源下的详情列表共用 [PageResult.cs](../../src/k-spider-admin/Repository/Models/PageResult.cs) 中的分页规则。页码至少为 1，页大小限制在 1 到 100。[PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 使用 64 位偏移量，超过末页时返回空列表并保留筛选后的总数。
+渠道、任务、原始资源和资源下的详情列表共用 [PageResult.cs](../../src/k-spider-admin/Repository/Models/PageResult.cs) 的分页规则。页码至少为 1，页大小限制在 1 到 100。文章及作业历史先校验输入，非法分页直接拒绝。
+
+渠道、任务、原始数据和作业历史由 [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 在一条语句内按相同条件计数和取页。偏移量用 64 位整数，计数结果左连接当页，空主键只承载总数，超过末页时返回空列表。文章检索沿用独立查询，共用结果映射。快照只覆盖一次查询，翻页请求能看到后续提交。
 
 用户系统暂缓期间管理页面与 REST 匿名可访问（ADR 0014），无会话与 CSRF；安全响应头与统一异常边界保留。
 
@@ -165,7 +167,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 按 [0047-publication-time.md](../20-adr/0047-publication-time.md)，文章列表与单篇返回可空 publishedAt。列表可传 publishedFrom、publishedTo，格式为 yyyy-MM-dd，按东八区自然日含首尾日，可单边过滤。时间未知的行仅在无日期条件时返回，格式无效、越界或起日迟于止日返回 400 validation。日期参与检索排队分组，排序不变。
 
-服务将两端的东八区零时换算为 UTC，以时间参数参与分组和数据库查询。结束日的次日边界由数据库加 24 小时，避免受会话夏令时影响或在应用端溢出。对照见 [measurements.md](../30-guides/measurements.md)「日期筛选与并发取消」。
+[ArticleQueryRules.cs](../../src/k-spider-admin/Api/Queries/ArticleQueryRules.cs) 按原始输入检查关键词长度后去掉首尾空白，将两端的东八区零时换算为 UTC，以时间参数参与分组和数据库查询。结束日的次日边界由数据库加 24 小时，避免受会话夏令时影响或在应用端溢出。对照见 [measurements.md](../30-guides/measurements.md)「日期筛选与并发取消」。
 
 列表的 matchContext 为可空纯文本。仅关键词查询返回标题优先、否则正文的首次命中及前后各至多 40 个字符。无关键词、未命中和单篇查询为空。列表不返回完整正文字段。
 

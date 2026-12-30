@@ -1,41 +1,22 @@
-using System.Globalization;
 using KSpider.Admin.Api.Contracts;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Repository.Postgres;
 
 namespace KSpider.Admin.Api.Queries;
 
-/// <summary>统一文章筛选、分页和重放边界。重放只入队，不在管理进程执行解析。</summary>
+/// <summary>仅将通过校验的筛选条件交给仓储。重放只入队，不在管理进程执行解析。</summary>
 internal sealed class ArticleService(PostgresArticleRepository store)
 {
     /// <summary>非法过滤条件不降级为全表查询，关键词中的通配符按普通字符处理。</summary>
     internal async Task<PageResponse<ArticleView>?> ListAsync(int page, int size, long? channelId,
         string? status, string? keyword, CancellationToken ct, string? publishedFrom = null, string? publishedTo = null)
     {
-        // 固定东八区日界，不受浏览器、宿主或数据库会话的默认时区影响。
-        static bool TryMidnight(string? value, out DateTimeOffset? midnight)
-        {
-            midnight = null;
-            if (value is null)
-            {
-                return true;
-            }
-            if (!DateOnly.TryParseExact(value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                || day.Year <= 1)
-            {
-                return false;
-            }
-            midnight = new DateTimeOffset(day.ToDateTime(TimeOnly.MinValue), TimeSpan.FromHours(8)).ToUniversalTime();
-            return true;
-        }
-        if (page < 1 || size is < 1 or > 100 || channelId is <= 0 || status is not (null or "failed" or "success")
-            || !TryMidnight(publishedFrom, out var from) || !TryMidnight(publishedTo, out var to) || from > to
-            || keyword?.Length > 200 || keyword?.Contains('\0') == true)
+        var filter = ArticleQueryRules.Parse(page, size, channelId, status, keyword, publishedFrom, publishedTo);
+        if (filter is null)
         {
             return null;
         }
-        var result = await store.ListAsync(page, size, channelId, status,
-            string.IsNullOrWhiteSpace(keyword) ? null : keyword.Trim(), from, to, ct);
+        var result = await store.ListAsync(page, size, channelId, status, filter.Keyword, filter.From, filter.To, ct);
         return new PageResponse<ArticleView>(result.Items, result.Page, result.PageSize, result.Total);
     }
 
@@ -49,8 +30,7 @@ internal sealed class ArticleService(PostgresArticleRepository store)
     internal async Task<PageResponse<ArticleJobView>?> HistoryAsync(int page, int size, long? id, string? kind,
         string? status, CancellationToken ct)
     {
-        if (page < 1 || size is < 1 or > 100 || id is <= 0 || kind is not (null or "incremental" or "replay")
-            || status is not (null or "queued" or "paused" or "completed"))
+        if (!ArticleQueryRules.ValidHistory(page, size, id, kind, status))
         {
             return null;
         }
