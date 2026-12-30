@@ -3,11 +3,9 @@ using KSpider.Admin.Common.Scheduling;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
-using KSpider.Admin.Scheduler;
 using KSpider.Admin.Tasks;
 using KSpider.Admin.Tasks.Abstractions;
 using LinqToDB.Data;
-using Microsoft.Extensions.Options;
 
 namespace KSpider.Admin.Repository.Postgres;
 
@@ -18,28 +16,17 @@ namespace KSpider.Admin.Repository.Postgres;
 ///     SQL 中的状态集合从 <see cref="AdminTaskStatus" /> 枚举派生，与状态机共用同一事实源，
 ///     避免 WHERE 状态集合与状态机漂移（曾导致 running 任务无法重派/放弃，见 issue-tracker S）。
 /// </remarks>
-internal sealed partial class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory, IOptions<SchedulerOptions>? options = null,
-    INodeDirectory? nodes = null)
+internal sealed partial class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory, int maxInFlightPerNode,
+    INodeDirectory nodes)
     : PostgresRepositoryBase(connectionFactory), ITaskRepository
 {
-    private readonly TaskAssignmentLocks _locks = new((options?.Value ?? new SchedulerOptions()).MaxInFlightPerNode);
+    private readonly TaskAssignmentLocks _locks = new(maxInFlightPerNode);
 
     // 旧包使用固定兜底。格式损坏的历史 JSON 不能使整页 SQL 的类型转换失败。
     private const string Deadline = """
         create_time + make_interval(secs=>CASE WHEN task_detail->>'max_runtime_seconds' ~ '^[1-9][0-9]{0,5}$'
             THEN (task_detail->>'max_runtime_seconds')::int ELSE 86400 END)
         """;
-
-    // 状态集合由枚举派生：新增/调整状态时 SQL 与状态机自动保持一致，不再手写字面量。
-    private static readonly string NonTerminalStatuses = string.Join(",",
-        Enum.GetValues<AdminTaskStatus>()
-            .Where(status => !status.IsTerminal())
-            .Select(status => $"'{status.ToDbValue()}'"));
-
-    private static readonly string TerminalStatuses = string.Join(",",
-        Enum.GetValues<AdminTaskStatus>()
-            .Where(status => status.IsTerminal())
-            .Select(status => $"'{status.ToDbValue()}'"));
 
     /// <summary>先取得渠道排他行锁，再由下一条语句读取最新提交的任务与进度。锁等待前的快照不可用于建单。</summary>
     private static async Task CheckRoundAsync(DataConnection db, long channelId, SysTaskInsert insert, CancellationToken ct)
@@ -59,7 +46,7 @@ internal sealed partial class PostgresTaskRepository(IAdminDbConnectionFactory c
         // 短任务可能在竞争者获得锁前已经终结，非终态检查和到期判定缺一不可。
         var state = (await db.QueryToListAsync(r => (Active: r.GetBoolean(0), Now: GetDateTime(r, 1),
             Last: r.IsDBNull(2) ? (DateTime?)null : GetDateTime(r, 2)), $"""
-            SELECT EXISTS (SELECT 1 FROM sys_task WHERE status IN ({NonTerminalStatuses})
+            SELECT EXISTS (SELECT 1 FROM sys_task WHERE status IN ({TaskStatusSql.NonTerminal})
                     AND task_detail->>'channel_id'=@channel::text),
                 statement_timestamp(), (SELECT last_run_at FROM sys_channel_schedule WHERE channel_id=@channel)
             """, ct, Parameter("channel", channelId))).Single();
@@ -113,7 +100,7 @@ internal sealed partial class PostgresTaskRepository(IAdminDbConnectionFactory c
                 LastRunAt: r.IsDBNull(0) ? (DateTime?)null : GetDateTime(r, 0),
                 ActiveId: r.IsDBNull(1) ? (long?)null : r.GetInt64(1)), $"""
                 SELECT (SELECT last_run_at FROM sys_channel_schedule WHERE channel_id=@channel),
-                    (SELECT min(id) FROM sys_task WHERE status IN ({NonTerminalStatuses})
+                    (SELECT min(id) FROM sys_task WHERE status IN ({TaskStatusSql.NonTerminal})
                       AND task_detail->>'channel_id'=@channel::text)
                 """, ct, Parameter("channel", channelId))).Single();
         }, ct);
@@ -133,7 +120,7 @@ internal sealed partial class PostgresTaskRepository(IAdminDbConnectionFactory c
             WHERE id IN (
                 SELECT id
                 FROM sys_task
-                WHERE status IN ({TerminalStatuses})
+                WHERE status IN ({TaskStatusSql.Terminal})
                   AND update_time < @cutoff::timestamptz
                 ORDER BY update_time, id
                 LIMIT @limit::int

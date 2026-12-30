@@ -10,12 +10,6 @@ namespace KSpider.Admin.Repository.Postgres;
 /// <summary>既有任务的条件迁移。推送回执按令牌核对，重派与放弃还需锁后核对原始代次和进度。</summary>
 internal sealed partial class PostgresTaskRepository
 {
-    private static readonly string ManualRetryStatuses = string.Join(",",
-        Enum.GetValues<AdminTaskStatus>()
-            .Select(status => status.ToDbValue())
-            .Where(TaskStateMachine.CanRetryManually)
-            .Select(status => $"'{status}'"));
-
     /// <inheritdoc />
     public Task<bool> TryMarkPushedAsync(long id, string token, CancellationToken cancellationToken)
     {
@@ -70,7 +64,7 @@ internal sealed partial class PostgresTaskRepository
                     'cancelled_at', to_jsonb(now()),
                     'last_error', @reason::text)
             WHERE id=@id::bigint
-              AND status NOT IN ({TerminalStatuses})
+              AND status NOT IN ({TaskStatusSql.Terminal})
             """;
 
         return ExecuteAffectedAsync(
@@ -136,11 +130,11 @@ internal sealed partial class PostgresTaskRepository
         var listHost = execution?.Crawl?.Page(1).Host ??
             (execution?.SourceAdapter == "stats.zxfb.list" ? ChannelExecution.StatsHost : null);
         var eligible = manual ? $"""
-            status IN ({ManualRetryStatuses}) AND task_type='channel_round'
+            status IN ({TaskStatusSql.ManualRetry}) AND task_type='channel_round'
             AND task_detail->>'round_type'='list'
             AND EXISTS (SELECT 1 FROM channel c WHERE c.id=@channel AND c.status='active')
             """ : $"""
-            status IN ({NonTerminalStatuses})
+            status IN ({TaskStatusSql.NonTerminal})
             AND NOT EXISTS (SELECT 1 FROM channel c WHERE c.id=@channel AND c.status<>'active')
             """;
         var parameters = new List<DataParameter>(Observed(expected))
@@ -150,7 +144,7 @@ internal sealed partial class PostgresTaskRepository
         if (listHost is not null)
         {
             // 等待期间没有明确上报能力的节点不能接手历史回填。最终请求许可仍由 crawler 领取。
-            var target = execution?.WriteMode == "skip" && nodes?.TryGet(nodeId, out var node) == true && node.CanExecute(execution)
+            var target = execution?.WriteMode == "skip" && nodes.TryGet(nodeId, out var node) && node.CanExecute(execution)
                 ? node : null;
             eligible += "\n" + RetryDuringHostWait;
             parameters.Add(Parameter("listHost", listHost));
@@ -171,7 +165,7 @@ internal sealed partial class PostgresTaskRepository
                 AND task_detail->>'channel_id'=@channel::text
                 AND NOT EXISTS (
                     SELECT 1 FROM sys_task other WHERE other.id<>sys_task.id
-                      AND other.status IN ({NonTerminalStatuses})
+                      AND other.status IN ({TaskStatusSql.NonTerminal})
                       AND other.task_detail->>'channel_id'=@channel::text)
             """;
 
@@ -212,7 +206,7 @@ internal sealed partial class PostgresTaskRepository
                 extra = extra || jsonb_build_object(
                     'abandoned_at', to_jsonb(now()),
                     'last_error', @reason::text)
-            WHERE {SameAttempt} AND status IN ({NonTerminalStatuses})
+            WHERE {SameAttempt} AND status IN ({TaskStatusSql.NonTerminal})
               AND ({Deadline}<=clock_timestamp() OR NOT EXISTS (
                   SELECT 1 FROM channel c WHERE c.id=@channel AND c.status<>'active'
                     AND NOT (c.status='retired' AND @retired)))

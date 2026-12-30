@@ -19,9 +19,9 @@ internal sealed class TaskAssignmentLocks(int capacity)
     {
         await db.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended(@target::text,3737))", ct,
             new DataParameter("target", target));
-        var available = await db.ExecuteAsync<bool>("""
+        var available = await db.ExecuteAsync<bool>($"""
             SELECT count(*) < @capacity FROM sys_task
-            WHERE node_id=@target AND status IN ('pushing','pushed','running')
+            WHERE node_id=@target AND status IN ({TaskStatusSql.NodeSlots})
               AND (@replacing::bigint IS NULL OR id<>@replacing)
             """, ct, new DataParameter("target", target), new DataParameter("capacity", capacity),
             new DataParameter("replacing", replacing));

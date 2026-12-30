@@ -56,7 +56,7 @@ internal static class RedispatchPolicy
         }
 
         // 暂停保留原轮次。退役只能在已失败或确认无人持有时提前结束，单凭判死不能放弃。
-        var failed = status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed;
+        var failed = status.IsFailedAttempt();
         if (task.ChannelStatus == "paused")
         {
             return new Keep();

@@ -6,6 +6,24 @@ namespace KSpider.Admin.Tests;
 [TestClass]
 public sealed class TaskStateMachineTests
 {
+    /// <summary>枚举新增状态时必须明确三类归属。失败待重派保留渠道互斥，但不占节点容量。</summary>
+    [TestMethod]
+    public void EveryStatusHasExplicitOwnership()
+    {
+        foreach (var status in Enum.GetValues<AdminTaskStatus>())
+        {
+            var expected = status switch
+            {
+                AdminTaskStatus.Pushing or AdminTaskStatus.Pushed or AdminTaskStatus.Running => (true, false, false),
+                AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed => (false, true, false),
+                AdminTaskStatus.Success or AdminTaskStatus.Cancelled or AdminTaskStatus.Abandoned => (false, false, true),
+                _ => throw new AssertFailedException($"未核对状态 {status} 的归属"),
+            };
+            Assert.AreEqual(expected, (status.MayBeHeldByNode(), status.IsFailedAttempt(), status.IsTerminal()), status.ToString());
+            Assert.AreEqual(status.IsFailedAttempt(), TaskStateMachine.CanRetryManually(status.ToDbValue()));
+        }
+    }
+
     [TestMethod]
     public void AdminCanMarkPushedAndPushFailed()
     {

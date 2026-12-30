@@ -131,7 +131,9 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 运行保障响应增加可空的 `incremental`。未收到新版周期快照时为空，否则返回 freshPending、upgradePending、retryPending、oldestReadyAt、upgradeSince 和 lastSuccessAt。分项统计与时间规则见 [process.md](process.md)「周期与重放作业」。`Admin:Monitoring:ArticleBacklogHours` 默认 24，范围 1 至 87600。最老等待达到阈值时独立告警。日志按规则和对象识别同一故障，数量和描述变化只更新提示，故障消失才通知恢复。
 
-`Admin:Scheduler:MaxInFlightPerNode` 默认 4，范围 1 至 128。选点排除已报告满载的节点，最终持久化复核见 [distributed.md](distributed.md)「节点容量与周期快照」。
+`Admin:Scheduler:MaxInFlightPerNode` 默认 4，范围 1 至 128。[AdminServiceCollectionExtensions.cs](../../src/k-spider-admin/Hosting/AdminServiceCollectionExtensions.cs) 将验证后的容量传给任务仓储。选点根据同一配置排除已报告满载的节点，最终持久化复核见 [distributed.md](distributed.md)「节点容量与周期快照」。
+
+[TaskStatusSql.cs](../../src/k-spider-admin/Repository/Postgres/TaskStatusSql.cs) 从 [AdminTaskStatus.cs](../../src/k-spider-admin/Tasks/AdminTaskStatus.cs) 和 [TaskStateMachine.cs](../../src/k-spider-admin/Tasks/TaskStateMachine.cs) 生成仓储查询的状态列表。渠道占用和对账看非终态，节点容量看节点可能仍持有的代次。总览和巡检把已放弃的任务计入失败，人工重试不包含放弃。
 
 ### 配置维护
 

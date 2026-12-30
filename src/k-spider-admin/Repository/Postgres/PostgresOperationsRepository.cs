@@ -23,9 +23,9 @@ internal sealed partial class PostgresOperationsRepository(IAdminDbConnectionFac
     {
         // 非终态快照与对账使用相同的校验路径，损坏任务仍可按编号人工取消。
         var active = await db.QueryToListAsync(r => (Id: r.GetInt64(0), Detail: r.GetString(1), Extra: r.GetString(2),
-            Node: r.GetGuid(3), Type: r.GetString(4)), """
+            Node: r.GetGuid(3), Type: r.GetString(4)), $"""
             SELECT id,task_detail::text,extra::text,node_id,task_type FROM sys_task
-            WHERE status IN ('pushing','pushed','running','push_failed','run_failed') ORDER BY id
+            WHERE status IN ({TaskStatusSql.NonTerminal}) ORDER BY id
             """, ct);
         var invalid = active.Where(t => Tasks.TaskDetail.ReadForDispatch(t.Detail) is null ||
             Tasks.TaskDetail.ReadDispatchIdentity(t.Extra) is null || t.Node == Guid.Empty ||
@@ -105,8 +105,8 @@ internal sealed partial class PostgresOperationsRepository(IAdminDbConnectionFac
             ), rounds AS (
                 SELECT channel_id,max(create_time) AS attempted,
                     max(update_time) FILTER (WHERE status='success') AS last_success,
-                    count(*) FILTER (WHERE rn<=@threshold AND status IN ('run_failed','push_failed','abandoned'))=@threshold AS repeated,
-                    min(id) FILTER (WHERE status IN ('pushing','pushed','running','push_failed','run_failed')
+                    count(*) FILTER (WHERE rn<=@threshold AND status IN ({{TaskStatusSql.ReportedFailures}}))=@threshold AS repeated,
+                    min(id) FILTER (WHERE status IN ({{TaskStatusSql.NonTerminal}})
                         AND update_time<now()-make_interval(secs=>@inactive)) AS inactive,
                     max(id) FILTER (WHERE rn=1 AND status='abandoned') AS abandoned
                 FROM recent GROUP BY channel_id

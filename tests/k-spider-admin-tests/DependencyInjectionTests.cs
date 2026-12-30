@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace KSpider.Admin.Tests;
@@ -18,6 +19,22 @@ namespace KSpider.Admin.Tests;
 [TestClass]
 public sealed class DependencyInjectionTests
 {
+    /// <summary>直接解析仓储也必须经过容量校验，不能绕过组合根静默回退到默认值。</summary>
+    [TestMethod]
+    [DataRow(0)]
+    [DataRow(129)]
+    public async Task RepositoryRejectsInvalidCapacity(int capacity)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration["Database:ConnectionString"] = "Host=localhost;Database=test";
+        builder.Services.AddAdminServices(builder.Configuration);
+        builder.Services.Configure<SchedulerOptions>(o => o.MaxInFlightPerNode = capacity);
+        await using var app = builder.Build();
+        var error = Assert.ThrowsExactly<OptionsValidationException>(() => app.Services.GetRequiredService<ITaskRepository>());
+        Assert.AreEqual(typeof(SchedulerOptions), error.OptionsType);
+        StringAssert.Contains(error.Message, nameof(SchedulerOptions.MaxInFlightPerNode));
+    }
+
     [TestMethod]
     public async Task AdminServiceGraphResolves()
     {

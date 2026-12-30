@@ -290,7 +290,7 @@ public sealed class AdminTaskService(
 
         var channelId = await NotifyTerminalAsync(task);
         AdminLog.ReconciliationAbandoned(logger, taskId, channelId, reason);
-        if (current is AdminTaskStatus.Pushing or AdminTaskStatus.Pushed or AdminTaskStatus.Running)
+        if (current.MayBeHeldByNode())
         {
             await SendCancellationAsync(task);
         }

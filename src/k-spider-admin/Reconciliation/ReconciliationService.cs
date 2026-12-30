@@ -228,7 +228,8 @@ public sealed class ReconciliationService(
     private async Task<Dictionary<long, ProbeResult?>> ProbePageAsync(
         IReadOnlyList<SysTaskRecord> page, CancellationToken ct)
     {
-        var pending = page.Where(t => t.Status is "pushing" or "pushed" or "running").ToArray();
+        var pending = page.Where(t => AdminTaskStatusExtensions.TryParse(t.Status, out var status)
+            && status.MayBeHeldByNode()).ToArray();
         var results = new Dictionary<long, ProbeResult?>();
         var parallel = new ParallelOptions { MaxDegreeOfParallelism = 8, CancellationToken = ct };
         var delay = TimeSpan.FromSeconds(Math.Max(1, _options.ProbeWindowSeconds / _options.ProbeAttempts));

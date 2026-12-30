@@ -13,7 +13,7 @@ namespace KSpider.Admin.Repository.Postgres;
 internal sealed class PostgresOverviewRepository(IAdminDbConnectionFactory connectionFactory)
     : PostgresRepositoryBase(connectionFactory), IOverviewRepository
 {
-    private const string RecentFailuresSql = """
+    private static readonly string RecentFailuresSql = $"""
         SELECT id,
                task_detail->>'channel_id' AS channel_id,
                node_id,
@@ -22,7 +22,7 @@ internal sealed class PostgresOverviewRepository(IAdminDbConnectionFactory conne
                left(extra->>'last_error', 500) AS last_error,
                update_time
         FROM sys_task
-        WHERE status IN ('push_failed','run_failed','abandoned')
+        WHERE status IN ({TaskStatusSql.ReportedFailures})
         ORDER BY update_time DESC, id DESC
         LIMIT 10
         """;

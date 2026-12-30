@@ -43,7 +43,7 @@ internal sealed partial class PostgresTaskRepository
     /// <inheritdoc />
     public Task<IReadOnlyList<SysTaskRecord>> FindNonTerminalAsync(CancellationToken cancellationToken)
     {
-        var sql = $"SELECT {TaskColumns} FROM sys_task WHERE status IN ({NonTerminalStatuses}) ORDER BY id";
+        var sql = $"SELECT {TaskColumns} FROM sys_task WHERE status IN ({TaskStatusSql.NonTerminal}) ORDER BY id";
         return ExecuteAsync(
             async db => (IReadOnlyList<SysTaskRecord>)await db.QueryToListAsync(
                 ReadTask,
@@ -60,7 +60,7 @@ internal sealed partial class PostgresTaskRepository
         var sql = $"""
             SELECT {ReconciliationColumns}
             FROM sys_task
-            WHERE status IN ({NonTerminalStatuses})
+            WHERE status IN ({TaskStatusSql.NonTerminal})
               AND node_id=@nodeId::uuid
             ORDER BY id
             """;
@@ -84,7 +84,7 @@ internal sealed partial class PostgresTaskRepository
         var sql = $"""
             SELECT {ReconciliationColumns}
             FROM sys_task
-            WHERE status IN ({NonTerminalStatuses})
+            WHERE status IN ({TaskStatusSql.NonTerminal})
               AND (update_time < @before::timestamptz OR
                 {Deadline} <= @observedAt::timestamptz)
               AND (@updated::timestamptz IS NULL OR (update_time, id) > (@updated::timestamptz, @lastId::bigint))

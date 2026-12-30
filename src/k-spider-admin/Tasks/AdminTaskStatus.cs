@@ -96,6 +96,14 @@ public static class AdminTaskStatusExtensions
         }
     }
 
+    /// <summary>当前代次可能仍由节点持有，须预留槽位并在对账时探测。失败待重派期间只保留渠道互斥。</summary>
+    internal static bool MayBeHeldByNode(this AdminTaskStatus status) =>
+        status is AdminTaskStatus.Pushing or AdminTaskStatus.Pushed or AdminTaskStatus.Running;
+
+    /// <summary>本次派发或执行已明确失败。放弃是整轮的最终决定，不能据此再次重派。</summary>
+    internal static bool IsFailedAttempt(this AdminTaskStatus status) =>
+        status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed;
+
     /// <summary>
     ///     是否为终态；终态不再参与调度、对账与重派。
     /// </summary>
