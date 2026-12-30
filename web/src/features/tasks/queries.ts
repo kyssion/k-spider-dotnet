@@ -6,6 +6,7 @@ import {
   retryTask,
   type TaskListFilters,
 } from '../../api/endpoints/tasks'
+import { isConflict } from '../../api/errors'
 import { invalidateQueries, queryKeys } from '../../lib/query-keys'
 
 /** 任务按完整范围查询。换节点和翻页时不保留旧行，避免误点其他节点的取消或重派。 */
@@ -24,7 +25,7 @@ export function useTask(id: number | null) {
   })
 }
 
-/** 两个确认按钮互斥，同一抽屉只跟踪一笔写入。重试失败也可能已换代，取消则仅在成功后刷新。 */
+/** 重新派发失败也可能已换代。取消成功或冲突时等待重读完成，始终不重发写请求。 */
 export function useTaskMutation() {
   const client = useQueryClient()
   return useMutation({
@@ -32,7 +33,7 @@ export function useTaskMutation() {
       retry ? retryTask(id) : cancelTask(id, '人工取消'),
     retry: false,
     onSettled: (_, error, { retry }) => {
-      if (error && !retry) return
+      if (error && !retry && !isConflict(error)) return
       return invalidateQueries(
         client,
         queryKeys.tasks.all,

@@ -12,7 +12,7 @@ import { Icon } from '../../components/ui/Icon'
 import { diagnosisPath, nodeTasksPath, taskChannel } from '../../lib/diagnostics'
 import { formatJson } from '../../lib/format'
 import { useTask } from './queries'
-import { canRetry, failureInfo, TERMINAL, useTaskActions } from './taskActions'
+import { canRetry, failureInfo, useTaskActions } from './taskActions'
 import { TaskHostReview } from './TaskHostReview'
 
 /** 当前页可用时直接复用，列表加载失败或筛选无效时仍可通过任务编号打开详情。 */
@@ -40,11 +40,12 @@ function retryScope(task: TaskView): string {
 /** 按查询范围和任务编号隔离操作状态，同范围刷新时保留确认步骤。 */
 export function TaskDrawer({ id, row, waiting, initialRetry, onClose }: Props) {
   const detail = useTask(row || waiting ? null : id)
-  const activeTask = row ?? (detail.isError ? null : detail.data)
+  // 冲突重读可能使任务移出当前筛选。详情刷新期间不把失效缓存当作新的操作依据。
+  const activeTask = row ?? (detail.isError || detail.isFetching ? null : detail.data)
   const channelId =
     activeTask?.taskType === 'channel_round' ? taskChannel(activeTask.taskDetailJson) : undefined
   const failure = activeTask && failureInfo(activeTask.extraJson)
-  const { busy, retryMode, message, requestRetry, confirm } = useTaskActions(
+  const { busy, retryMode, canCancel, message, requestRetry, confirm } = useTaskActions(
     activeTask,
     initialRetry,
     onClose,
@@ -85,7 +86,7 @@ export function TaskDrawer({ id, row, waiting, initialRetry, onClose }: Props) {
                 重新执行
               </Button>
             ))}
-          {activeTask && !retryMode && !TERMINAL.has(activeTask.status) && (
+          {canCancel && (
             <Button variant="danger" loading={busy} onClick={confirm}>
               确认取消
             </Button>

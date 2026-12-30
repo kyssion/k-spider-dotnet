@@ -32,7 +32,7 @@
 
 ## 验收结论
 
-2026-12-30，并发重派与取消的通知归属、任务筛选回退后的确认范围见 [issue-tracker.md](../00-overview/issue-tracker.md) #97、#99。
+2026-12-30，并发重派与取消的通知归属、任务筛选回退和取消冲突后的确认范围见 [issue-tracker.md](../00-overview/issue-tracker.md) #97、#99、#100。
 
 2026-12-30 任务主键、错配详情及写入目标检查见 [issue-tracker.md](../00-overview/issue-tracker.md) #89。
 

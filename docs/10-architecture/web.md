@@ -160,7 +160,7 @@ app → pages → features → components
 - Query key 统一由 `web/src/lib/query-keys.ts` 生成，避免字符串散落。
 - [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 维护 URL、筛选、分页与配置窗口。[CategoryPanel.tsx](../../web/src/features/channels/CategoryPanel.tsx) 负责分类树和窄屏收起后的键盘焦点。[queries.ts](../../web/src/features/channels/queries.ts) 仅在分类、状态和页大小不变时保留旧页。[ChannelTable.tsx](../../web/src/features/channels/ChannelTable.tsx) 在占位期间禁用行写操作，切换查询范围时清除暂停确认和恢复错误。配置窗口同样绑定打开时的范围，独立于列表加载状态，冲突后重读失败仍保留草稿。
 - [ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 按渠道主键隔离暂停、恢复和建单状态。[TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 的行选择只在打开时的查询范围内有效。地址变化时清除行选择，按新地址的任务参数定位。抽屉切换范围或编号就重新建立确认状态，同范围、同编号的数据更新沿用原操作意图。
-- 写操作成功只失效相关列表/详情；不做写操作乐观更新；`409` 重新拉取并提示状态已变化。
+- 写操作等待相关查询刷新，不做乐观更新。[PauseChannelDialog.tsx](../../web/src/features/channels/PauseChannelDialog.tsx) 和 [taskActions.ts](../../web/src/features/tasks/taskActions.ts) 遇到 `409` 保留冲突提示并撤下原确认。重读成功后按最新状态重新发起操作。恢复渠道同样在冲突后重读。读取失败时不沿用旧数据写入，重试只发查询。
 - [query-client.ts](../../web/src/app/query-client.ts) 默认对网络异常和 5xx 最多重试两次。状态小于 500 的 `ApiError` 和写请求默认不重试，具体查询可单独关闭重试。
 - 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
 - [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 的渠道筛选只经过查询字符串，保留原文供服务端按长整数解析。先转成 JS 数字可能查询另一个渠道，静默丢弃非法条件又会扩大查询范围。
@@ -254,6 +254,8 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-30 M27.3 用 `pnpm --dir web run check:bundle --routes` 复测十条路由，六条入口路由 JS gzip 为 123872 字节，另四条为 139698 字节。全包 JS 原始大小为 444728 字节，gzip 余量 302 字节，CSS gzip 仍为 7809 字节。
 
 2026-12-30 M27.2 对照 `a130940`，六条入口路由 JS gzip 从 123725 增至 123729 字节，另外四条从 139552 增至 139555 字节。全包 JS 原始大小 444537 字节，gzip 余量 445 字节，CSS gzip 保持 7809 字节。
 

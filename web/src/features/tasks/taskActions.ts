@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { isApiError } from '../../api/errors'
+import { isApiError, isConflict } from '../../api/errors'
 import type { TaskView } from '../../api/types'
 import { useTaskMutation } from './queries'
 
@@ -36,6 +36,8 @@ export function useTaskActions(
   const mutation = useTaskMutation()
   const [retryMode, setRetryMode] = useState(initialRetry)
   const { isPending: busy, error } = mutation
+  // 冲突后即使任务仍在运行也可能已换代。取消须重新打开抽屉，失败行仍可单独发起重试确认。
+  const canCancel = task && !retryMode && !TERMINAL.has(task.status) && !isConflict(error)
 
   /** 切换到重试确认时清除上次取消失败的提示。 */
   function requestRetry() {
@@ -45,7 +47,7 @@ export function useTaskActions(
 
   /** 提交前用最新任务复核。只有当前抽屉还在时，成功回执才能关闭它。 */
   function confirm() {
-    if (!task || busy || (retryMode ? !canRetry(task) : TERMINAL.has(task.status))) return
+    if (!task || busy || (retryMode ? !canRetry(task) : !canCancel)) return
     mutation.mutate(
       { id: task.id, retry: retryMode },
       {
@@ -59,5 +61,5 @@ export function useTaskActions(
     (retryMode && !isApiError(error)
       ? '未能确认派发结果，请先刷新任务状态'
       : (error.message ?? '取消失败'))
-  return { busy, retryMode, message, requestRetry, confirm }
+  return { busy, retryMode, canCancel, message, requestRetry, confirm }
 }

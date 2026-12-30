@@ -11,7 +11,7 @@ import {
   resumeChannel,
   type ChannelListFilters,
 } from '../../api/endpoints/channels'
-import { isApiError } from '../../api/errors'
+import { isApiError, isConflict } from '../../api/errors'
 import { invalidateQueries, queryKeys } from '../../lib/query-keys'
 
 /** 只在同一范围翻页时保留旧行，防止新分类或状态下仍能操作上次筛选的渠道。 */
@@ -49,13 +49,16 @@ export function useChannelCategories() {
   })
 }
 
-/** 暂停和恢复共用失效范围，等列表与详情都刷新后再结束操作。 */
+/** 暂停和恢复共用失效范围。冲突后以最新状态决定入口，原确认不能沿用。 */
 function useChannelCommand(command: (id: number) => Promise<void>) {
   const client = useQueryClient()
   return useMutation({
     // TanStack Query 还提供第二个上下文参数，端点只接收渠道编号。
     mutationFn: (id: number) => command(id),
-    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.channels.all }),
+    onSettled: (_, error) => {
+      if (!error || isConflict(error))
+        return client.invalidateQueries({ queryKey: queryKeys.channels.all })
+    },
   })
 }
 

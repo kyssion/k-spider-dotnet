@@ -1,3 +1,4 @@
+import { isConflict } from '../../api/errors'
 import type { ChannelView } from '../../api/types'
 import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
@@ -13,6 +14,8 @@ interface PauseChannelDialogProps {
 /** 列表与详情共用确认边界；写入及重新查询期间不允许重复提交。 */
 export function PauseChannelDialog({ channel, onClose }: PauseChannelDialogProps) {
   const pause = usePauseChannel()
+  // 保留原渠道名和冲突原因供核对，不在旧窗口里对刷新后的渠道再次提交。
+  const conflict = isConflict(pause.error)
 
   return (
     <Dialog
@@ -23,15 +26,17 @@ export function PauseChannelDialog({ channel, onClose }: PauseChannelDialogProps
       footer={
         <>
           <Button variant="outline" disabled={pause.isPending} onClick={onClose}>
-            取消
+            {conflict ? '关闭' : '取消'}
           </Button>
-          <Button
-            variant="danger"
-            loading={pause.isPending}
-            onClick={() => pause.mutate(channel.id, { onSuccess: onClose })}
-          >
-            确认暂停
-          </Button>
+          {!conflict && (
+            <Button
+              variant="danger"
+              loading={pause.isPending}
+              onClick={() => pause.mutate(channel.id, { onSuccess: onClose })}
+            >
+              确认暂停
+            </Button>
+          )}
         </>
       }
     >

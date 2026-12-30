@@ -54,7 +54,7 @@
 
 ## 验收结论
 
-2026-12-30，详情页按渠道编号核对暂停确认的归属，回退期间的请求对照见 [issue-tracker.md](../00-overview/issue-tracker.md) #98。
+2026-12-30，详情页按渠道编号核对暂停确认的归属，回退和启停冲突后的请求对照见 [issue-tracker.md](../00-overview/issue-tracker.md) #98、#100。
 
 2026-12-30，列表切换与历史任务回归见 [issue-tracker.md](../00-overview/issue-tracker.md) #94、#95。[configuration-reading.spec.ts](../../web/tests/configuration-reading.spec.ts) 核对编辑冲突后列表重读也失败时仍可查看草稿，取消后可重试加载。
 
