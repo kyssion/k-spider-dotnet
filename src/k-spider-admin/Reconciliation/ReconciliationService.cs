@@ -81,7 +81,7 @@ public sealed class ReconciliationService(
             staleTasks = await tasks.FindStaleAsync(_cutoffUtc, _options.ScanBatchSize, cancellationToken, observedAt: now);
         }
         // 先终结已到期的任务，不能让同页其他节点的探测超时延长其占用时间。
-        var expired = staleTasks.Where(t => Expired(t, now)).ToArray();
+        var expired = staleTasks.Where(t => RedispatchPolicy.Expired(t, now)).ToArray();
         foreach (var task in expired)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -108,7 +108,9 @@ public sealed class ReconciliationService(
                     {
                         AdminLog.ProbeFailed(logger, task.Id, task.NodeId);
                     }
-                    await RedispatchOrAbandonAsync(task, "任务超时或节点不可达", cancellationToken, cooled: true, notHeld: result?.NotHeld == true);
+                    var trigger = result?.NotHeld == true
+                        ? ReconciliationTrigger.ConfirmedNotHeld : ReconciliationTrigger.Inactive;
+                    await ReconcileTaskAsync(task, trigger, cancellationToken);
                 }
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested
@@ -141,99 +143,42 @@ public sealed class ReconciliationService(
             {
                 return;
             }
-            if (Expired(task, now))
+            if (RedispatchPolicy.Expired(task, now))
             {
                 await adminTasks.TryAbandonAsync(task, "超过整轮运行时限", cancellationToken);
                 continue;
             }
-            await RedispatchOrAbandonAsync(task, "节点判死", cancellationToken);
+            await ReconcileTaskAsync(task, ReconciliationTrigger.NodeOffline, cancellationToken);
         }
     }
 
-    private static bool Expired(SysTaskRecord task, DateTime now) =>
-        task.TaskType == TaskTypes.ChannelRound && task.NodeId != Guid.Empty &&
-        TaskDetail.ReadDispatchIdentity(task.ExtraJson) is not null && TaskDetail.VerifiedLimit(task.TaskDetailJson) is int seconds &&
-        (now - task.CreateTime).TotalSeconds >= seconds;
-
-    private async Task RedispatchOrAbandonAsync(
-        SysTaskRecord task,
-        string reason,
-        CancellationToken cancellationToken,
-        bool cooled = false, bool notHeld = false)
+    /// <summary>两个扫描入口共用处置规则。只有重派计划才会尝试获取互斥和轮换代次。</summary>
+    private async Task ReconcileTaskAsync(SysTaskRecord task, ReconciliationTrigger trigger, CancellationToken ct)
     {
-        if (!AdminTaskStatusExtensions.TryParse(task.Status, out var status) || status.IsTerminal())
+        switch (RedispatchPolicy.Evaluate(task, trigger, _options.MaxFailCount, nodeDirectory, nodeSelector))
         {
-            return;
-        }
-
-        var detail = TaskDetail.ReadForDispatch(task.TaskDetailJson);
-        if (detail is null || detail.RoundType != RoundTypes.List || task.TaskType != TaskTypes.ChannelRound)
-        {
-            AdminLog.ReconciliationInvalidField(logger, task.Id, "task_detail");
-            return;
-        }
-
-        // 缺少代次时不能证明重派和终结针对同一次执行，保留现场交给人工核对。
-        var extra = TaskDetail.ReadDispatchIdentity(task.ExtraJson);
-        if (extra is null || task.NodeId == Guid.Empty)
-        {
-            AdminLog.ReconciliationInvalidField(logger, task.Id, "extra");
-            return;
-        }
-
-        // 到期在探测前处理。暂停不消耗次数，也不能因没有接手节点或已达上限而提前放弃。
-        if (task.ChannelStatus == "paused")
-        {
-            return;
-        }
-        if (task.ChannelStatus == "retired")
-        {
-            // 判死和探测无应答都不足以证明原执行已结束，仍持有或归属未知时等原时限。
-            if (notHeld || status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed)
-            {
-                await adminTasks.TryAbandonAsync(task, "渠道已退役，任务已失败或确认无人持有", cancellationToken);
-            }
-            return;
-        }
-
-        if (extra.FailCount >= _options.MaxFailCount)
-        {
-            await adminTasks.TryAbandonAsync(task, reason, cancellationToken);
-            return;
-        }
-
-        // 探测失败/节点判死后不再回派同一节点；没有其他节点时留待下一轮或人工处理。
-        var candidates = nodeDirectory.GetOnlineNodes(NodeTypes.Crawler)
-            .Where(node => node.NodeId != task.NodeId)
-            .ToList();
-        var selected = nodeSelector.Select(candidates, detail.Execution);
-        // 只有明确失败才说明上一轮已经结束。探测超时和判死均不能作为原节点重跑的依据。
-        NodeSnapshot? fallback = null;
-        if (cooled && status is AdminTaskStatus.PushFailed or AdminTaskStatus.RunFailed
-            && nodeDirectory.TryGet(task.NodeId, out var previous) && previous.NodeType == NodeTypes.Crawler)
-        {
-            var original = nodeSelector.Select([previous], detail.Execution);
-            if (selected is null)
-            {
-                selected = original;
-            }
-            else if (status == AdminTaskStatus.RunFailed && detail.Execution?.WriteMode == "skip")
-            {
-                fallback = original;
-            }
-        }
-        if (selected is null)
-        {
-            // 满载属于暂时没有名额，不能当成永久没有兼容节点。
-            if (notHeld && !candidates.Any(n => n.CanExecute(detail.Execution)))
-            {
-                await adminTasks.TryAbandonAsync(task, "节点连续确认未持有且无其他兼容节点", cancellationToken);
+            case RedispatchPolicy.Keep:
                 return;
-            }
-            AdminLog.ReconciliationNoNode(logger, task.Id, detail.ChannelId, reason);
-            return;
+            case RedispatchPolicy.Invalid invalid:
+                AdminLog.ReconciliationInvalidField(logger, task.Id, invalid.Field);
+                return;
+            case RedispatchPolicy.Abandon abandon:
+                await adminTasks.TryAbandonAsync(task, abandon.Reason, ct);
+                return;
+            case RedispatchPolicy.NoNode unavailable:
+                AdminLog.ReconciliationNoNode(logger, task.Id, unavailable.ChannelId, RedispatchPolicy.Reason(trigger));
+                return;
+            case RedispatchPolicy.Retry plan:
+                await RedispatchAsync(task, plan, RedispatchPolicy.Reason(trigger), ct);
+                return;
         }
+    }
 
+    /// <summary>先核对同渠道占用，再尝试条件更新。未取得新令牌时不能发送任务或覆盖原节点进度。</summary>
+    private async Task RedispatchAsync(SysTaskRecord task, RedispatchPolicy.Retry plan, string reason,
+        CancellationToken cancellationToken)
+    {
+        var detail = plan.Detail;
         // 先清理可能滞留的旧占用。冲突时在改变代次之前退出，尚未恢复的占用仍由仓储锁后复核。
         if (roundGuard.TryGetActiveTaskId(detail.ChannelId, out var holder) && holder != task.Id &&
             await roundGuard.IsStillRunningAsync(detail.ChannelId, tasks, cancellationToken))
@@ -242,8 +187,8 @@ public sealed class ReconciliationService(
             return;
         }
 
-        var (target, result) = await nodeSelector.AssignRetryAsync(task, detail.Execution, selected, candidates,
-            id => adminTasks.TryRedispatchAsync(task, id, _options.MaxFailCount, cancellationToken), fallback);
+        var (target, result) = await nodeSelector.AssignRetryAsync(task, detail.Execution, plan.Selected, plan.Candidates,
+            id => adminTasks.TryRedispatchAsync(task, id, _options.MaxFailCount, cancellationToken), plan.Fallback);
 
         if (result.Outcome == TaskTransitionOutcome.FailLimitReached)
         {

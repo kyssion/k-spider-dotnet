@@ -269,6 +269,73 @@ public sealed class ReconciliationServiceTests
         Assert.AreEqual(retried ? 1 : 0, harness.Dispatcher.Dispatches.Count);
     }
 
+    /// <summary>原节点即使更空闲也不抢占首选。仅已冷却的运行失败且可跳过存量时，保留它作为最后的回填机会。</summary>
+    [TestMethod]
+    [DataRow("run_failed", "skip", true)]
+    [DataRow("run_failed", "overwrite", false)]
+    [DataRow("run_failed", "append", false)]
+    [DataRow("push_failed", "skip", false)]
+    [DataRow("running", "skip", false)]
+    public void FallbackRequiresConfirmedFailureAndBackfill(string status, string mode, bool fallback)
+    {
+        const int version = ChannelExecution.CurrentVersion;
+        var execution = new ChannelExecution(version, "stats.zxfb.list", "stats.zxfb.detail", mode, null);
+        var next = new NodeSnapshot(AliveNodeId, NodeTypes.Crawler, 1, DateTimeOffset.UtcNow,
+            new HashSet<string> { execution.SourceAdapter, execution.DetailAdapter }, version,
+            new HashSet<string> { ChannelExecution.StatsHost });
+        var h = NewHarness(false, next);
+        h.Directory.Add(next with { NodeId = DeadNodeId, RunningTasks = 0 });
+        h.Seed(status, 1, execution);
+        var task = h.Repository.Tasks.Single();
+        var plan = RedispatchPolicy.Evaluate(task, ReconciliationTrigger.Inactive, 3, h.Directory, new NodeSelector())
+            as RedispatchPolicy.Retry;
+        Assert.IsNotNull(plan);
+        Assert.AreEqual(AliveNodeId, plan.Selected.NodeId);
+        Assert.AreEqual(AliveNodeId, plan.Candidates.Single().NodeId);
+        Assert.AreEqual(fallback ? DeadNodeId : (Guid?)null, plan.Fallback?.NodeId);
+    }
+
+    /// <summary>暂停和退役的处置优先于失败上限。节点离线无法证明退役渠道的执行已经结束。</summary>
+    [TestMethod]
+    [DataRow("paused", "run_failed", 3, "run_failed")]
+    [DataRow("paused", "push_failed", 0, "push_failed")]
+    [DataRow("retired", "running", 3, "running")]
+    [DataRow("retired", "push_failed", 0, "abandoned")]
+    [DataRow("retired", "run_failed", 0, "abandoned")]
+    public async Task ChannelStateTakesPrecedenceOnNodeLoss(string channel, string status, int failures, string expected)
+    {
+        var h = NewHarness(false);
+        h.Seed(status, failures);
+        var original = h.Repository.Tasks.Single() with { ChannelStatus = channel };
+        h.Repository.Seed(original);
+        h.Guard.TryAcquire(7, original.Id);
+        await h.Service.RequeueNodeTasksAsync(DeadNodeId, default);
+        var result = h.Repository.Tasks.Single();
+        Assert.AreEqual(expected, result.Status);
+        Assert.AreEqual(original.ExtraJson, result.ExtraJson);
+        Assert.AreEqual(expected != "abandoned", h.Guard.IsHeld(7));
+        Assert.IsEmpty(h.Dispatcher.Dispatches);
+        Assert.IsEmpty(h.Dispatcher.Cancels);
+    }
+
+    /// <summary>只要还有兼容节点，暂时满载不能把连续否认变为放弃，也不能占用新的重试次数。</summary>
+    [TestMethod]
+    public async Task ConfirmedDenialWaitsForCompatibleCapacity()
+    {
+        var probe = new DenialProbe { Second = () => new ProbeResult(false, true) };
+        var h = NewHarness(false, new NodeSnapshot(AliveNodeId, NodeTypes.Crawler, SchedulerOptions.DefaultCapacity,
+            DateTimeOffset.UtcNow), probe);
+        h.Seed("running", 1);
+        var original = h.Repository.Tasks.Single();
+        h.Guard.TryAcquire(7, original.Id);
+        await h.Service.ReconcileStaleTasksAsync(default);
+        Assert.AreEqual(2, probe.Calls);
+        Assert.AreEqual(original, h.Repository.Tasks.Single());
+        Assert.IsTrue(h.Guard.IsHeld(7));
+        Assert.IsEmpty(h.Dispatcher.Dispatches);
+        Assert.IsEmpty(h.Dispatcher.Cancels);
+    }
+
     /// <summary>用闸门证明并发上界，整页慢探测之间只等待一次窗口，取消时释放全部等待者。</summary>
     [TestMethod]
     public async Task BoundedProbePageDoesNotStarveNextPage()

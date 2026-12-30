@@ -3,10 +3,10 @@ using LinqToDB.Data;
 
 namespace KSpider.Crawler.Repository;
 
-internal sealed partial class RoundRepository
+internal sealed partial class RoundRepository : IHostPermits
 {
     /// <summary>按数据库时间抢占单次许可。并发请求等待当前持有者公布响应，冷却中的重试不更新期限。</summary>
-    internal async Task<Guid> AcquireHostAsync(string host, CancellationToken ct)
+    public async Task<Guid> AcquireHostAsync(string host, CancellationToken ct)
     {
         const string claim = """
             INSERT INTO sys_host_cooldown AS h(host,lease_token,lease_until)
@@ -25,6 +25,7 @@ internal sealed partial class RoundRepository
             var acquired = await ExecuteAsync(async db =>
             {
                 await using var transaction = await db.BeginTransactionAsync(ct);
+                int changed;
                 try
                 {
                     // 设置仅对本次抢占生效，保留部署方更短的锁等待上限。
@@ -32,10 +33,8 @@ internal sealed partial class RoundRepository
                         SELECT set_config(name,least(nullif(setting::int,0),400)::text,true)
                         FROM pg_settings WHERE name='lock_timeout'
                         """, ct);
-                    var changed = await db.ExecuteAsync(claim, ct,
+                    changed = await db.ExecuteAsync(claim, ct,
                         new DataParameter("host", host), new DataParameter("token", token));
-                    await transaction.CommitAsync(ct);
-                    return changed;
                 }
                 catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.LockNotAvailable)
                 {
@@ -47,6 +46,9 @@ internal sealed partial class RoundRepository
                     await transaction.RollbackAsync(CancellationToken.None);
                     throw;
                 }
+                // 提交阶段的异常不能当成普通锁竞争，否则会在许可归属不明时继续抢占。
+                await transaction.CommitAsync(ct);
+                return changed;
             }, ct);
             if (acquired == 1)
             {
@@ -87,7 +89,7 @@ internal sealed partial class RoundRepository
     }
 
     /// <summary>释放和发布冷却原子完成。收到限流后即便任务已取消，也要向其他节点传递等待期限。</summary>
-    internal async Task ReleaseHostAsync(string host, Guid token, string? error, TimeSpan? delay, DateTimeOffset? date)
+    public async Task ReleaseHostAsync(string host, Guid token, string? error, TimeSpan? delay, DateTimeOffset? date)
     {
         // 独立于轮次取消做有界补记。每次用新连接重试原令牌，绝不重新发送 HTTP。
         for (var attempt = 0; ; attempt++)

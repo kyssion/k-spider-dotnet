@@ -1,4 +1,13 @@
-import { apiRequest, buildQuery } from '../client'
+import {
+  apiCommand,
+  apiDetail,
+  apiReceipt,
+  apiRequest,
+  apiPage,
+  apiRows,
+  buildQuery,
+  targetId,
+} from '../client'
 import type { ChannelCategoryView, ChannelView, PageResponse } from '../types'
 
 /** 渠道列表筛选；页码从 1 开始，pageSize 由后端钳制。 */
@@ -15,13 +24,9 @@ export interface ChannelListFilters {
  * @returns 渠道分页结果。
  */
 export function listChannels(filters: ChannelListFilters): Promise<PageResponse<ChannelView>> {
-  const query = buildQuery({
-    page: filters.page,
-    pageSize: filters.pageSize,
-    categoryId: filters.categoryId,
-    status: filters.status,
-  })
-  return apiRequest<PageResponse<ChannelView>>(`/api/channels${query}`)
+  const { page, pageSize, categoryId, status } = filters
+  const query = buildQuery({ page, pageSize, categoryId, status })
+  return apiPage<ChannelView>(`/api/channels${query}`)
 }
 
 /**
@@ -30,7 +35,7 @@ export function listChannels(filters: ChannelListFilters): Promise<PageResponse<
  * @returns 渠道详情。
  */
 export function getChannel(id: number): Promise<ChannelView> {
-  return apiRequest<ChannelView>(`/api/channels/${id}`)
+  return apiDetail<ChannelView>('/api/channels', id)
 }
 
 /**
@@ -38,7 +43,7 @@ export function getChannel(id: number): Promise<ChannelView> {
  * @returns 分类树节点列表。
  */
 export function listChannelCategories(): Promise<ChannelCategoryView[]> {
-  return apiRequest<ChannelCategoryView[]>('/api/channel-categories')
+  return apiRows<ChannelCategoryView>('/api/channel-categories')
 }
 
 /**
@@ -46,8 +51,8 @@ export function listChannelCategories(): Promise<ChannelCategoryView[]> {
  * @param id 渠道主键。
  * @returns 暂停成功时无响应体。
  */
-export function pauseChannel(id: number): Promise<void> {
-  return apiRequest<void>(`/api/channels/${id}/pause`, { method: 'POST' })
+export async function pauseChannel(id: number): Promise<void> {
+  return apiCommand(`/api/channels/${targetId(id)}/pause`)
 }
 
 /**
@@ -55,8 +60,8 @@ export function pauseChannel(id: number): Promise<void> {
  * @param id 渠道主键。
  * @returns 恢复成功时无响应体。
  */
-export function resumeChannel(id: number): Promise<void> {
-  return apiRequest<void>(`/api/channels/${id}/resume`, { method: 'POST' })
+export async function resumeChannel(id: number): Promise<void> {
+  return apiCommand(`/api/channels/${targetId(id)}/resume`)
 }
 
 /** 目录来自 crawler_adapter，保留编码用于历史渠道回显。 */
@@ -90,11 +95,18 @@ export type ConfigurationWrite =
  * @param change 资源、目标主键及完整输入。
  * @returns 新增时返回主键，更新或删除无内容。
  */
-export function writeConfiguration(change: ConfigurationWrite) {
+export async function writeConfiguration(
+  change: ConfigurationWrite,
+): Promise<{ id: number } | void> {
   const { resource, id, input } = change
-  const path = '/api/' + resource + (id === undefined ? '' : '/' + id)
-  return apiRequest<{ id: number } | void>(path, {
-    method: 'remove' in change && change.remove ? 'DELETE' : id === undefined ? 'POST' : 'PUT',
+  const path = '/api/' + resource
+  // 编辑时分类关联也可能来自旧缓存。根分类允许显式空父级。
+  if (change.resource === 'channels' && input) targetId(change.input.categoryId)
+  if (change.resource === 'channel-categories' && input && change.input.parentId !== null)
+    targetId(change.input.parentId)
+  if (id === undefined && input) return apiReceipt(path, 201, 'id', input)
+  return apiCommand(path + '/' + targetId(id), {
+    method: 'remove' in change && change.remove ? 'DELETE' : 'PUT',
     body: JSON.stringify(input),
   })
 }
@@ -130,6 +142,6 @@ export function getAdapterCatalog() {
  * @param id 启用的渠道编号。
  * @returns 新任务编号。
  */
-export function runChannel(id: number) {
-  return apiRequest<{ taskId: number }>('/api/channels/' + id + '/run', { method: 'POST' })
+export async function runChannel(id: number) {
+  return apiReceipt('/api/channels/' + targetId(id) + '/run', 202, 'taskId')
 }

@@ -81,3 +81,19 @@ test('目录接口失败允许重试，空清单给出登记指引', async ({ pa
   await expect(page.getByText('尚未登记适配器')).toBeVisible()
   await expect(page.getByText(/--list-adapters/)).toBeVisible()
 })
+
+test('目录仅按完整的十进制页码翻页，非法后缀不能跳过首页', async ({ page }) => {
+  const items = Array.from({ length: 21 }, (_, i) => ({
+    ...article,
+    code: 'article-' + i,
+    name: '正文模板 ' + i,
+  }))
+  await page.route('**/api/crawler-adapters/catalog', (route) =>
+    route.fulfill({ json: { onlineCount: 0, reportedCount: 0, items } }),
+  )
+  await page.goto('/adapters?page=2e2')
+  await expect(page.getByRole('button', { name: '正文模板 0 article-0' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '正文模板 20 article-20' })).toHaveCount(0)
+  await page.goto('/adapters?page=2')
+  await expect(page.getByRole('button', { name: '正文模板 20 article-20' })).toBeVisible()
+})

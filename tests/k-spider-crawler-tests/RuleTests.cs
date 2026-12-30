@@ -234,7 +234,7 @@ public sealed class RuleTests
         using var client = new HttpClient(handler);
         using var gateway = new HttpGateway(client, TimeProvider.System, domains);
         await Assert.ThrowsExactlyAsync<InvalidOperationException>(() =>
-            gateway.GetAsync(Mixed.Page(1), CancellationToken.None, Mixed));
+            gateway.GetLocalAsync(Mixed.Page(1), CancellationToken.None, Mixed));
         Assert.AreEqual(0, handler.Calls);
         var mapped = new CrawlDomains(allowFakeIp: true);
         Assert.IsFalse(domains.CanConnect(IPAddress.Parse("198.18.0.162")));

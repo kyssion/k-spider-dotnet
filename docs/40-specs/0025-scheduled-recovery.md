@@ -36,7 +36,7 @@
 
 ## 验收结论
 
-2026-12-24 以 `875715b` 为基线，全量门禁通过。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 复核旧窗口保存返回 409 且仍暂停，[operations.spec.ts](../../web/tests/operations.spec.ts) 复核回执丢失与主动再次提交，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 覆盖并发请求与区间冲突。
+2026-12-24 以 `875715b` 为基线，全量门禁通过。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 复核旧窗口保存返回 409 且仍暂停，[operations.spec.ts](../../web/tests/operations.spec.ts) 复核回执丢失与主动再次提交，[ReplayLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReplayLiveTests.cs) 覆盖并发请求与区间冲突。
 
 [ScheduledLiveTests.cs](../../tests/k-spider-crawler-tests/ScheduledLiveTests.cs) 在 macOS ARM64、PostgreSQL 16.11 上通过。两站按计划各完成至少两轮，覆盖模式有更新，跳过模式跨节点只取一次详情。管理端和加工进程中断后重启，替换一个采集 worker，最终两个原文与两个当前版本结果一致。首次演练发现 [issue-tracker.md](../00-overview/issue-tracker.md) #66。
 

@@ -109,8 +109,8 @@ internal static partial class AdminLog
 
 
     [LoggerMessage(EventId = 1106, Level = LogLevel.Error,
-        Message = "节点断开后写 offline 失败 node_id={NodeId}")]
-    public static partial void NodeOfflineWriteFailed(ILogger logger, Exception exception, Guid nodeId);
+        Message = "连接退出后同步节点镜像失败 node_id={NodeId}")]
+    public static partial void NodeMirrorCleanupFailed(ILogger logger, Exception exception, Guid nodeId);
 
 
     [LoggerMessage(EventId = 1107, Level = LogLevel.Error,

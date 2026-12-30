@@ -322,6 +322,33 @@ test('渠道分类筛选写入 URL 并按分类请求', async ({ page }) => {
   await expect.poll(() => channelRequests.some((url) => url.includes('categoryId=2'))).toBe(true)
 })
 
+test('渠道翻页保留筛选，改分类重置页码，浏览器返回可恢复', async ({ page }) => {
+  const requests = await mockChannelApis(page, { ...CHANNELS, total: 42 })
+  await page.goto('/channels?status=active')
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect(page).toHaveURL(/status=active&page=2$/)
+  await expect
+    .poll(() =>
+      requests.some((url) => {
+        const query = new URL(url).searchParams
+        return query.get('page') === '2' && query.get('status') === 'active'
+      }),
+    )
+    .toBe(true)
+  await page.getByRole('button', { name: '测试模块' }).click()
+  await expect(page).toHaveURL(/status=active&category=2$/)
+  await expect
+    .poll(() =>
+      requests.some((url) => {
+        const query = new URL(url).searchParams
+        return query.get('page') === '1' && query.get('categoryId') === '2'
+      }),
+    )
+    .toBe(true)
+  await page.goBack()
+  await expect(page).toHaveURL(/status=active&page=2$/)
+})
+
 test('取消任务需要二次确认', async ({ page }) => {
   let cancelled = false
   await page.route(/\/api\/tasks(\?.*)?$/, (route) =>
@@ -349,6 +376,45 @@ test('取消任务需要二次确认', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: '任务 #1' })).toBeVisible()
   await page.getByRole('button', { name: '确认取消' }).click()
   await expect.poll(() => cancelled).toBe(true)
+})
+
+test('任务拒绝失真列表与错配详情，重读后只允许操作原编号', async ({ page }) => {
+  const writes: string[] = []
+  const upper = '9007199254740991'
+  let valid = false
+  // 保留网络上的十进制原文，两个不同的 bigint 在浏览器解码后会重合。
+  const row = (id: string) => JSON.stringify(TASKS.items[0]).replace('"id":1', '"id":' + id)
+  await page.route('**/api/tasks**', (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'GET') {
+      writes.push(path)
+      return route.fulfill({ status: 204 })
+    }
+    const body =
+      path === '/api/tasks'
+        ? valid
+          ? '{"items":[],"total":0,"page":1,"pageSize":20}'
+          : '{"items":[' +
+            row('9007199254740992') +
+            ',' +
+            row('9007199254740993') +
+            '],"total":2,"page":1,"pageSize":20}'
+        : row(valid ? upper : '8')
+    return route.fulfill({ contentType: 'application/json', body })
+  })
+  await page.goto('/tasks')
+  await expect(page.getByRole('alert')).toContainText('响应异常')
+  await expect(page.getByRole('button', { name: '取消' })).toHaveCount(0)
+  await page.goto('/tasks?task=' + upper)
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('alert')).toContainText('任务详情加载失败')
+  await expect(dialog.getByRole('button', { name: '确认取消' })).toHaveCount(0)
+  expect(writes).toEqual([])
+  valid = true
+  await dialog.getByRole('button', { name: '重试' }).click()
+  await dialog.getByRole('button', { name: '确认取消' }).click()
+  await expect.poll(() => writes).toEqual(['/api/tasks/' + upper + '/cancel'])
 })
 
 test('节点页展示节点状态', async ({ page }) => {
@@ -383,6 +449,39 @@ test('节点页展示节点状态', async ({ page }) => {
   await expect(page.getByText('在线', { exact: true })).toBeVisible()
 })
 
+test('地址中的渠道编号无法精确表示时不发详情请求', async ({ page }) => {
+  const requested: string[] = []
+  await page.route('**/api/channels/*', (route) => {
+    requested.push(route.request().url())
+    return route.fulfill({ json: CHANNELS.items[0] })
+  })
+  await page.goto('/channels/9007199254740993')
+  await expect(page.getByText('渠道不存在')).toBeVisible()
+  expect(requested).toEqual([])
+})
+
+test('渠道详情错配时不提供写入口，重读恢复后只对请求渠道建单', async ({ page }) => {
+  const writes: string[] = []
+  let reads = 0
+  await page.route('**/api/channels/**', (route) => {
+    const request = route.request()
+    if (request.method() === 'GET') {
+      return route.fulfill({
+        json: { ...CHANNELS.items[0], id: ++reads === 1 ? 2 : 1 },
+      })
+    }
+    writes.push(new URL(request.url()).pathname)
+    return route.fulfill({ status: 202, json: { taskId: 9 } })
+  })
+  await page.goto('/channels/1')
+  await expect(page.getByRole('alert')).toContainText('响应异常')
+  await expect(page.getByRole('button', { name: /立即采集|暂停|恢复/ })).toHaveCount(0)
+  expect(writes).toEqual([])
+  await page.getByRole('button', { name: '重试' }).click()
+  await page.getByRole('button', { name: '立即采集' }).click()
+  await expect.poll(() => writes).toEqual(['/api/channels/1/run'])
+})
+
 test('渠道详情展示适配器与状态且暂停需要二次确认', async ({ page }) => {
   let paused = false
   await page.route('**/api/channels/1', (route) =>
@@ -398,7 +497,8 @@ test('渠道详情展示适配器与状态且暂停需要二次确认', async ({
   })
 
   await page.goto('/channels/1')
-
+  const nav = page.getByRole('navigation', { name: '主导航' })
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('渠道')
   await expect(page.getByRole('heading', { name: '测试渠道' })).toBeVisible()
   await expect(page.getByText('test.source')).toBeVisible()
   await expect(page.getByText('启用')).toBeVisible()

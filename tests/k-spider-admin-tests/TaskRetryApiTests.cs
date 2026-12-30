@@ -18,6 +18,43 @@ public sealed class TaskRetryApiTests
 {
     private const string Retry = "/api/tasks/1/retry";
 
+    /// <summary>条件更新未命中时只看复读结果。失败状态也可能属于新的派发，不能凭状态名放掉互斥。</summary>
+    [TestMethod]
+    [DataRow(null, RetryOutcome.NotFound, true)]
+    [DataRow("cancelled", RetryOutcome.Conflict, true)]
+    [DataRow("abandoned", RetryOutcome.Conflict, true)]
+    [DataRow("success", RetryOutcome.Conflict, true)]
+    [DataRow("pushing", RetryOutcome.Conflict, false)]
+    [DataRow("running", RetryOutcome.Conflict, false)]
+    [DataRow("push_failed", RetryOutcome.Conflict, false)]
+    [DataRow("run_failed", RetryOutcome.Conflict, false)]
+    [DataRow("unknown", RetryOutcome.Conflict, false)]
+    public void RetryMissReleasesOnlyConfirmedTerminalOrMissingTask(string? status, RetryOutcome expected, bool release)
+    {
+        var task = new SysTaskRecord(1, Guid.NewGuid(), TaskTypes.ChannelRound, "{}", "run_failed",
+            """{"dispatch_token":"old"}""", default, default);
+        var observed = status is null
+            ? new TaskTransitionResult(TaskTransitionOutcome.NotFound)
+            : new TaskTransitionResult(TaskTransitionOutcome.Conflict,
+                task with { Status = status, ExtraJson = """{"dispatch_token":"new"}""" });
+        var decision = RetryMiss.Decide(task, observed);
+        Assert.AreEqual(expected, decision.Outcome);
+        Assert.AreEqual(release, decision.ReleaseGuard);
+    }
+
+    /// <summary>只在原记录完全没变时才复核渠道。缺失复读证据时既不能报满载，也不能判定任务消失。</summary>
+    [TestMethod]
+    public void OnlyUnchangedConflictNeedsChannelReview()
+    {
+        var task = new SysTaskRecord(1, Guid.NewGuid(), TaskTypes.ChannelRound, "{}", "push_failed", "{}", default, default);
+        Assert.AreEqual(new RetryMiss(RetryOutcome.Busy, false),
+            RetryMiss.Decide(task, new TaskTransitionResult(TaskTransitionOutcome.Conflict, task)));
+        Assert.AreEqual(new RetryMiss(RetryOutcome.Conflict, false),
+            RetryMiss.Decide(task, new TaskTransitionResult(TaskTransitionOutcome.Conflict)));
+        Assert.AreEqual(new RetryMiss(RetryOutcome.Conflict, false),
+            RetryMiss.Decide(task, new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task)));
+    }
+
     [TestMethod]
     [DataRow("push_failed")]
     [DataRow("run_failed")]
@@ -47,6 +84,40 @@ public sealed class TaskRetryApiTests
         Assert.IsFalse(extra.RootElement.TryGetProperty("last_error", out _));
         Assert.IsFalse(await app.Tasks.TryRedispatchAsync(original, Guid.NewGuid(), "late", default));
         Assert.IsFalse(await app.Tasks.TryAbandonAsync(original, "过期扫描", default));
+    }
+
+    /// <summary>模拟节点先于推送回写更新任务。只能承认本次派发的执行进展，不能覆盖取消或其他代次。</summary>
+    [TestMethod]
+    [DataRow("running", true, HttpStatusCode.NoContent)]
+    [DataRow("success", true, HttpStatusCode.NoContent)]
+    [DataRow("run_failed", true, HttpStatusCode.NoContent)]
+    [DataRow("cancelled", true, HttpStatusCode.Conflict)]
+    [DataRow("running", false, HttpStatusCode.Conflict)]
+    public async Task PushReceiptRecognizesOnlyCurrentAttempt(string status, bool sameAttempt, HttpStatusCode expected)
+    {
+        await using var app = await AdminApiHarness.StartAsync();
+        var task = Seed(app);
+        var writer = new Writer
+        {
+            OnWrite = () =>
+            {
+                var pushing = app.Tasks.Tasks.Single();
+                Assert.AreEqual("pushing", pushing.Status);
+                app.Tasks.Seed(pushing with
+                {
+                    Status = status,
+                    ExtraJson = sameAttempt ? pushing.ExtraJson : """{"dispatch_token":"replacement","fail_count":3}""",
+                });
+            },
+        };
+        using var node = app.Registry.Register(task.NodeId, "crawler", null, writer,
+            ["stats.zxfb.list", "stats.zxfb.detail"], 1, [ChannelExecution.StatsHost]);
+        using var response = await app.PostJsonAsync(Retry);
+        Assert.AreEqual(expected, response.StatusCode);
+        var current = app.Tasks.Tasks.Single();
+        Assert.AreEqual(status, current.Status);
+        var sent = writer.Messages.Single().TaskDispatch.DispatchToken;
+        Assert.AreEqual(sameAttempt ? sent : "replacement", TaskDetail.ReadDispatchIdentity(current.ExtraJson)?.DispatchToken);
     }
 
     [TestMethod]
@@ -249,12 +320,14 @@ public sealed class TaskRetryApiTests
         public WriteOptions? WriteOptions { get; set; }
         public List<AdminMessage> Messages { get; } = [];
         public bool Fail { get; set; }
+        public Action? OnWrite { get; init; }
 
         public Task WriteAsync(AdminMessage message) => WriteAsync(message, default);
 
         public Task WriteAsync(AdminMessage message, CancellationToken cancellationToken)
         {
             Messages.Add(message);
+            OnWrite?.Invoke();
             return Fail ? throw new IOException("模拟流中断") : Task.CompletedTask;
         }
     }

@@ -1,4 +1,4 @@
-import { apiRequest, buildQuery } from '../client'
+import { apiCommand, apiDetail, apiPage, buildQuery, targetId } from '../client'
 import type { PageResponse, TaskView } from '../types'
 
 /** 任务列表筛选；nodeId 使用 uuid 字符串。 */
@@ -15,13 +15,9 @@ export interface TaskListFilters {
  * @returns 任务分页结果。
  */
 export function listTasks(filters: TaskListFilters): Promise<PageResponse<TaskView>> {
-  const query = buildQuery({
-    page: filters.page,
-    pageSize: filters.pageSize,
-    status: filters.status,
-    nodeId: filters.nodeId,
-  })
-  return apiRequest<PageResponse<TaskView>>(`/api/tasks${query}`)
+  const { page, pageSize, status, nodeId } = filters
+  const query = buildQuery({ page, pageSize, status, nodeId })
+  return apiPage<TaskView>(`/api/tasks${query}`)
 }
 
 /**
@@ -30,7 +26,7 @@ export function listTasks(filters: TaskListFilters): Promise<PageResponse<TaskVi
  * @returns 与列表行同形的最新任务详情。
  */
 export function getTask(id: number): Promise<TaskView> {
-  return apiRequest<TaskView>(`/api/tasks/${id}`)
+  return apiDetail<TaskView>('/api/tasks', id)
 }
 
 /**
@@ -38,8 +34,8 @@ export function getTask(id: number): Promise<TaskView> {
  * @param id 失败任务主键。
  * @returns 派发成功时无响应体，执行结果需查询任务状态。
  */
-export function retryTask(id: number): Promise<void> {
-  return apiRequest<void>(`/api/tasks/${id}/retry`, { method: 'POST' })
+export async function retryTask(id: number): Promise<void> {
+  return apiCommand(`/api/tasks/${targetId(id)}/retry`)
 }
 
 /**
@@ -48,7 +44,7 @@ export function retryTask(id: number): Promise<void> {
  * @param reason 取消原因；为空时后端使用默认文案。
  * @returns 取消成功时无响应体。
  */
-export function cancelTask(id: number, reason?: string): Promise<void> {
+export async function cancelTask(id: number, reason?: string): Promise<void> {
   const query = buildQuery({ reason })
-  return apiRequest<void>(`/api/tasks/${id}/cancel${query}`, { method: 'POST' })
+  return apiCommand(`/api/tasks/${targetId(id)}/cancel${query}`)
 }

@@ -1,7 +1,7 @@
 # 渠道等待与重放恢复
 
 > 状态：已实现
-> 最后更新：2026-12-25
+> 最后更新：2026-12-30
 > 关联 ADR：[0038-operation-preconditions.md](../20-adr/0038-operation-preconditions.md)、[0042-schedule-wait.md](../20-adr/0042-schedule-wait.md)、[0043-unreleased-host-retry.md](../20-adr/0043-unreleased-host-retry.md)
 
 ## 目标
@@ -32,6 +32,10 @@
 恢复核对不得自动提交请求。无法保存请求标识时提示用户。作业已清理、浏览器会话结束或更换客户端时不能保证找回原作业。
 
 ## 验收结论
+
+2026-12-30 恢复入口按操作对象核对，异常响应及主机许可对照见 [issue-tracker.md](../00-overview/issue-tracker.md) #89、#90。
+
+2026-12-29 补测成功状态缺少作业编号的场景，按未收到回执处理。浏览器复现与修复见 [issue-tracker.md](../00-overview/issue-tracker.md) #81。
 
 2026-12-25 各项独立回归见 [issue-tracker.md](../00-overview/issue-tracker.md) #69–#72。复现时百渠道两席有 98 个渠道等待却没有对应告警，过期许可下原任务由 run_failed/0 变为 pushed/1，持锁时领取在 5 秒后取消，浏览器返回原区间时请求编号变化。修复后各项断言通过。
 

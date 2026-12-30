@@ -29,7 +29,7 @@ app.MapSpaFallback();
 // 先验证数据库写入前提。配置错误要在开始接单前暴露。
 try
 {
-    await app.Services.GetRequiredService<PostgresOperationsRepository>().CheckSchemaAsync(CancellationToken.None);
+    await app.Services.GetRequiredService<PostgresSchemaCheck>().CheckSchemaAsync(CancellationToken.None);
 }
 catch (KDbException ex) when (ex.InnerException is SchemaMismatchException mismatch)
 {

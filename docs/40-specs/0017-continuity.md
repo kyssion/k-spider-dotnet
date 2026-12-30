@@ -33,6 +33,6 @@
 
 ## 验收结论
 
-2026-12-24 在 PostgreSQL 隔离库用 [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 验证拒写隔离和版本切换，[RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 验证跨来源待办、单条批量和重复轮次，[RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 验证异常响应拦截。
+2026-12-24 在 PostgreSQL 隔离库用 [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 验证拒写隔离和版本切换，[ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs)、[HtmlNewsLiveTests.cs](../../tests/k-spider-crawler-tests/HtmlNewsLiveTests.cs) 验证跨来源待办、单条批量和重复轮次，[RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 验证异常响应拦截。
 
-[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 核对残缺代次和到期边界，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 核对结构漂移、选点、告警和恢复冲突。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 与 [operations.spec.ts](../../web/tests/operations.spec.ts) 分别覆盖表单及操作路径。来源可达性和平台覆盖按 [roadmap.md](../00-overview/roadmap.md) 单独跟踪。
+[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 核对残缺代次和到期边界，[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs)、[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对结构漂移、选点、告警和恢复冲突。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 与 [operations.spec.ts](../../web/tests/operations.spec.ts) 分别覆盖表单及操作路径。来源可达性和平台覆盖按 [roadmap.md](../00-overview/roadmap.md) 单独跟踪。

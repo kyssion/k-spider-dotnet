@@ -37,4 +37,4 @@
 
 - [configuration-reading.spec.ts](../../web/tests/configuration-reading.spec.ts) 与 [ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 验证表单、能力预览及扩展参数保留。
 - [ExecutionContractTests.cs](../../tests/k-spider-grpc-tests/ExecutionContractTests.cs)、[NodeSelectorTests.cs](../../tests/k-spider-admin-tests/NodeSelectorTests.cs) 和 [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 验证校验、选点和重派。
-- [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 和 [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 使用真实响应夹具核对统计局预设、两页 JSON 列表、HTML 详情、JSON 路径检查及历史资源恢复。新浪与华尔街见闻仅使用已登记的夹具。
+- [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 和 [ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs) 使用真实响应夹具核对统计局预设、两页 JSON 列表、HTML 详情、JSON 路径检查及历史资源恢复。新浪与华尔街见闻仅使用已登记的夹具。

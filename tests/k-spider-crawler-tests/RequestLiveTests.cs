@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Engine;
@@ -13,6 +14,157 @@ namespace KSpider.Crawler.Tests;
 
 public sealed partial class RoundLiveTests
 {
+    /// <summary>发送前已领到许可，但归属查询被锁阻塞。请求取消后仍要归还原许可，且不产生主机冷却。</summary>
+    [TestMethod]
+    public async Task CancelDuringOwnerCheckReturnsPermitWithoutSending()
+    {
+        var task = await DispatchAsync("skip", "running");
+        using var handler = new ReleaseTests.ResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(ReleaseTests.Fixture("list")),
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+        await using var block = await _db.BeginTransactionAsync(timeout.Token);
+        await ExecuteAsync("LOCK TABLE sys_task IN ACCESS EXCLUSIVE MODE");
+        var pending = gateway.GetAsync(ReleaseList.Home, _store, task, request.Token);
+        while (!await ScalarAsync<bool>("SELECT EXISTS(SELECT FROM pg_locks WHERE relation='sys_task'::regclass AND NOT granted)"))
+        {
+            await Task.Delay(10, timeout.Token);
+        }
+        var token = await ScalarAsync<Guid>("SELECT lease_token FROM sys_host_cooldown");
+        await request.CancelAsync();
+        await Assert.ThrowsAsync<OperationCanceledException>(() => pending.WaitAsync(timeout.Token));
+        Assert.AreEqual(0, handler.Calls);
+        Assert.AreEqual(token, await ScalarAsync<Guid>("""
+            SELECT released_token FROM sys_host_cooldown
+            WHERE lease_token IS NULL AND lease_until IS NULL AND cooldown_until IS NULL AND last_error IS NULL
+            """));
+        await block.CommitAsync(timeout.Token);
+        await gateway.GetAsync(ReleaseList.Home, _store, task, timeout.Token);
+        Assert.AreEqual(1, handler.Calls);
+    }
+
+    /// <summary>在数据库发布冷却之前阻塞归还。第二次访问须排在本机互斥之后，随后读到已提交的共享冷却。</summary>
+    [TestMethod]
+    public async Task LocalWaiterCannotPassWhileCooldownIsPublishing()
+    {
+        var task = await DispatchAsync("skip", "running");
+        await ExecuteAsync("""
+            CREATE TABLE release_barrier(id int);
+            CREATE FUNCTION wait_for_release() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                PERFORM id FROM release_barrier;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER wait_for_release BEFORE UPDATE ON sys_host_cooldown
+                FOR EACH ROW WHEN (NEW.cooldown_until IS NOT NULL) EXECUTE FUNCTION wait_for_release()
+            """);
+        using var handler = new ReleaseTests.ResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(ReleaseTests.Fixture("list")),
+            Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(20)) },
+        });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var ct = timeout.Token;
+        await using var block = await _db.BeginTransactionAsync(ct);
+        await ExecuteAsync("LOCK TABLE release_barrier IN ACCESS EXCLUSIVE MODE");
+        var first = gateway.GetAsync(ReleaseList.Home, _store, task, ct,
+            inspect: _ => throw SourceFailure.Restricted("来源业务限制"));
+        while (!await ScalarAsync<bool>("SELECT EXISTS(SELECT FROM pg_locks WHERE relation='release_barrier'::regclass AND NOT granted)"))
+        {
+            await Task.Delay(10, ct);
+        }
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT lease_token IS NOT NULL AND cooldown_until IS NULL FROM sys_host_cooldown"));
+        var second = gateway.GetAsync(ReleaseList.Home, _store, task, ct);
+        Assert.IsFalse(second.IsCompleted);
+        await block.CommitAsync(ct);
+        var denied = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => first);
+        Assert.IsFalse(SourceFailure.WasDeferred(denied));
+        var waiting = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => second);
+        Assert.IsTrue(SourceFailure.WasDeferred(waiting));
+        StringAssert.Contains(waiting.Message, "来源业务限制");
+        Assert.AreEqual(1, handler.Calls);
+        Assert.IsTrue(await ScalarAsync<bool>("""
+            SELECT lease_token IS NULL AND last_error='来源业务限制' AND cooldown_until>now()+interval '19 minutes'
+            FROM sys_host_cooldown
+            """));
+    }
+
+    /// <summary>真实请求出口遇到两次归还拒写。补记必须沿用原令牌和限流期限，其他域名仍能正常请求。</summary>
+    [TestMethod]
+    public async Task ReleaseRetriesPublishCooldownWithoutResending()
+    {
+        var task = await DispatchAsync("skip", "running");
+        await ExecuteAsync("""
+            CREATE SEQUENCE releases;
+            CREATE FUNCTION refuse_release() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF OLD.lease_token IS DISTINCT FROM NEW.released_token OR NEW.cooldown_until IS NULL THEN
+                    RAISE EXCEPTION '释放不得丢失令牌或限流期限';
+                END IF;
+                IF nextval('releases') < 3 THEN RAISE EXCEPTION '模拟暂时拒写'; END IF;
+                RETURN NEW;
+            END $$;
+            CREATE TRIGGER refuse_release BEFORE UPDATE ON sys_host_cooldown
+                FOR EACH ROW WHEN (OLD.lease_token IS NOT NULL AND NEW.last_error IS NOT NULL)
+                EXECUTE FUNCTION refuse_release()
+            """);
+        var other = RuleTests.Mixed.Page(1);
+        using var handler = new ReleaseTests.ResponseHandler(request => request.RequestUri == other
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(RuleTests.Sina("roll_page1.json")) }
+            : new HttpResponseMessage(HttpStatusCode.TooManyRequests)
+            {
+                Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromMinutes(20)) },
+            });
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System, new CrawlDomains([ReleaseList.Home.Host, other.Host]));
+        var denied = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            gateway.GetAsync(ReleaseList.Home, _store, task, _ct));
+        Assert.AreEqual(HttpStatusCode.TooManyRequests, denied.StatusCode);
+        Assert.AreEqual(1, handler.Calls);
+        Assert.AreEqual(3L, await ScalarAsync<long>("SELECT last_value FROM releases"));
+        Assert.IsTrue(await ScalarAsync<bool>("""
+            SELECT lease_token IS NULL AND released_token IS NOT NULL AND cooldown_until > now()+interval '19 minutes'
+            FROM sys_host_cooldown
+            """));
+        using var next = new HttpGateway(client, TimeProvider.System);
+        var deferred = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
+            next.GetAsync(ReleaseList.Home, _store, task, _ct));
+        Assert.IsTrue(SourceFailure.WasDeferred(deferred));
+        Assert.AreEqual(1, handler.Calls);
+        await gateway.GetAsync(other, _store, task, _ct);
+        Assert.AreEqual(2, handler.Calls);
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM sys_host_cooldown WHERE lease_token IS NOT NULL"));
+    }
+
+    /// <summary>列表成功后详情解析域名失败，只冷却主机，资源仍可在原位置领取。</summary>
+    [TestMethod]
+    public async Task WrappedDnsFailurePreservesPendingResource()
+    {
+        var task = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        using var handler = new ReleaseTests.ResponseHandler(request => request.RequestUri == ReleaseList.Home
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ReleaseTests.Fixture("list")) }
+            : throw new HttpRequestException(HttpRequestError.ConnectionError, "连接失败",
+                new SocketException((int)SocketError.HostNotFound)));
+        using var client = new HttpClient(handler);
+        using var gateway = new HttpGateway(client, TimeProvider.System);
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        var failure = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => engine.RunAsync(task, _ct));
+        Assert.AreEqual("来源 DNS 解析失败", RoundEngine.Describe(failure));
+        Assert.AreEqual(2, handler.Calls);
+        Assert.IsTrue(await ScalarAsync<bool>("""
+            SELECT exec_status='pending' AND retry_queued_at IS NULL
+                AND NOT extra ? 'fail_count' AND NOT extra ? 'next_retry_at' FROM data_source
+            """));
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT cooldown_until>now() AND lease_token IS NULL FROM sys_host_cooldown"));
+    }
+
     /// <summary>阻塞共享许可，模拟取消通知丢失、已重派或排队期间到期。先确认另一连接已经提交再解除等待。</summary>
     [TestMethod]
     [DataRow("cancelled")]
@@ -103,6 +255,7 @@ public sealed partial class RoundLiveTests
     [DataRow(429, false)]
     public async Task DeniedResponseHonorsHeader(int status, bool date)
     {
+        var task = await DispatchAsync("skip", "running");
         var denied = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "verify_slider_geetest.html"), _ct);
         var retry = date ? new RetryConditionHeaderValue(DateTimeOffset.UtcNow.AddMinutes(20))
             : new RetryConditionHeaderValue(TimeSpan.FromMinutes(20));
@@ -114,15 +267,15 @@ public sealed partial class RoundLiveTests
         });
         using var client = new HttpClient(handler);
         using var first = new HttpGateway(client, TimeProvider.System);
-        await first.GetAsync(ReleaseList.Home, _ct, store: _store);
+        await first.GetAsync(ReleaseList.Home, _store, task, _ct);
         Assert.IsTrue(await ScalarAsync<bool>("SELECT cooldown_until IS NULL FROM sys_host_cooldown"));
         normal = false;
         using var second = new HttpGateway(client, TimeProvider.System);
-        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => second.GetAsync(ReleaseList.Home, _ct, store: _store));
+        await Assert.ThrowsExactlyAsync<HttpRequestException>(() => second.GetAsync(ReleaseList.Home, _store, task, _ct));
         Assert.IsTrue(await ScalarAsync<bool>("SELECT cooldown_until BETWEEN now()+interval '19 minutes' AND now()+interval '21 minutes' FROM sys_host_cooldown"));
         await ExecuteAsync("UPDATE sys_host_cooldown SET cooldown_until=cooldown_until-interval '61 seconds'");
         using var third = new HttpGateway(client, TimeProvider.System);
-        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => third.GetAsync(ReleaseList.Home, _ct, store: _store));
+        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => third.GetAsync(ReleaseList.Home, _store, task, _ct));
         Assert.IsTrue(SourceFailure.WasDeferred(error));
         Assert.AreEqual(2, handler.Calls);
     }

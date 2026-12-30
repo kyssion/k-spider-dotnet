@@ -14,6 +14,7 @@ import { splitExtra, statsPreset } from '../features/channels/crawl'
 import { ExecutionHint } from '../features/channels/CrawlFields'
 import { scheduleSummary } from '../features/channels/schedule'
 import { diagnosisPath } from '../lib/diagnostics'
+import { positiveInt } from '../lib/listParams'
 import { formatJson } from '../lib/format'
 
 /**
@@ -23,8 +24,8 @@ import { formatJson } from '../lib/format'
  */
 export function ChannelDetailPage() {
   const params = useParams()
-  // 路由 id 不可信：非数字时 useChannel 会禁用查询，页面落到“渠道不存在”。
-  const id = Number(params.id)
+  // 非法编号走禁用查询分支，避免按舍入后的编号查询和操作其他渠道。
+  const id = positiveInt(params.id) ?? 0
   const channel = useChannel(id)
   const resume = useResumeChannel()
   const run = useRunChannel()

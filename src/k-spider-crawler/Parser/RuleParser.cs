@@ -10,6 +10,9 @@ namespace KSpider.Crawler.Parser;
 /// <summary>发现和回填必须用相同的链接规则，保证去重键与最终请求地址一致。</summary>
 internal abstract class RuleParser : ICrawlerParser
 {
+    /// <summary>来源键与规范地址由同一解析器决定。专用网页默认沿用通用网页键。</summary>
+    public virtual string KeyPrefix => "web";
+
     internal abstract IEnumerable<Listing> Read(byte[] raw, CrawlRule rule, Uri page);
     internal abstract Uri Resolve(byte[] item, CrawlRule rule);
     internal abstract void Validate(byte[] raw, string path);

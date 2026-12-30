@@ -4,6 +4,7 @@ import {
   listArticleFaults,
   listDetailFaults,
   resumeDetailFault,
+  type ArticleJob,
   type ArticleFault,
   type DetailFault,
   resumeArticleFault,
@@ -18,7 +19,7 @@ import {
   type JobFilters,
   type ArticleFilters,
 } from '../../api/endpoints/operations'
-import { queryKeys } from '../../lib/query-keys'
+import { invalidateQueries, queryKeys } from '../../lib/query-keys'
 
 /** 地址栏驱动，避免跨渠道展示前次搜索结果。 */
 export function useArticles(filters: ArticleFilters) {
@@ -89,11 +90,7 @@ function useJobMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
   return useMutation({
     mutationFn,
     retry: false,
-    onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.articles.jobs }),
-        client.invalidateQueries({ queryKey: queryKeys.operations }),
-      ]),
+    onSuccess: () => invalidateQueries(client, queryKeys.articles.jobs, queryKeys.operations),
   })
 }
 
@@ -102,18 +99,21 @@ export function useReplay() {
   return useJobMutation(replayArticles)
 }
 
+/** 主机必须使用本次核对编号，不可与重放作业编号互换。 */
+export type ResumeTarget = ArticleJob | { host: string; id: string }
+
 /** 作业用数值编号，主机核对用独立 UUID。冲突或回执丢失时重新读取状态，不重发写请求。 */
 export function useResumeOperation() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (id: number | string) =>
-      typeof id === 'number' ? resumeArticleJob(id) : resumeHost(id),
+    // 接口的编号类型可能异常，恢复入口必须由确认框对应的业务对象决定。
+    mutationFn: (target: ResumeTarget) =>
+      'host' in target ? resumeHost(target.id) : resumeArticleJob(target.id),
     retry: false,
-    onSettled: (_, __, id) =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.operations }),
-        typeof id === 'number' && client.invalidateQueries({ queryKey: queryKeys.articles.jobs }),
-      ]),
+    onSettled: (_, __, target) =>
+      'host' in target
+        ? client.invalidateQueries({ queryKey: queryKeys.operations })
+        : invalidateQueries(client, queryKeys.operations, queryKeys.articles.jobs),
   })
 }
 

@@ -1,5 +1,3 @@
-import presets from './news-presets.json'
-
 /** 对应任务快照 v1 的公开采集参数。缺省的限制由服务端补全。 */
 export interface CrawlRule {
   list_url: string
@@ -85,23 +83,6 @@ export function splitExtra(raw: string): { rule?: CrawlRule; extra: string } {
     // 无效的历史扩展留在原文区，便于用户修正。
     return { extra: raw }
   }
-}
-
-/** 快讯只按完整窗口写入，禁止套用会截断一页的普通试采方案。 */
-export function flashPreset(source: string) {
-  return [presets.glh, presets.thsFlash].find((preset) => preset.source === source)
-}
-
-/** 列表和详情格式可混用。首次选择时优先配套同种格式，避免误选列表即全文。 */
-export function defaultDetail(source: string) {
-  // 专用能力必须成对使用，通用 JSON 列表仍允许选择 HTML 详情。
-  if (!source.startsWith('web.')) {
-    const known = Object.values(presets).find((item) => item.source === source)
-    if (known) return known.detail
-  }
-  return ['stats.zxfb.list', 'web.html.list', 'web.json.list'].includes(source)
-    ? source.replace(/\.list$/, '.detail')
-    : ''
 }
 
 /** 除表单管理的 crawl 外，扩展字段保持原文。无规则的旧渠道继续省略该键。 */

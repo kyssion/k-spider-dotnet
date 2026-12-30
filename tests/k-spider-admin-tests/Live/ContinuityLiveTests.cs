@@ -134,7 +134,7 @@ public sealed partial class ConsoleLiveTests
     [TestMethod]
     public Task ReviewIdentifierRequiresUniqueIndex() => WithConsoleAsync(async (_, db, services, ct) =>
     {
-        var repository = services.GetRequiredService<PostgresOperationsRepository>();
+        var repository = services.GetRequiredService<PostgresSchemaCheck>();
         await repository.CheckSchemaAsync(ct);
         await using var change = new NpgsqlCommand("DROP INDEX sys_host_review_idx", db);
         await change.ExecuteNonQueryAsync(ct);

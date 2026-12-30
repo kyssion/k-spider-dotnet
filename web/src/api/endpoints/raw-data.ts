@@ -1,5 +1,4 @@
-import { apiRequest, buildQuery } from '../client'
-import type { PageResponse } from '../types'
+import { apiDetail, apiPage, buildQuery, targetId } from '../client'
 
 /** 资源按创建时间查询，起点包含、终点排除。 */
 export interface SourceFilters {
@@ -50,7 +49,7 @@ export interface Payload {
  * @returns 资源摘要页。
  */
 export function listSources(filters: SourceFilters) {
-  return apiRequest<PageResponse<SourceItem>>('/api/raw-data/sources' + buildQuery({ ...filters }))
+  return apiPage<SourceItem>('/api/raw-data/sources' + buildQuery({ ...filters }))
 }
 
 /**
@@ -60,8 +59,8 @@ export function listSources(filters: SourceFilters) {
  * @returns 详情摘要页。
  */
 export function listDetails(id: number, page: number) {
-  return apiRequest<PageResponse<DetailItem>>(
-    '/api/raw-data/sources/' + id + '/details' + buildQuery({ page, pageSize: 20 }),
+  return apiPage<DetailItem>(
+    '/api/raw-data/sources/' + targetId(id) + '/details' + buildQuery({ page, pageSize: 20 }),
   )
 }
 
@@ -73,7 +72,7 @@ export function listDetails(id: number, page: number) {
  * @returns 带有来源信息的完整记录。
  */
 export function readRaw(kind: 'sources' | 'details', id: number, signal: AbortSignal) {
-  return apiRequest<(SourceItem | DetailItem) & Payload>('/api/raw-data/' + kind + '/' + id, {
+  return apiDetail<(SourceItem | DetailItem) & Payload>('/api/raw-data/' + kind, id, {
     signal,
   })
 }

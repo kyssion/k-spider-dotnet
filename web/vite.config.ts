@@ -15,7 +15,8 @@ export default defineConfig({
     terserOptions: {
       ecma: 2022,
       module: true,
-      compress: { passes: 2 },
+      // 当前入口保留单次调用的函数边界可缩小 gzip 体积，同源对照见 web.md。
+      compress: { passes: 2, reduce_funcs: false },
       format: { comments: false },
     },
     rollupOptions: {

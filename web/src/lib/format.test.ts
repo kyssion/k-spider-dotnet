@@ -5,6 +5,9 @@ describe('format', () => {
   it('配置以缩进 JSON 展示，无法解析时保留完整原文', () => {
     expect(formatJson('{"enabled":false}')).toBe('{\n  "enabled": false\n}')
     expect(formatJson('{"source":')).toBe('{"source":')
+    expect(formatJson('{"id":9007199254740993,"id":1.0000000000000001}')).toBe(
+      '{\n  "id": 9007199254740993,\n  "id": 1.0000000000000001\n}',
+    )
   })
 
   it('formats numbers and bytes', () => {

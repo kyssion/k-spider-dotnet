@@ -1,0 +1,63 @@
+import { useState } from 'react'
+import { isApiError } from '../../api/errors'
+import type { TaskView } from '../../api/types'
+import { useTaskMutation } from './queries'
+
+/** 终态不再提供取消入口；与后端状态机保持一致。 */
+export const TERMINAL = new Set(['success', 'abandoned', 'cancelled'])
+
+/** 只展示可人工介入的失败状态。是否满足派发条件由服务端在提交时复核。 */
+export function canRetry(task: TaskView): boolean {
+  return (
+    task.taskType === 'channel_round' &&
+    (task.status === 'push_failed' || task.status === 'run_failed')
+  )
+}
+
+/** 自动重试次数与本次失败原因用于确认前核对，历史异常字段仍可在原文中查看。 */
+export function failureInfo(extraJson: string): { count: number; reason?: string } {
+  try {
+    const parsed = JSON.parse(extraJson) as { fail_count?: unknown; last_error?: unknown }
+    return {
+      count: typeof parsed.fail_count === 'number' ? parsed.fail_count : 0,
+      reason: typeof parsed.last_error === 'string' ? parsed.last_error : undefined,
+    }
+  } catch {
+    return { count: 0 }
+  }
+}
+
+/** 确认意图跟随抽屉的任务编号。状态刷新后即使不再能重试，也不能把原确认按钮变成取消操作。 */
+export function useTaskActions(
+  task: TaskView | null | undefined,
+  initialRetry: boolean,
+  onClose: (dispatchedId?: number) => void,
+) {
+  const mutation = useTaskMutation()
+  const [retryMode, setRetryMode] = useState(initialRetry)
+  const { isPending: busy, error } = mutation
+
+  /** 切换到重试确认时清除上次取消失败的提示。 */
+  function requestRetry() {
+    mutation.reset()
+    setRetryMode(true)
+  }
+
+  /** 提交前用最新任务复核。只有当前抽屉还在时，成功回执才能关闭它。 */
+  function confirm() {
+    if (!task || busy || (retryMode ? !canRetry(task) : TERMINAL.has(task.status))) return
+    mutation.mutate(
+      { id: task.id, retry: retryMode },
+      {
+        onSuccess: () => onClose(retryMode ? task.id : undefined),
+      },
+    )
+  }
+
+  const message =
+    error &&
+    (retryMode && !isApiError(error)
+      ? '未能确认派发结果，请先刷新任务状态'
+      : (error.message ?? '取消失败'))
+  return { busy, retryMode, message, requestRetry, confirm }
+}

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Channel;
@@ -97,7 +98,7 @@ public sealed class ReleaseTests
         using var handler = new ResponseHandler(_ => throw inner);
         using var client = new HttpClient(handler);
         using var gateway = new HttpGateway(client, clock);
-        Task<byte[]> Fetch() => gateway.GetAsync(ReleaseList.Home, default);
+        Task<byte[]> Fetch() => gateway.GetLocalAsync(ReleaseList.Home, default);
         var error = RoundEngine.Describe(await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch));
         Assert.Contains("Crawler:AllowFakeIp", error);
         Assert.DoesNotContain("sensitive", error);
@@ -127,6 +128,34 @@ public sealed class ReleaseTests
         var denied = Assert.ThrowsExactly<HttpRequestException>(() => proxy.SelectTargets([IPAddress.Loopback]));
         Assert.Contains("公开地址", RoundEngine.Describe(denied));
         Assert.DoesNotContain("AllowFakeIp", RoundEngine.Describe(denied));
+    }
+
+    /// <summary>连接回调可以把 DNS 异常包装为普通连接错误。诊断与重试计数要依据同一原因。</summary>
+    [TestMethod]
+    [DataRow(SocketError.HostNotFound)]
+    [DataRow(SocketError.TryAgain)]
+    [DataRow(SocketError.NoData)]
+    [DataRow(SocketError.NoRecovery)]
+    public void WrappedDnsFailureDefersWithoutChargingContent(SocketError reason)
+    {
+        var error = new HttpRequestException(HttpRequestError.ConnectionError, "连接失败",
+            new IOException("解析失败", new SocketException((int)reason)));
+        Assert.AreEqual("来源 DNS 解析失败", RoundEngine.Describe(error));
+        Assert.IsTrue(SourceFailure.WasDeferred(error));
+    }
+
+    /// <summary>不能仅按外层连接错误豁免重试，已收到的来源拒绝也要保留原有计罚。</summary>
+    [TestMethod]
+    public void DeferredRequestsRequireEvidenceBeforeSend()
+    {
+        Assert.IsTrue(SourceFailure.WasDeferred(new HttpRequestException(HttpRequestError.NameResolutionError)));
+        Assert.IsFalse(SourceFailure.WasDeferred(new HttpRequestException(HttpRequestError.ConnectionError,
+            "连接中断", new SocketException((int)SocketError.ConnectionReset))));
+        var response = new HttpRequestException("网关失败", new SocketException((int)SocketError.HostNotFound),
+            HttpStatusCode.BadGateway);
+        Assert.IsFalse(SourceFailure.WasDeferred(response));
+        Assert.AreEqual("来源响应 HTTP 502", RoundEngine.Describe(response));
+        Assert.IsFalse(SourceFailure.WasDeferred(SourceFailure.Restricted("来源拒绝")));
     }
 
     [TestMethod]
@@ -160,7 +189,7 @@ public sealed class ReleaseTests
         using var gateway = new HttpGateway(client, new Clock());
         var inspected = false;
         await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
-            gateway.GetAsync(ReleaseList.Home, CancellationToken.None, inspect: _ => inspected = true));
+            gateway.GetLocalAsync(ReleaseList.Home, CancellationToken.None, inspect: _ => inspected = true));
         Assert.IsFalse(inspected);
         Assert.AreEqual(1, handler.Calls);
     }
@@ -185,7 +214,7 @@ public sealed class ReleaseTests
         });
         using var client = new HttpClient(handler);
         using var gateway = new HttpGateway(client, clock);
-        Task<byte[]> Fetch() => gateway.GetAsync(ReleaseList.Home, CancellationToken.None);
+        Task<byte[]> Fetch() => gateway.GetLocalAsync(ReleaseList.Home, CancellationToken.None);
         var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch);
         Assert.AreEqual(status, error.StatusCode);
         Assert.AreEqual($"来源响应 HTTP {(int)status}", RoundEngine.Describe(error));
@@ -193,7 +222,7 @@ public sealed class ReleaseTests
         await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch);
         Assert.AreEqual(1, handler.Calls);
         clock.Now = clock.Now.AddMinutes(1);
-        await Assert.ThrowsAsync<OperationCanceledException>(() => gateway.GetAsync(ReleaseList.Home, new CancellationToken(true)));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => gateway.GetLocalAsync(ReleaseList.Home, new CancellationToken(true)));
         Assert.AreEqual(1, handler.Calls);
         await Assert.ThrowsExactlyAsync<HttpRequestException>(Fetch);
         Assert.AreEqual(2, handler.Calls);

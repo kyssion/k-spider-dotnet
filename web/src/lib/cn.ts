@@ -1,8 +1,16 @@
 import { clsx, type ClassValue } from 'clsx'
-import { createTailwindMerge, validators } from 'tailwind-merge'
+import { createTailwindMerge } from 'tailwind-merge'
+
+// 仅匹配控制台用到的数值、字号和长度，避免将整套图像、阴影和渐变校验器打入入口。
+const anyValue = () => true
+const numeric = (value: string) => /^\d+(?:\.\d+)?$/.test(value)
+const fontSize = (value: string) => /^(?:\d*(?:xs|xl)|sm|md|lg)$/.test(value)
+// text 和 border 同时用于长度与颜色，任意颜色不能覆盖字号或边框宽度。
+const lengthValue = (value: string) =>
+  /^\[(?:length:.+|(?:\d*\.)?\d+(?:px|r?em|%|vw|vh)|0|(?:clamp|min|max|calc)\(.+\))\]$/.test(value)
 
 /**
- * 只为本项目组件允许覆盖的样式建立冲突组。修饰符、任意值解析和缓存仍交给 tailwind-merge。
+ * 只为本项目组件允许覆盖的样式建立冲突组。修饰符、类名拆分和缓存仍交给 tailwind-merge。
  * 新增同前缀不同属性时需拆组，并在 cn.test.ts 中与完整规则对照。
  */
 const merge = createTailwindMerge(() => ({
@@ -18,22 +26,22 @@ const merge = createTailwindMerge(() => ({
     ...Object.fromEntries(
       'w h size min-w max-w min-h max-h grid-cols gap gap-x gap-y p px py pt pb pl pr m mx my mt mb ml mr items leading whitespace opacity cursor shrink scroll-mt overflow overflow-x overflow-y inset inset-y inset-x top right bottom left space-y place-items pointer-events scale rotate animate tracking appearance justify-items wrap break'
         .split(' ')
-        .map((prefix) => [prefix, [{ [prefix]: [validators.isAny] }]]),
+        .map((prefix) => [prefix, [{ [prefix]: [anyValue] }]]),
     ),
     display: ['block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'hidden'],
     position: ['absolute', 'fixed', 'sticky', 'relative', 'static'],
-    transition: ['transition', { transition: [validators.isAny] }],
-    flex: [{ flex: ['none', 'auto', 'initial', validators.isNumber] }],
+    transition: ['transition', { transition: [anyValue] }],
+    flex: [{ flex: ['none', 'auto', 'initial', numeric] }],
     direction: ['flex-row', 'flex-col', 'flex-row-reverse', 'flex-col-reverse'],
     flexWrap: ['flex-wrap', 'flex-nowrap', 'flex-wrap-reverse'],
     justify: [
       { justify: ['start', 'end', 'center', 'between', 'around', 'evenly', 'normal', 'stretch'] },
     ],
-    radius: ['rounded', { rounded: [validators.isAny] }],
+    radius: ['rounded', { rounded: [anyValue] }],
     // 对齐、字号与前景色共享 text 前缀，边框宽度和颜色也必须能同时生效。
     align: [{ text: ['left', 'center', 'right', 'justify', 'start', 'end'] }],
-    fontSize: [{ text: ['base', validators.isTshirtSize, validators.isArbitraryLength] }],
-    color: [{ text: [validators.isAny] }],
+    fontSize: [{ text: ['base', fontSize, lengthValue] }],
+    color: [{ text: [anyValue] }],
     weight: [
       {
         font: [
@@ -50,9 +58,9 @@ const merge = createTailwindMerge(() => ({
       },
     ],
     family: ['font-mono', 'font-sans', 'font-serif'],
-    background: [{ bg: [validators.isAny] }],
-    border: ['border', { border: [validators.isNumber, validators.isArbitraryLength] }],
-    borderColor: [{ border: [validators.isAny] }],
+    background: [{ bg: [anyValue] }],
+    border: ['border', { border: [numeric, lengthValue] }],
+    borderColor: [{ border: [anyValue] }],
   },
   // 后写的复合属性能替代单向属性，反过来必须保留未被覆盖的方向。
   conflictingClassGroups: {

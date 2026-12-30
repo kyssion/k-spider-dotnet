@@ -13,6 +13,7 @@ import { Button, RefreshButton } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Icon } from '../components/ui/Icon'
 import { useAdapterCatalog } from '../features/channels/queries'
+import { positiveInt } from '../lib/listParams'
 
 const PAGE_SIZE = 20
 
@@ -117,7 +118,7 @@ export function AdapterCatalogPage() {
         [item.name, item.code, item.parserCode].some((value) => value.toLowerCase().includes(word)),
     ) ?? []
   const page = Math.min(
-    Math.max(1, Number.parseInt(params.get('page') ?? '', 10) || 1),
+    positiveInt(params.get('page')) ?? 1,
     Math.max(1, Math.ceil(matches.length / PAGE_SIZE)),
   )
 

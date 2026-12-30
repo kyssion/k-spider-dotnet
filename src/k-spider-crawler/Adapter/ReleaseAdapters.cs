@@ -6,7 +6,6 @@ namespace KSpider.Crawler.Adapter;
 internal interface IListEndpoint : ISourceAdapter
 {
     Uri Address { get; }
-    string KeyPrefix { get; }
     string DetailCode { get; }
 }
 
@@ -25,7 +24,6 @@ internal sealed class ReleaseList : IListEndpoint
     internal static readonly Uri Home = new("https://www.stats.gov.cn/sj/zxfb/");
 
     public Uri Address => Home;
-    public string KeyPrefix => "stats.zxfb";
     public string DetailCode => ReleaseDetail.Code;
 }
 

@@ -31,4 +31,4 @@
 
 ## 验收结论
 
-2026-12-23 通过。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 覆盖切换预设与保留扩展。[RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 直接加载表单预设，验证同篇列表和详情。[RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 在独立 PostgreSQL 逐字节比对两个来源的原文。HTTP 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 登记的响应，本轮未访问财经实站。
+2026-12-23 通过。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 覆盖切换预设与保留扩展。[RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 直接加载表单预设，验证同篇列表和详情。[ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs)、[HtmlNewsLiveTests.cs](../../tests/k-spider-crawler-tests/HtmlNewsLiveTests.cs) 在独立 PostgreSQL 逐字节比对两个来源的原文。HTTP 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 登记的响应，本轮未访问财经实站。

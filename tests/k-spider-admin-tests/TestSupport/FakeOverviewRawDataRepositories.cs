@@ -31,13 +31,7 @@ internal sealed class FakeRawDataRepository : IRawDataRepository
         CancellationToken cancellationToken)
     {
         LastQuery = query;
-        var page = Math.Max(1, query.Page);
-        var pageSize = Math.Clamp(query.PageSize, 1, 100);
-        var items = Sources
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .ToList();
-        return Task.FromResult(new PageResult<RawDataSourceRecord>(items, page, pageSize, Sources.Count));
+        return Task.FromResult(FakePagination.Slice(Sources, query.Page, query.PageSize));
     }
 
     public Task<RawDataSourceRecord?> GetSourceAsync(long id, CancellationToken cancellationToken)
@@ -56,18 +50,8 @@ internal sealed class FakeRawDataRepository : IRawDataRepository
         int pageSize,
         CancellationToken cancellationToken)
     {
-        var normalizedPage = Math.Max(1, page);
-        var normalizedPageSize = Math.Clamp(pageSize, 1, 100);
         var sourceDetails = Details.Where(detail => detail.SourceId == sourceId).ToList();
-        var items = sourceDetails
-            .Skip((normalizedPage - 1) * normalizedPageSize)
-            .Take(normalizedPageSize)
-            .ToList();
-        return Task.FromResult(new PageResult<RawDataDetailRecord>(
-            items,
-            normalizedPage,
-            normalizedPageSize,
-            sourceDetails.Count));
+        return Task.FromResult(FakePagination.Slice(sourceDetails, page, pageSize));
     }
 
     public Task<RawDataDetailRecord?> GetDetailAsync(long id, CancellationToken cancellationToken)

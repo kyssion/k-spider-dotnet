@@ -1,7 +1,7 @@
 # 测试与门禁
 
 > 状态：持续更新
-> 最后更新：2026-12-27
+> 最后更新：2026-12-30
 
 日常开发先看本文「当前门禁与目标门禁」，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。排查漏稿、检索超时和加工积压时查 [measurements.md](measurements.md)。
 
@@ -15,7 +15,7 @@
 | v2 架构 / 契约守卫 | `tests/k-spider-guards/` | 是 | 解决方案布局、三份 DDL 幂等及建表与守卫清单双向核对、表注释、CPM/编译门禁配置 |
 | gRPC 契约 | `tests/k-spider-grpc-tests/` | 是 | v1 双向流、oneof、字段编号与类型、消息往返、执行快照 |
 | admin 核心测试 | `tests/k-spider-admin-tests/` | 是 | 任务状态机、schedule、同渠道互斥、手动建单、任务生命周期、对账重派/放弃、DI 图；渠道启停、安全头、异常边界与匿名访问的 HTTP 行为（进程内 Kestrel + 内存仓储） |
-| crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 适配器发现与规则、已接入渠道的真实响应、注册与连接限制、去重键与 HTTP 冷却 |
+| crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 适配器发现与规则、已接入渠道的真实响应、注册与连接限制、去重键与 HTTP 冷却。[HttpGatewayTests.cs](../../tests/k-spider-crawler-tests/HttpGatewayTests.cs) 对照轮次取消与请求超时的许可归还 |
 | process 服务 | `tests/k-spider-process-tests/` | 是，排除 Live | 解析已登记文章原文、校验批量、周期和重放参数 |
 | crawler 与 process PostgreSQL Live | 上述两个项目 | 否 | 采集轮写入、并发上限、排队取消、失败重试与重放，见本文各服务的 Live 说明。采集恢复边界见 [0019-crawl-recovery.md](../40-specs/0019-crawl-recovery.md) |
 | admin PostgreSQL Live | `tests/k-spider-admin-tests/Live/` | 否 | 仓储与 TLS 双节点故障恢复，需 `K_SPIDER_LIVE_DB`，按 `TestCategory=Live` 排除 |
@@ -97,6 +97,14 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 ### crawler PostgreSQL Live
 
+[RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 统一管理每例的连接、基线和清理。以下场景共用该测试类的 Live 分类与初始化入口。
+
+- [CommitLiveTests.cs](../../tests/k-spider-crawler-tests/CommitLiveTests.cs) 通过延迟触发器区分许可、目录同步的提交错误与执行错误，故障移除后复用同一入口重试。
+- [DispatchLiveTests.cs](../../tests/k-spider-crawler-tests/DispatchLiveTests.cs) 覆盖派发换代、到期与取消，[HostCooldownLiveTests.cs](../../tests/k-spider-crawler-tests/HostCooldownLiveTests.cs) 核对站点许可和共享冷却。
+- [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 通过表锁分别阻塞许可申请、归属复核和冷却发布。触发器拒写时用序列核对归还次数，用 HTTP 处理器独立核对实际发送次数。
+- [DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 检查列表发现、扫描上限和重启回填。[ListWritesLiveTests.cs](../../tests/k-spider-crawler-tests/ListWritesLiveTests.cs) 与 [DetailWritesLiveTests.cs](../../tests/k-spider-crawler-tests/DetailWritesLiveTests.cs) 分别检查页提交和单条拒写。
+- [ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs) 验证历史资源沿用发现时的规则，[HtmlNewsLiveTests.cs](../../tests/k-spider-crawler-tests/HtmlNewsLiveTests.cs) 核对 HTML 来源的同篇原文和多轮写入。
+
 [0028-running-recovery.md](../40-specs/0028-running-recovery.md) 的组合场景在原定时测试外增加一条预先持锁的真实列表待办，先接入受限节点，再接入可回填的节点。每个条件最多等待 35 秒，任一超时均失败。通过管理接口模拟操作员确认许可，重放首次提交后丢弃回执。浏览器刷新和会话存储异常另用离线 E2E 注入。
 
 [ScheduledLiveTests.cs](../../tests/k-spider-crawler-tests/ScheduledLiveTests.cs) 在独立 schema 运行两个只允许各自登记域名的 worker，生产网关的底层 HTTP 处理器只返回登记的首篇列表和正文。自动调度同时验证多轮覆盖和跳过重复，核对跨重启重连、积压补齐、原文字节与文章接口。发布演练由脚本将 K_SPIDER_LIVE_PACKAGE 指向校验后的管理与加工程序，采集 worker 来自当前测试构建。单独 Live 使用同配置构建的两个子进程。仅允许使用可信包，测试账号须能启动回环服务。
@@ -117,9 +125,15 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 ### admin PostgreSQL Live
 
-[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 schema 与临时 HTTP 端口核对总览、仓储分页、清理后调度恢复、文章版本、重放分页与并发恢复、周期告警、整轮到期、保留期预览及缺失列或约束。用例关闭后台循环，定时触发另行验证。
+[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 为每例创建独立 schema 和临时 HTTP 端口，关闭后台循环，先停止宿主再回收 schema。场景文件共用同一个测试类，按完整类名筛选仍会覆盖所有分文件。
 
-[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 需要临时回环端口与创建 schema 的权限。它使用本次生成的测试证书和两个 gRPC 客户端，手动驱动对账。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
+- [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在本例 schema 中设置延迟触发器和唯一约束，分别从任务仓储、渠道仓储检查提交结果。
+- [OverviewLiveTests.cs](../../tests/k-spider-admin-tests/Live/OverviewLiveTests.cs) 核对只读总览、异常历史和大页码。[OperationsLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsLiveTests.cs) 检查文章版本与保留期预览，[ReplayLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReplayLiveTests.cs) 负责重放去重、分页和并发恢复。
+- [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 验证调度进度、并发建单和手动重试竞争。离线 [ChannelScheduleEvaluatorTests.cs](../../tests/k-spider-admin-tests/ChannelScheduleEvaluatorTests.cs) 用同一组时刻对照调度和巡检。
+- [ReconciliationLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReconciliationLiveTests.cs) 覆盖对账续读和截止时间，[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 验证启动前拒绝结构漂移。
+- [MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs) 检查队列压力和周期告警，[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对故障版本和人工恢复条件。
+
+[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 需要临时回环端口与创建 schema 的权限。它使用本次生成的测试证书和独立的 gRPC 流，手动驱动对账。应答故障由测试宿主拦截指定流的写入，旧流清理以服务端退出信号为准。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
 
 同目录的仓储用例直接调用真实仓储，覆盖总览、资源筛选、分类与渠道维护、任务条件更新和建单时的状态复核；
 用例带 `TestCategory=Live`，默认 `verify.sh` 与日常 CI 均排除，独立发布演练见本文「发布演练」。

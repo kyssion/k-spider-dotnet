@@ -1,7 +1,7 @@
 # k-spider-crawler 技术文档
 
 > 状态：已确认
-> 最后更新：2026-12-27
+> 最后更新：2026-12-30
 
 本文定义抓取服务的分层、适配器边界、抓取流程、反爬与数据访问；模块状态见根
 [README.md](../../README.md) 状态表。数据模型、调度与平台架构见本文「相关文档」。
@@ -33,6 +33,8 @@
 - 线程安全与无状态：游标与页状态走参数/返回值，不用可变实例字段；
 - 代码注册表按编码取用，未知编码加载即抛（fail-fast）；渠道行存 `source_adapter` / `detail_adapter` 编码；目录登记规则见 [data-model.md](data-model.md)；
 - 列表全文采用下文的专用配对，其他来源不得凭适配器同名推断已经取得详情。
+
+保存渠道和恢复任务时，[ChannelExecution.cs](../../src/k-spider-grpc/ChannelExecution.cs) 检查快照版本、写入模式和预算，再由 [AdapterRules.cs](../../src/k-spider-grpc/AdapterRules.cs) 校验角色配对及来源限制。节点按适配器目录绑定解析器。来源键前缀和规范地址由列表解析器给出，统计局的两种入口共用 [ReleaseParser.cs](../../src/k-spider-crawler/Parser/ReleaseParser.cs)。键的组成见 [data-model.md](data-model.md)「record_key」。
 
 ### 代码注册与同步
 
@@ -115,9 +117,14 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 - 增量消费见 [process.md](process.md)；crawler repository 只负责写入并正确刷新 `update_time`，不得依赖数据库默认值替代更新；
 - 数据访问异常包 `KDbException`，不与数据失败混用重试计数。
 
+[RoundRepository.cs](../../src/k-spider-crawler/Repository/RoundRepository.cs) 统一核对派发代次并管理批次事务。只有批内失败且显式回滚成功才标记 `RolledBack`。提交异常保留驱动错误，不能据此断言失败页。[AdapterCatalog.cs](../../src/k-spider-crawler/Repository/AdapterCatalog.cs) 的登记和 [HostCooldown.cs](../../src/k-spider-crawler/Repository/HostCooldown.cs) 的许可抢占也分开处理执行与提交，提交阶段出错不能当作锁繁忙继续抢占。
+
+按写入阶段查找实现时，列表、同页全文和页进度见 [ListWrites.cs](../../src/k-spider-crawler/Repository/ListWrites.cs)，详情领取、归还与内容失败见 [DetailQueue.cs](../../src/k-spider-crawler/Repository/DetailQueue.cs)，回填成功、单行拒写和隔离退避见 [DetailWrites.cs](../../src/k-spider-crawler/Repository/DetailWrites.cs)。
+
 ### 抓取内核
 
-- HttpGateway：唯一 HTTP 出口；节点内共享客户端并控制最小间隔，跨节点占用和冷却见 [distributed.md](distributed.md)「采集故障与主机冷却」。
+- [HttpGateway.cs](../../src/k-spider-crawler/Kernel/HttpGateway.cs) 是唯一 HTTP 出口。列表和历史详情都由引擎传入派发身份和 `IHostPermits`，等待结束后复核归属。`GetLocalAsync` 仅供无数据库的解析测试使用。
+- [HostGate.cs](../../src/k-spider-crawler/Kernel/HostGate.cs) 管理每个主机的排队与最小间隔。一次许可覆盖发送和载荷检查，先由仓储归还共享许可，再释放本机信号量。跨节点占用和冷却见 [distributed.md](distributed.md)「采集故障与主机冷却」。
 
 以下为目标设计，尚未纳入 v2 采集路径。
 
@@ -144,7 +151,9 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 
 详情写入只对单条数据、约束和显式拒写错误隔离，继续处理健康资源，批末报告故障。连接、提交、任务统计失败和取消不判作单行拒写。领取排除暂停或仍在等待的当前输入。
 
-请求前须取得共享许可。遇到冷却时保留原期限。冷却、解析域名失败或连接前地址策略拒绝均不消耗内容重试次数。共享状态不可核对时禁止访问。释放异常使用原令牌最多再补记两次，已提交的响应不得刷新等待期限。失联保护与恢复编号见 [distributed.md](distributed.md)「采集故障与主机冷却」。先读取响应头，保留响应头中的等待要求至载荷检查完成。正常成功和普通内容格式错误不触发主机等待。发送前的任务复核见 [distributed.md](distributed.md)「重派与取消」。成功正文仍受 8 MiB 和请求超时限制，主机许可覆盖来源限制判定。识别验证页或来源业务拒绝时发布冷却，记录实际请求的失败，停止本轮访问该主机。已在冷却的历史详情保留队列位置，跳过受阻主机后继续领取其他允许的资源。等待不占详情请求名额，实际发送计入名额。批末保留失败原因。隔离与恢复见 [distributed.md](distributed.md)「采集故障与主机冷却」。
+请求前须取得共享许可。遇到冷却时保留原期限。冷却、解析域名失败或连接前地址策略拒绝均不消耗内容重试次数。[SourceFailure.cs](../../src/k-spider-crawler/Kernel/SourceFailure.cs) 根据 HTTP 错误类别或连接回调内层的套接字错误识别 DNS 解析失败，诊断和扣次共用判据。
+
+共享状态不可核对时禁止访问。释放异常使用原令牌最多再补记两次，已提交的响应不得刷新等待期限。失联保护与恢复编号见 [distributed.md](distributed.md)「采集故障与主机冷却」。先读取响应头，保留响应头中的等待要求至载荷检查完成。正常成功和普通内容格式错误不触发主机等待。发送前的任务复核见 [distributed.md](distributed.md)「重派与取消」。成功正文仍受 8 MiB 和请求超时限制，主机许可覆盖来源限制判定。识别验证页或来源业务拒绝时发布冷却，记录实际请求的失败，停止本轮访问该主机。已在冷却的历史详情保留队列位置，跳过受阻主机后继续领取其他允许的资源。等待不占详情请求名额，实际发送计入名额。批末保留失败原因。隔离与恢复见 [distributed.md](distributed.md)「采集故障与主机冷却」。
 
 旧资源按保存的适配器和详情目标核对节点能力。不能处理时记录等待原因并归还待办，不消耗内容重试或详情名额。同轮向前扫描，额外领取并归还的资源上限为 32 条。已识别的受阻主机在领取查询中避让，同主机剩余待办不逐条占用这个上限。后续领取过滤已知不兼容项，兼容时沿用原快照补齐。只允许部署方配置的域名。列表与详情分别在各自的写入事务记录产出，见 [admin.md](admin.md)「持续运行接口」。匹配异常提示页、空壳或不完整响应应停止相应内容的写入。
 

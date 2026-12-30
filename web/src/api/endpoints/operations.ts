@@ -1,5 +1,15 @@
-import { apiRequest, buildQuery } from '../client'
-import type { PageResponse } from '../types'
+import {
+  apiCommand,
+  apiDetail,
+  apiReceipt,
+  apiRequest,
+  apiPage,
+  apiRows,
+  buildQuery,
+  targetId,
+} from '../client'
+import { ApiError } from '../errors'
+import { UUID } from '../../lib/listParams'
 
 /** 列表省略正文，失败记录使用原始详情编号定位。 */
 export interface Article {
@@ -29,7 +39,8 @@ export interface ArticleFilters {
   publishedFrom?: string
   publishedTo?: string
   q: string
-  channelId?: number
+  /** 仅用作查询参数，原样传给服务端校验，避免 bigint 在浏览器中被舍入。 */
+  channelId?: string
   status: string
 }
 
@@ -120,10 +131,10 @@ export interface HostWait {
  * @param id 运行保障返回的本次恢复编号。
  * @returns 操作完成信号。
  */
-export function resumeHost(id: string) {
-  return apiRequest<void>('/api/host-reviews/' + encodeURIComponent(id) + '/resume', {
-    method: 'POST',
-  })
+export async function resumeHost(id: string) {
+  if (typeof id !== 'string' || !UUID.test(id))
+    throw new ApiError(400, 'validation', '主机核对编号无效')
+  return apiCommand('/api/host-reviews/' + id + '/resume')
 }
 
 /** 保留日志键与规则名，定位一律取服务端给出的编号。 */
@@ -228,10 +239,7 @@ export interface Operations {
  * @returns 不含正文的结果页。
  */
 export function listArticles(filters: ArticleFilters, signal?: AbortSignal) {
-  return apiRequest<PageResponse<Article>>(
-    '/api/articles' + buildQuery({ ...filters, pageSize: 20 }),
-    { signal },
-  )
+  return apiPage<Article>('/api/articles' + buildQuery({ ...filters, pageSize: 20 }), { signal })
 }
 
 /**
@@ -240,7 +248,7 @@ export function listArticles(filters: ArticleFilters, signal?: AbortSignal) {
  * @returns 包含正文或解析失败原因的记录。
  */
 export function getArticle(id: number) {
-  return apiRequest<Article>('/api/articles/' + id)
+  return apiDetail<Article>('/api/articles', id)
 }
 
 /** 作业过滤字段和页码同步写入地址栏，支持刷新后继续追踪。 */
@@ -256,17 +264,15 @@ export interface JobFilters {
  * @returns 保留范围内的作业页。
  */
 export function listArticleJobs(filters: JobFilters) {
-  return apiRequest<PageResponse<ArticleJob>>(
-    '/api/article-jobs/history' + buildQuery({ ...filters, pageSize: 10 }),
-  )
+  return apiPage<ArticleJob>('/api/article-jobs/history' + buildQuery({ ...filters, pageSize: 10 }))
 }
 
 /** 从已提交游标恢复暂停作业。
  * @param id 原重放作业编号。
  * @returns 恢复请求的完成信号。
  */
-export function resumeArticleJob(id: number) {
-  return apiRequest<void>('/api/article-jobs/' + id + '/resume', { method: 'POST' })
+export async function resumeArticleJob(id: number) {
+  return apiCommand('/api/article-jobs/' + targetId(id) + '/resume')
 }
 
 /** 读取保留期影响和告警，不触发任何治理写操作。
@@ -284,11 +290,10 @@ export function getOperations() {
  * @param range.requestId 同一次确认的重试共用编号。
  * @returns 可用于追踪进度的作业编号。
  */
-export function replayArticles(range: { fromId: number; toId: number; requestId: string }) {
-  return apiRequest<{ id: number }>('/api/article-jobs', {
-    method: 'POST',
-    body: JSON.stringify(range),
-  })
+export async function replayArticles(range: { fromId: number; toId: number; requestId: string }) {
+  targetId(range.fromId)
+  targetId(range.toId)
+  return apiReceipt('/api/article-jobs', 202, 'id', range)
 }
 
 /** 等待重试或暂停的当前输入，恢复使用独立故障编号。 */
@@ -307,15 +312,15 @@ export interface ArticleFault {
  * @returns 最多一百条仍需处置的记录。
  */
 export function listArticleFaults(after: number) {
-  return apiRequest<ArticleFault[]>('/api/article-faults' + buildQuery({ after }))
+  return apiRows<ArticleFault>('/api/article-faults' + buildQuery({ after }))
 }
 
 /** 仅恢复已核对的暂停版本。
  * @param id 隔离记录编号。
  * @returns 允许再次增量加工的确认。
  */
-export function resumeArticleFault(id: number) {
-  return apiRequest<void>('/api/article-faults/' + id + '/resume', { method: 'POST' })
+export async function resumeArticleFault(id: number) {
+  return apiCommand('/api/article-faults/' + targetId(id) + '/resume')
 }
 
 /** 当前资源输入的详情拒写，操作编号在输入改变后失效。 */
@@ -334,13 +339,13 @@ export interface DetailFault {
  * @returns 当前版本仍在退避或暂停的记录。
  */
 export function listDetailFaults(after: number) {
-  return apiRequest<DetailFault[]>('/api/detail-faults' + buildQuery({ after }))
+  return apiRows<DetailFault>('/api/detail-faults' + buildQuery({ after }))
 }
 
 /** 清除当前输入的暂停状态，等待后续轮次回填。
  * @param id 当前隔离编号。
  * @returns 恢复确认。
  */
-export function resumeDetailFault(id: number) {
-  return apiRequest<void>('/api/detail-faults/' + id + '/resume', { method: 'POST' })
+export async function resumeDetailFault(id: number) {
+  return apiCommand('/api/detail-faults/' + targetId(id) + '/resume')
 }

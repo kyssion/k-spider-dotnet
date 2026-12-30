@@ -177,7 +177,7 @@ public sealed partial class ConsoleLiveTests
     [TestMethod]
     public Task ProgressUpgradeIsRepeatable() => WithConsoleAsync(async (_, db, services, ct) =>
     {
-        var store = services.GetRequiredService<PostgresOperationsRepository>();
+        var store = services.GetRequiredService<PostgresSchemaCheck>();
         await using var sql = new NpgsqlCommand("""
             ALTER TABLE sys_article_job DROP COLUMN last_progress_at;
             INSERT INTO sys_article_job(kind,status,from_id,to_id,last_id,storage_failures)

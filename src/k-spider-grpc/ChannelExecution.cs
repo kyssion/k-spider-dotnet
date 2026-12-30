@@ -163,95 +163,15 @@ public sealed record ChannelExecution(int Version, string SourceAdapter, string 
         {
             throw new FormatException("列表保存上限仅适用于跳过重复");
         }
-        // 列表全文只有一个固定窗口。配对编码将旧节点排除在外，禁止覆盖或另设会切断半页的预算。
-        if (FlashRole(SourceAdapter) || FlashRole(DetailAdapter))
-        {
-            var cursor = SourceAdapter == "glh.live.list";
-            const string live = "https://www.gelonghui.com/api/live-channels/all/lives/v4?category=all&liveId=";
-            const string stock = "https://news.10jqka.com.cn/tapp/news/push/stock/?page=";
-            const string suffix = "&pagesize=50&track=website&tag=";
-            if (SourceAdapter is not ("glh.live.list" or "ths.flash.list") ||
-                DetailAdapter != (cursor ? "glh.live.detail" : "ths.flash.detail") || WriteMode != "skip" ||
-                Crawl is not { MaxPages: 2, DiscoveryLimit: null, LinkAttribute: null, DetailHost: null } ||
-                Crawl.BatchLimit != (cursor ? 30 : 100) ||
-                Crawl.ListUrl != (cursor ? live + "&limit=15" : stock + "1" + suffix) ||
-                Crawl.PageUrl != (cursor ? live + "{page}&limit=15" : stock + "{page}" + suffix) ||
-                Crawl.ItemPath != (cursor ? "$.result" : "$.data.list") ||
-                Crawl.LinkPath != (cursor ? "route" : "url") || Crawl.DetailPath != (cursor ? "content" : "digest"))
-            {
-                throw new FormatException("快讯仅允许配套的固定双页预设与跳过重复模式");
-            }
-            Crawl.Check(true, true, false);
-            return;
-        }
-        // 专用 JSON 编码在任一角色出现都要完整匹配，防止未知适配器的兼容路径放过错配。
-        if (JsonPair(SourceAdapter) || JsonPair(DetailAdapter))
-        {
-            var wscn = SourceAdapter == "wscn.article.list";
-            var list = wscn ? "https://api-one-wscn.awtmt.com/apiv1/content/articles?limit=30" :
-                "https://np-listapi.eastmoney.com/comm/web/getNewsByColumns?client=web&biz=web_news_col&column=344&order=2&page_index=1&page_size=20&req_trace=1&fields=code,showTime,title,mediaName,summary,image,url,uniqueUrl,Np_dst";
-            var host = wscn ? "api-one-wscn.awtmt.com" : "newsinfo.eastmoney.com";
-            if (SourceAdapter is not ("wscn.article.list" or "eastmoney.news.list") ||
-                DetailAdapter != (wscn ? "wscn.article.detail" : "eastmoney.news.detail") ||
-                Crawl is not { MaxPages: 1, PageUrl: null, LinkAttribute: null } || Crawl.ListUrl != list ||
-                Crawl.DetailHost != host || Crawl.ItemPath != (wscn ? "$.data.items" : "$.data.list") ||
-                Crawl.LinkPath != (wscn ? "id" : "code") ||
-                Crawl.DetailPath != (wscn ? "$.data.content" : "$.data.Art_Content"))
-            {
-                throw new FormatException("JSON 文章仅允许配套的预设入口、字段和详情主机");
-            }
-            Crawl.Check(true, true, false);
-            return;
-        }
-        var stats = SourceAdapter == "stats.zxfb.list" && DetailAdapter == "stats.zxfb.detail";
-        // 专用列表以新编码区分节点能力，不能让只懂通用选择器的旧节点接单。
-        var newsHost = SourceAdapter switch
-        {
-            "csrc.news.list" => "www.csrc.gov.cn",
-            "ths.today.list" => "news.10jqka.com.cn",
-            _ => null,
-        };
-        if (newsHost is not null)
-        {
-            if (DetailAdapter != "web.html.detail" || Crawl is null || Crawl.Page(1).Host != newsHost ||
-                !string.Equals(Crawl.DetailHost ?? newsHost, newsHost, StringComparison.OrdinalIgnoreCase))
-            {
-                throw new FormatException($"该列表仅允许 {newsHost} 同站 HTML 详情，需填写采集规则");
-            }
-            Crawl.Check(false, false, false);
-            return;
-        }
-        if (DetailAdapter is "csrc.news.list" or "ths.today.list")
-        {
-            throw new FormatException("专用文章列表不能作为详情适配器");
-        }
-        var web = SourceAdapter is "web.html.list" or "web.json.list" &&
-                  DetailAdapter is "web.html.detail" or "web.json.detail";
-        if (!stats && !web && (Crawl is not null || SourceAdapter.StartsWith("web.", StringComparison.Ordinal) ||
-            DetailAdapter.StartsWith("web.", StringComparison.Ordinal) ||
-            SourceAdapter == "stats.zxfb.list" || DetailAdapter == "stats.zxfb.detail"))
-        {
-            throw new FormatException("请选择配套的列表和详情适配器");
-        }
-        if (web && Crawl is null)
-        {
-            throw new FormatException("通用适配器需要配置采集规则");
-        }
-        Crawl?.Check(SourceAdapter == "web.json.list", DetailAdapter == "web.json.detail", stats);
+        AdapterRules.Validate(this);
     }
-
-    private static bool FlashRole(string code) =>
-        code is "glh.live.list" or "glh.live.detail" or "ths.flash.list" or "ths.flash.detail";
-
-    private static bool JsonPair(string code) =>
-        code is "wscn.article.list" or "wscn.article.detail" or "eastmoney.news.list" or "eastmoney.news.detail";
 
     /// <summary>同一节点必须能拉取列表和详情。历史专用适配器没有声明式入口。</summary>
     public bool AllowsHosts(IReadOnlySet<string>? hosts)
     {
         if (Crawl is null)
         {
-            return SourceAdapter != "stats.zxfb.list" || hosts?.Contains(StatsHost) == true;
+            return SourceAdapter != AdapterRules.StatsList || hosts?.Contains(StatsHost) == true;
         }
         var list = Crawl.Page(1).Host;
         return hosts is not null && hosts.Contains(list) && hosts.Contains(Crawl.DetailHost?.ToLowerInvariant() ?? list);

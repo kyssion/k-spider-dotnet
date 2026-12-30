@@ -153,11 +153,11 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         var parsing = false;
         try
         {
-            await gateway.GetAsync(address, ct, round.Crawl, repository, raw =>
+            await gateway.GetAsync(address, repository, round.Dispatch, ct, round.Crawl, raw =>
             {
                 parsing = true;
                 inspect(raw);
-            }, round.Dispatch);
+            });
         }
         catch (Exception ex) when (reportPage is int page && ex is HttpRequestException or InvalidDataException)
         {
@@ -174,7 +174,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         ct.ThrowIfCancellationRequested();
         // 三种模式沿用原来的单页窗口，只有追新模式可以在列表受阻后继续回填。
         var progress = new PageProgress(1, round.Limit, items.Count >= ChannelRound.ScanLimit, true);
-        await CommitPageAsync(round, list.KeyPrefix, items, items.Count, progress, ct);
+        await CommitPageAsync(round, parser.KeyPrefix, items, items.Count, progress, ct);
     }
 
     /// <summary>用新事务复核代次与已提交页。提交结果未知时不推断失败位置或重复提交。</summary>
@@ -183,9 +183,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
     {
         try
         {
-            return progress.Inline
-                ? await repository.SaveFlashAsync(round, items, discovered, progress, ct)
-                : await repository.SaveListAsync(round, prefix, items, ct, discovered, progress);
+            return await repository.SaveListAsync(round, prefix, items, ct, discovered, progress);
         }
         catch (KDbException ex) when (!ct.IsCancellationRequested)
         {
@@ -221,7 +219,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             long? liveCursor = parser.UsesCursor ? (complete ? 0 : next) : null;
             var entries = rows.Where(row => seen.Add(row.Address)).ToList();
             var progress = new PageProgress(page, round.Limit, false, complete, liveCursor, Inline: true);
-            await CommitPageAsync(round, "web", entries, rows.Count, progress, ct);
+            await CommitPageAsync(round, parser.KeyPrefix, entries, rows.Count, progress, ct);
             if (complete)
             {
                 break;
@@ -240,7 +238,6 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             await DiscoverFlashAsync(round, rule, flash, ct);
             return;
         }
-        var prefix = round.Source == "stats.zxfb.list" ? "stats.zxfb" : "web";
         var skip = round.Mode == "skip";
         var remaining = rule.DiscoveryLimit ?? round.Limit;
         // 追新的保存名额由仓储扣除已有键后计算，不能用详情批量提前截断发现。
@@ -255,7 +252,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             {
                 // 名额耗尽后仍核对后页未保存的新键，数据库已有行和跨页重复项不占名额。
                 var progress = new PageProgress(number, remaining, window.Capped, complete);
-                remaining -= await CommitPageAsync(round, prefix, window.Rows, window.Discovered, progress, ct);
+                remaining -= await CommitPageAsync(round, parser.KeyPrefix, window.Rows, window.Discovered, progress, ct);
             }
             if (complete)
             {
@@ -264,7 +261,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
         if (!skip)
         {
-            await repository.SaveListAsync(round, prefix, window.Rows, ct, window.Discovered);
+            await repository.SaveListAsync(round, parser.KeyPrefix, window.Rows, ct, window.Discovered);
         }
     }
 
@@ -290,7 +287,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
         try
         {
-            return await gateway.GetAsync(address, ct, rule, repository, inspect, task);
+            return await gateway.GetAsync(address, repository, task, ct, rule, inspect);
         }
         catch (HttpRequestException)
         {

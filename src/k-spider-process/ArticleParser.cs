@@ -4,27 +4,28 @@ using HtmlAgilityPack;
 namespace KSpider.Process;
 
 /// <summary>按详情实际来源选择正文容器，避免依赖当前渠道配置或 crawler 实体。</summary>
-internal sealed record ArticleParser(string Host, string Code, int Version, string BodyPath)
+internal sealed record ArticleParser(string Host, string Code, int Version, ArticleFormat Format, string BodyPath)
 {
     internal static readonly ArticleParser[] All = ArticleInputs.Parsers.Select(p =>
-        new ArticleParser(p.Host, p.Code, p.Version, p.Code switch
-        {
-            "stats.zxfb" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' trs_editor_view ')]",
-            "sina.finance" => "//*[@id='artibody']",
-            "nbd.news" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' g-articl-text ')]",
-            "csrc.news" => "//div[contains(concat(' ', normalize-space(@class), ' '), ' detail-news ')]",
-            "ths.today" => "//div[contains(concat(' ', normalize-space(@class), ' '), ' news-content-parsed ')]",
-            InlineFlash.Glh or InlineFlash.Ths or JsonArticle.Wscn or JsonArticle.Eastmoney => string.Empty,
-            _ => throw new InvalidOperationException("文章解析器未登记正文路径"),
-        })).ToArray();
+        new ArticleParser(p.Host, p.Code, p.Version, p.Format, p.Format == ArticleFormat.Html ? HtmlPath(p.Code) : string.Empty)).ToArray();
+
+    // 只有 HTML 需要正文容器。登记缺漏在构建解析器目录时立即暴露。
+    private static string HtmlPath(string code) => code switch
+    {
+        "stats.zxfb" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' trs_editor_view ')]",
+        "sina.finance" => "//*[@id='artibody']",
+        "nbd.news" => "//*[contains(concat(' ', normalize-space(@class), ' '), ' g-articl-text ')]",
+        "csrc.news" => "//div[contains(concat(' ', normalize-space(@class), ' '), ' detail-news ')]",
+        "ths.today" => "//div[contains(concat(' ', normalize-space(@class), ' '), ' news-content-parsed ')]",
+        _ => throw new InvalidOperationException("文章解析器未登记正文路径"),
+    };
 
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     /// <summary>只读取可见文本，缺少标题或正文时不得把整个导航页当作文章。</summary>
     internal (string Title, string Body, DateTime? PublishedAt)? Parse(byte[] raw, string? sourceUrl = null)
     {
-        var isFlash = Code is InlineFlash.Glh or InlineFlash.Ths;
-        if (!isFlash && Code is not (JsonArticle.Wscn or JsonArticle.Eastmoney))
+        if (Format == ArticleFormat.Html)
         {
             return ParseHtml(raw);
         }
@@ -32,7 +33,7 @@ internal sealed record ArticleParser(string Host, string Code, int Version, stri
         try
         {
             // 快讯的列表条目就是完整原文，不要求另有详情请求地址。
-            if (isFlash)
+            if (Format == ArticleFormat.Inline)
             {
                 var flash = InlineFlash.Read(Code, JsonArticle.Parse(raw));
                 return (flash.Title, flash.Body, PublicationTime.Unix(flash.Seconds));

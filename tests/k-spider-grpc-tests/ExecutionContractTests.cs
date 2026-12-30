@@ -11,6 +11,36 @@ public sealed class ExecutionContractTests
     private const string Detail = "web.html.detail";
     private static readonly CrawlRule Rule = new("https://example.org/news/1", "$.data", "url", "div.article");
 
+    /// <summary>通用列表和详情独立选格式，不能因新增专用配对而要求两端同构。</summary>
+    [TestMethod]
+    [DataRow("web.html.list", "web.html.detail")]
+    [DataRow("web.html.list", "web.json.detail")]
+    [DataRow("web.json.list", "web.html.detail")]
+    [DataRow("web.json.list", "web.json.detail")]
+    public void GenericFormatsRemainIndependent(string list, string detail)
+    {
+        var rule = Rule with
+        {
+            ItemPath = list == Source ? "$.data" : "ul li",
+            DetailPath = detail == Detail ? "div.article" : "$.article",
+        };
+        var execution = new ChannelExecution(1, list, detail, "overwrite", rule);
+        execution.Validate();
+        Assert.ThrowsExactly<FormatException>((execution with { Crawl = null }).Validate);
+    }
+
+    /// <summary>历史私有编码仍由节点目录核对，两端都没有专用角色才能使用无规则兼容路径。</summary>
+    [TestMethod]
+    public void LegacyPairCannotCarryRulesOrClaimReservedRoles()
+    {
+        var legacy = ChannelExecution.FromChannel("legacy.list", "legacy.detail", "skip", "{}");
+        Assert.IsTrue(legacy.AllowsHosts(null));
+        Assert.ThrowsExactly<FormatException>((legacy with { Crawl = Rule }).Validate);
+        Assert.ThrowsExactly<FormatException>((legacy with { DetailAdapter = "ths.today.list" }).Validate);
+        Assert.ThrowsExactly<FormatException>((legacy with { SourceAdapter = "stats.zxfb.list" }).Validate);
+        Assert.ThrowsExactly<FormatException>((legacy with { DetailAdapter = "web.unknown.detail" }).Validate);
+    }
+
     [TestMethod]
     [DataRow("csrc.news.list", "www.csrc.gov.cn")]
     [DataRow("ths.today.list", "news.10jqka.com.cn")]

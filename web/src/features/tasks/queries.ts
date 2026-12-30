@@ -6,7 +6,7 @@ import {
   retryTask,
   type TaskListFilters,
 } from '../../api/endpoints/tasks'
-import { queryKeys } from '../../lib/query-keys'
+import { invalidateQueries, queryKeys } from '../../lib/query-keys'
 
 /** 任务按完整范围查询。换节点和翻页时不保留旧行，避免误点其他节点的取消或重派。 */
 export function useTasks(filters: TaskListFilters, valid = true) {
@@ -24,32 +24,21 @@ export function useTask(id: number | null) {
   })
 }
 
-/** 手动操作只提交一次。下行失败或任务状态冲突时，列表、详情和总览也可能已经变化。 */
-export function useRetryTask() {
-  const queryClient = useQueryClient()
+/** 两个确认按钮互斥，同一抽屉只跟踪一笔写入。重试失败也可能已换代，取消则仅在成功后刷新。 */
+export function useTaskMutation() {
+  const client = useQueryClient()
   return useMutation({
-    mutationFn: retryTask,
+    mutationFn: ({ id, retry }: { id: number; retry: boolean }) =>
+      retry ? retryTask(id) : cancelTask(id, '人工取消'),
     retry: false,
-    onSettled: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.operations }),
-      ])
+    onSettled: (_, error, { retry }) => {
+      if (error && !retry) return
+      return invalidateQueries(
+        client,
+        queryKeys.tasks.all,
+        queryKeys.overview,
+        queryKeys.operations,
+      )
     },
-  })
-}
-
-/** 取消任务；成功后失效任务列表与详情。 */
-export function useCancelTask() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (input: { id: number; reason?: string }) => cancelTask(input.id, input.reason),
-    onSuccess: () =>
-      Promise.all([
-        queryClient.invalidateQueries({ queryKey: queryKeys.tasks.all }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.overview }),
-        queryClient.invalidateQueries({ queryKey: queryKeys.operations }),
-      ]),
   })
 }

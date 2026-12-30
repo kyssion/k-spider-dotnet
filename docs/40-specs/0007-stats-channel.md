@@ -36,5 +36,5 @@
 2026-12-16，浏览器在临时 PostgreSQL 上新建分类及渠道，admin 派发一轮，[CrawlerWorker.cs](../../src/k-spider-crawler/Hosting/CrawlerWorker.cs) 接单，[RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 写入一份资源及对应发布页。经 [Reader.tsx](../../web/src/features/raw-data/Reader.tsx) 核对下载内容与详情接口逐字节相同。在线验证将批量限制为 1，未执行历史采集。
 
 - [ReleaseTests.cs](../../tests/k-spider-crawler-tests/ReleaseTests.cs) 覆盖真实响应、链接限制、窗口与冷却。
-- [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 以真实 PostgreSQL 和保存的响应验证派发、取消、重派、写入、失败恢复与水位。
+- [DispatchLiveTests.cs](../../tests/k-spider-crawler-tests/DispatchLiveTests.cs)、[ListWritesLiveTests.cs](../../tests/k-spider-crawler-tests/ListWritesLiveTests.cs)、[ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs) 以真实 PostgreSQL 和保存的响应验证派发、取消、重派、写入、失败恢复与水位。
 - 实站复现见 [getting-started.md](../30-guides/getting-started.md)「采集国家统计局最新发布」。

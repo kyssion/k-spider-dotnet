@@ -53,6 +53,16 @@ internal sealed record ArticleFaultView(long Id, long DetailId, long ChannelId, 
 internal sealed record IncrementalView(long FreshPending, long UpgradePending, long RetryPending,
     DateTime? OldestReadyAt, DateTime? UpgradeSince, DateTime? LastSuccessAt);
 
+/// <summary>供告警规则和查询服务共用的巡检输入。时间取自数据库，缺失的心跳指标保留空值。</summary>
+internal sealed record OperationsMetrics(DateTime Now, DateTime? LastCycleAt, long? Pending, long Failed, long Queued,
+    long Paused, long Retrying, DateTime? OldestQueuedAt, long Waiting, long Unsupported,
+    IReadOnlyList<ChannelHealth> Channels, long Faults, IReadOnlyList<long> InvalidTasks, long DetailFaults,
+    ReadyReplayView? OldestReadyReplay, IncrementalView? Incremental)
+{
+    internal IReadOnlyList<HostWaitView> HostWaits { get; init; } = [];
+    internal IReadOnlyList<(long Channel, long[] Ids)> Conflicts { get; init; } = [];
+}
+
 /// <summary>加工心跳缺失时待办数为空，不能把未知显示为零。</summary>
 internal sealed record OperationsView(int OnlineNodes, long? Pending, DateTime? LastCycleAt, long FailedArticles,
     long QueuedJobs, IReadOnlyList<ChannelHealth> Channels, IReadOnlyList<string> Alerts,

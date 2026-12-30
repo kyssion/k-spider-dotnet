@@ -26,8 +26,6 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
         RawDataSourceQuery query,
         CancellationToken cancellationToken)
     {
-        var page = Math.Max(1, query.Page);
-        var pageSize = Math.Clamp(query.PageSize, 1, 100);
         var where = new StringBuilder("WHERE 1=1");
         var parameters = new List<DataParameter>();
 
@@ -86,32 +84,9 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
             parameters.Add(Parameter("dataStatus", query.DataStatus));
         }
 
-        var countSql = $"SELECT count(*)::bigint FROM data_source ds JOIN channel c ON c.id=ds.channel_id {where}";
-        var listSql = $"""
-            SELECT {SourceColumns}
-            FROM data_source ds
-            JOIN channel c ON c.id = ds.channel_id
-            {where}
-            ORDER BY ds.create_time DESC, ds.id DESC
-            LIMIT @limit::int OFFSET @offset::int
-            """;
-
-        return ExecuteAsync(async db =>
-        {
-            var total = await db.ExecuteAsync<long>(countSql, cancellationToken, parameters.ToArray());
-            var listParameters = new List<DataParameter>(parameters)
-            {
-                Parameter("limit", pageSize),
-                Parameter("offset", (page - 1) * pageSize),
-            };
-            var items = await db.QueryToListAsync(
-                ReadSourceList,
-                listSql,
-                cancellationToken,
-                listParameters.ToArray());
-
-            return new PageResult<RawDataSourceRecord>(items, page, pageSize, total);
-        }, cancellationToken);
+        return QueryPageAsync(new PageWindow(query.Page, query.PageSize), SourceColumns,
+            $"data_source ds JOIN channel c ON c.id=ds.channel_id {where}", "ds.create_time DESC, ds.id DESC",
+            ReadSourceList, parameters, cancellationToken);
     }
 
     public Task<RawDataSourceRecord?> GetSourceAsync(long id, CancellationToken cancellationToken)
@@ -148,37 +123,9 @@ internal sealed class PostgresRawDataRepository(IAdminDbConnectionFactory connec
         int pageSize,
         CancellationToken cancellationToken)
     {
-        var normalizedPage = Math.Max(1, page);
-        var normalizedPageSize = Math.Clamp(pageSize, 1, 100);
-        const string countSql = "SELECT count(*)::bigint FROM data_detail dd WHERE dd.source_id=@sourceId::bigint";
-        var listSql = $"""
-            SELECT {DetailColumns}
-            FROM data_detail dd
-            WHERE dd.source_id=@sourceId::bigint
-            ORDER BY dd.create_time DESC, dd.id DESC
-            LIMIT @limit::int OFFSET @offset::int
-            """;
-
-        return ExecuteAsync(async db =>
-        {
-            var total = await db.ExecuteAsync<long>(
-                countSql,
-                cancellationToken,
-                Parameter("sourceId", sourceId));
-            var items = await db.QueryToListAsync(
-                ReadDetailList,
-                listSql,
-                cancellationToken,
-                Parameter("sourceId", sourceId),
-                Parameter("limit", normalizedPageSize),
-                Parameter("offset", (normalizedPage - 1) * normalizedPageSize));
-
-            return new PageResult<RawDataDetailRecord>(
-                items,
-                normalizedPage,
-                normalizedPageSize,
-                total);
-        }, cancellationToken);
+        return QueryPageAsync(new PageWindow(page, pageSize), DetailColumns,
+            "data_detail dd WHERE dd.source_id=@sourceId::bigint", "dd.create_time DESC, dd.id DESC",
+            ReadDetailList, [Parameter("sourceId", sourceId)], cancellationToken);
     }
 
     public Task<RawDataDetailRecord?> GetDetailAsync(long id, CancellationToken cancellationToken)

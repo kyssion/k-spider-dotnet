@@ -81,4 +81,4 @@
 `web/tests/core.spec.ts` 覆盖加载、首次失败后重试、刷新失败保留快照、时区切换、节点概况、图例跳转及失败任务跨页定位；
 `web/src/features/overview/TaskDistribution.test.tsx` 覆盖缺失快照、零计数和图例交互。浏览器核对了空库的中性底环与非空样例的分布。
 
-2026-12-23 补验通过。[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 在独立 PostgreSQL schema 启动真实 HTTP 服务，核对 4 个渠道、3 个节点、17 个任务的状态计数和 12 个失败任务中的最新 10 条。端点只映射 GET，四种写请求均落到 API 的 404 兜底。
+2026-12-23 补验通过。[OverviewLiveTests.cs](../../tests/k-spider-admin-tests/Live/OverviewLiveTests.cs) 在独立 PostgreSQL schema 启动真实 HTTP 服务，核对 4 个渠道、3 个节点、17 个任务的状态计数和 12 个失败任务中的最新 10 条。端点只映射 GET，四种写请求均落到 API 的 404 兜底。

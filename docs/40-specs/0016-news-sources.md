@@ -35,4 +35,4 @@
 
 2026-12-24 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 登记的真实响应。证监会门户按两个要闻栏目得到 16 个不同链接，包含图片稿，保留原栏目地址。与 v1 按相邻文本中的完整日期筛选的统计范围不同。同花顺两页共 50 条，GBK 回归用已转存的列表重新编码，未取得原站当时的字节流。
 
-[RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 检查链接、翻页与编码，[RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 通过隔离库逐字节核对列表条目和详情。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 核对预设、配对和保存。[ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 检查提取内容。自包含包增量与重放演练见 [testing.md](../30-guides/testing.md)「发布演练」。本次规格验收使用登记响应，后续实站结果见该指南「四站小批量实测」。
+[RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 检查链接、翻页与编码，[HtmlNewsLiveTests.cs](../../tests/k-spider-crawler-tests/HtmlNewsLiveTests.cs) 通过隔离库逐字节核对列表条目和详情。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 核对预设、配对和保存。[ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 检查提取内容。自包含包增量与重放演练见 [testing.md](../30-guides/testing.md)「发布演练」。本次规格验收使用登记响应，后续实站结果见该指南「四站小批量实测」。

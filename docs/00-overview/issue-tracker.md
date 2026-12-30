@@ -1,7 +1,7 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-12-27
+> 最后更新：2026-12-30
 
 仅登记可定位的问题。能力规划见 [roadmap.md](roadmap.md)。修复后保留编号、结论和回归证据。
 
@@ -17,6 +17,21 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 91 | 同一节点重连时确认帧写失败，注册表仍是原采集节点，数据库却保留了未接管的 process 类型和设备 | [SchedulerGrpcService.cs](../../src/k-spider-admin/Grpc/SchedulerGrpcService.cs) 在退出时按连接引用核对镜像归属。[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 的 FailedAckDoesNotPublishOrDisplaceOwner 分别核对首次登记、替换失败、后续重试及正常关闭。 |
+| 90 | 主机核对返回数值 19 时，确认解除主机等待会被当作恢复作业 19 | [queries.ts](../../web/src/features/operations/queries.ts) 按确认对象选择端点，[operations.spec.ts](../../web/tests/operations.spec.ts) 验证错误编号不写入，合法 UUID 仍按原主机许可恢复。 |
+| 89 | 查询响应的相邻长整数主键可能合并，任务或渠道详情也可能返回其他对象，仍提供写入口 | [identifiers.test.ts](../../web/src/api/identifiers.test.ts) 用原始响应对照列表、单条和写入校验。[core.spec.ts](../../web/tests/core.spec.ts) 检查异常时无操作入口，重新读取后仅向指定任务或渠道发请求。 |
+| 88 | 适配器目录只解析页码开头，`page=2e2` 会跳过首屏 | [AdapterCatalogPage.tsx](../../web/src/pages/AdapterCatalogPage.tsx) 按完整页码解析。[adapters.spec.ts](../../web/tests/adapters.spec.ts) 用 21 条记录对照异常页码与第二页。 |
+| 87 | 重放起点 `11.99999999999999999` 被当成 12，指数形式也能打开确认框 | [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 先检查输入原文。[article-identifiers.spec.ts](../../web/tests/article-identifiers.spec.ts) 核对错误区间无确认、无写入，纠正后仅提交一次。 |
+| 86 | 文章列表把地址中的渠道 `9007199254740993` 查成了 `9007199254740992` | [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 保留筛选文本。[article-identifiers.spec.ts](../../web/tests/article-identifiers.spec.ts) 对照首次查询、追加关键词和重置后的请求参数。 |
+| 85 | 管理端和采集端提交遭拒后再次回滚，原始 SQLSTATE 丢失，建单可能误判为结果未知，配置冲突未正确返回 | 管理端 [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在提交时拒绝建单、放弃和重复配置。采集端 [CommitLiveTests.cs](../../tests/k-spider-crawler-tests/CommitLiveTests.cs) 核对目录和许可拒写及恢复，[ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 核对首屏进度和错误原因。 |
+| 84 | 仅登记 JSON 列表与 HTML 详情时，新建渠道不手选详情，下拉框显示 HTML，正文提示和节点核对仍使用 JSON | [channelAdapters.ts](../../web/src/features/channels/channelAdapters.ts) 按兼容顺序从已登记详情中选取默认值。[configuration-reading.spec.ts](../../web/tests/configuration-reading.spec.ts) 核对预览、提交编码和冲突后的正文选择器。 |
+| 83 | 延迟约束拒绝提交重放进度后，对已结束事务再次回滚，掩盖数据库异常并中断本轮增量 | [ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 区分批内异常和提交失败。[ReplayLiveTests.cs](../../tests/k-spider-process-tests/ReplayLiveTests.cs) 在提交时触发异常，核对原始 SQLSTATE、增量心跳、重放游标和隔离计数。 |
+| 82 | 渠道详情地址中的 `9007199254740993` 被舍入为其他编号后发起请求 | [listParams.ts](../../web/src/lib/listParams.ts) 统一解析编号，[ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 对非法值禁用查询。[core.spec.ts](../../web/tests/core.spec.ts) 验证请求数为零和列表回退。 |
+| 81 | 重放提交收到 `202` 和 `{}` 后清除待核对记录，跳转到 `id=undefined` | [client.ts](../../web/src/api/client.ts) 在进入成功回调前校验编号。[client.test.ts](../../web/src/api/client.test.ts) 覆盖错误状态和载荷，[operations.spec.ts](../../web/tests/operations.spec.ts) 复测刷新后用原请求编号人工核对。 |
+| 80 | 切换筛选时渠道页仍可操作旧渠道 | [queries.ts](../../web/src/features/channels/queries.ts) 限定翻页占位范围，切换中的回归见 [queries.test.tsx](../../web/src/features/channels/queries.test.tsx) |
+| 79 | 渠道保存冲突后目录刷新失败，表单输入丢失 | [ConfigurationDialog.tsx](../../web/src/features/channels/ConfigurationDialog.tsx) 保留字段并允许重试，冲突与恢复见 [ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) |
+| 78 | 连接回调包装的 DNS 失败可能扣减详情重试次数 | [SourceFailure.cs](../../src/k-spider-crawler/Kernel/SourceFailure.cs) 统一识别解析失败，错误分类和资源状态回归见 [ReleaseTests.cs](../../tests/k-spider-crawler-tests/ReleaseTests.cs)、[RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) |
+| 77 | 管理列表大页码可能返回首页或触发数据库错误 | 分页计算见 [admin.md](../10-architecture/admin.md)「REST 管理 API」，内存与实库共用 [PaginationTests.cs](../../tests/k-spider-admin-tests/PaginationTests.cs) 的断言，实库入口见 [OverviewLiveTests.cs](../../tests/k-spider-admin-tests/Live/OverviewLiveTests.cs) |
 | 75 | 主机休眠时容量测量可能低估吞吐，原迟到检查仍通过 | [CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 新增墙钟偏差检查，异常样本与重跑见 [measurements.md](../30-guides/measurements.md)「部署模板与快速轮询」 |
 | 74 | 新浪财经稿件尾部推广和责任编辑进入正文，搜索推广词误命中 | [QualityTests.cs](../../tests/k-spider-process-tests/QualityTests.cs) 对照同一原稿升级前后的内容与重放。[CapacityLiveTests.cs](../../tests/k-spider-crawler-tests/CapacityLiveTests.cs) 核对推广语零命中和原文字节，规则见 [process.md](../10-architecture/process.md)「结构与约定」 |
 | 69 | 渠道到期却没有任务时无法区分节点离线、能力和容量 | 按 [0042-schedule-wait.md](../20-adr/0042-schedule-wait.md) 补充诊断。[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 覆盖心跳与库内配额、原因切换、建单解除及去重，[diagnostics.spec.ts](../../web/tests/diagnostics.spec.ts) 核对告警定位 |
@@ -27,7 +42,7 @@
 | 68 | 日常 CI 生成过渡测试报告后未核对逐例清单 | [ci.yml](../../.github/workflows/ci.yml) 的后端作业读取本次运行的指定报告，检查规则见 [testing.md](../30-guides/testing.md)「测试分层」 |
 | 66 | 列表主机冷却时空重派消耗次数 | [RetryCooldownLiveTests.cs](../../tests/k-spider-admin-tests/Live/RetryCooldownLiveTests.cs) 核对可执行待办和节点能力，跨进程恢复见 [0025-scheduled-recovery.md](../40-specs/0025-scheduled-recovery.md) |
 | 64 | 旧编辑表单可能覆盖其他窗口刚执行的暂停 | [real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 双窗口检查编辑冲突和刷新后状态 |
-| 65 | 重放回执丢失后再次提交可重复入队 | [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证并发去重、冲突与主动重放 |
+| 65 | 重放回执丢失后再次提交可重复入队 | [ReplayLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReplayLiveTests.cs) 验证并发去重、冲突与主动重放 |
 | 58 | 还原演练错误拒绝未配置计划的渠道 | 复现和阻断验证见 [testing.md](../30-guides/testing.md)「指定 Linux 测试机」 |
 | 59 | 换版大量积压拖延新稿，隔离记录与历史清理锁阻塞整批 | [WorkloadLiveTests.cs](../../tests/k-spider-process-tests/WorkloadLiveTests.cs) 复核轮转、单条批量重启、让锁与补偿 |
 | 60 | 告警随数量改变反复恢复，心跳无法辨别文章停滞 | [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 验证告警身份与积压年龄，展示回归见 [operations.spec.ts](../../web/tests/operations.spec.ts) |
@@ -61,32 +76,32 @@
 | 35 | 历史冷却主机占住队首。三轮后待办增至四条，健康主机详情请求为零 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 ColdHistoryYieldsWithoutLosingPosition 分别构造 1 条和 40 条积压，核对其他主机产出和到期回填 |
 | 36 | 重复中间页被当作终页。三页规则只请求两页，第三页另有 50 个新键 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 DuplicateMiddlePageAndRejectedWriteHaveDistinctReports 核对完整三页的去重与写入计数 |
 | 37 | 存储拒写缺少失败页。第二页约束拒写后保留首页，failed_page 缺失 | [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 中 DuplicateMiddlePageAndRejectedWriteHaveDistinctReports 核对回滚原因、失败页与已提交结果 |
-| 38 | 管理端重叠建单。两个调度器初始化后先后扫描，得到两个 pushed 任务 | [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 中 OverlappingAdminsRespectTaskAndProgress 覆盖短任务、手动触发和并发调度 |
-| 30 | 详情首行持续拒写，重派两次后仍有 6 条资源、0 条详情 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 DetailRejectionYieldsAndPausesPerInput 验证后续条目提交、暂停和恢复 |
-| 31 | 新浪登记响应首页有 50 个不同链接，第二页 503 后未保存任何资源 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 FailedPagePreservesSavedLinksAcrossRedispatch 验证滚动前已保存链接可在重派后补齐 |
-| 32 | 详情返回 429 后换节点提前请求，冷却期内未发出的请求消耗内容重试次数 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 SharedCooldownDoesNotChargeUnsentDetails 核对请求次数与失败归属 |
+| 38 | 管理端重叠建单。两个调度器初始化后先后扫描，得到两个 pushed 任务 | [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 中 OverlappingAdminsRespectTaskAndProgress 覆盖短任务、手动触发和并发调度 |
+| 30 | 详情首行持续拒写，重派两次后仍有 6 条资源、0 条详情 | [DetailWritesLiveTests.cs](../../tests/k-spider-crawler-tests/DetailWritesLiveTests.cs) 中 DetailRejectionYieldsAndPausesPerInput 验证后续条目提交、暂停和恢复 |
+| 31 | 新浪登记响应首页有 50 个不同链接，第二页 503 后未保存任何资源 | [DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 中 FailedPagePreservesSavedLinksAcrossRedispatch 验证滚动前已保存链接可在重派后补齐 |
+| 32 | 详情返回 429 后换节点提前请求，冷却期内未发出的请求消耗内容重试次数 | [HostCooldownLiveTests.cs](../../tests/k-spider-crawler-tests/HostCooldownLiveTests.cs) 中 SharedCooldownDoesNotChargeUnsentDetails 核对请求次数与失败归属 |
 | 27 | 锁定依赖触发联网审计，日常验证与推送检查不一致 | 冻结安装和共用审计入口见 [0030-release-gates.md](../20-adr/0030-release-gates.md)，远端结果见 [roadmap.md](roadmap.md) M8.1 |
 | 28 | 滚动列表的新增条目超过详情名额时，下一轮可能找不到上轮未保存的链接 | [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md) 覆盖翻页、列表滚动和重启后的回填 |
-| 29 | 每轮只取一条时，反复覆盖置顶项会挤占旧待办 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 中 OlderPendingPrecedesRefreshedPinnedItem 复现旧版再次领取编号 1，修复后先领取等待更久的编号 2 |
+| 29 | 每轮只取一条时，反复覆盖置顶项会挤占旧待办 | [DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 中 OlderPendingPrecedesRefreshedPinnedItem 复现旧版再次领取编号 1，修复后先领取等待更久的编号 2 |
 | 20 | 增量加工单行拒写导致健康行和心跳一起回滚 | [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 覆盖多行隔离、重启、退避、暂停与换版 |
-| 21 | 历史待办的域名或适配器不匹配导致新详情不推进 | [RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 核对跳过与补齐，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 核对选点 |
+| 21 | 历史待办的域名或适配器不匹配导致新详情不推进 | [ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs) 核对跳过与补齐，[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对选点 |
 | 22 | 重复覆盖被误认为持续新增，异常页可能被采集 | 多轮统计与拦截用例见 [0017-continuity.md](../40-specs/0017-continuity.md) |
 | 23 | 执行快照损坏导致互斥长期占用，缺少代次时重派有风险 | [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 区分到期终结与人工处置 |
-| 24 | 启动检查漏列或类型漂移，探活不能证明业务可用 | 结构回归见 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs)，业务检查见 [testing.md](../30-guides/testing.md)「发布演练」 |
+| 24 | 启动检查漏列或类型漂移，探活不能证明业务可用 | 结构回归见 [SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs)，业务检查见 [testing.md](../30-guides/testing.md)「发布演练」 |
 | 25 | 发布缺少非入口文件、恢复内容等长变化均可能漏检 | 整包切换与恢复副本回归见 [testing.md](../30-guides/testing.md)「发布演练」 |
 | 17 | 发布目录缺少程序集或单元时仍可切换 | [test-release.sh](../../scripts/test-release.sh) 验证缺件拒绝且版本指针不变 |
 | 18 | 采集节点持续连接使管理端优雅停机超时 | [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」记录带流停机与跨机重连 |
 | 19 | HTML 重新序列化可能改变原始属性与空白 | [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 校验采集的条目是原响应的连续字节 |
-| 13 | 首渠道建单拒写会让后续渠道持续挨饿，提交应答丢失会留下未知占用 | [TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖单项拒写、未知提交、全库错误与取消，恢复查询见 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) |
+| 13 | 首渠道建单拒写会让后续渠道持续挨饿，提交应答丢失会留下未知占用 | [TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖单项拒写、未知提交、全库错误与取消，恢复查询见 [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) |
 | 14 | 单节点在线但不持有任务时无限占用渠道，串行探测拖慢后页 | [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖并发界限、探测结果、旧代次冲突与执行到期 |
 | 15 | 拒写的区间重放持续排在队首，原文更新后还可能阻塞增量 | [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 核对存储退避、版本隔离、后续重放和增量健康行 |
 | 16 | 失败刷新新鲜度，旧正文仍显示成功，混合截断历史后找不到重放，缺列时仍启动 | 逐项核对与复现实验见 [0015-recovery.md](../40-specs/0015-recovery.md)「验收结论」 |
-| 9 | 清理终态历史后重启会重复判定到期 | 2026-12-23 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证月初运行、清理历史及重建缓存后 12 日不补跑，下月仍到期。规则见 [distributed.md](../10-architecture/distributed.md)「调度进度」 |
+| 9 | 清理终态历史后重启会重复判定到期 | 2026-12-23 [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 验证月初运行、清理历史及重建缓存后 12 日不补跑，下月仍到期。规则见 [distributed.md](../10-architecture/distributed.md)「调度进度」 |
 | 11 | 单节点执行失败后没有其他节点重派，持续占用渠道互斥 | 2026-12-23 [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖单节点冷却、重试上限和失联隔离。规则见 [distributed.md](../10-architecture/distributed.md)「重派与取消」 |
 | 3 | 加工结果缺少展示入口 | 2026-12-23 文章查询、详情及原文定位见 [0014-operations.md](../40-specs/0014-operations.md)「验收结论」 |
-| 8 | 首批任务无法重派时，后续任务永久等不到对账 | 2026-12-23 按 [admin.md](../10-architecture/admin.md)「对账与节点判死」续读并隔离异常行。[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖跨页和回绕，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证同微秒记录和前页状态变化 |
+| 8 | 首批任务无法重派时，后续任务永久等不到对账 | 2026-12-23 按 [admin.md](../10-architecture/admin.md)「对账与节点判死」续读并隔离异常行。[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 覆盖跨页和回绕，[ReconciliationLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReconciliationLiveTests.cs) 验证同微秒记录和前页状态变化 |
 | 10 | admin 异常退出后旧在线镜像未更新 | 2026-12-23 [NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 验证遗留在线行、原有墓碑和已重连节点，修复范围见 [admin.md](../10-architecture/admin.md)「启动与监听」 |
-| 12 | 历史任务的非法渠道编号或失败计数导致调度恢复、对账或总览失败 | 2026-12-23 [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 验证超出 bigint 的编号、空编号和错误计数，[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 验证跳过坏行 |
+| 12 | 历史任务的非法渠道编号或失败计数导致调度恢复、对账或总览失败 | 2026-12-23 [OverviewLiveTests.cs](../../tests/k-spider-admin-tests/Live/OverviewLiveTests.cs) 验证超出 bigint 的编号、空编号和错误计数，[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 验证跳过坏行 |
 | 5 | 缺少多节点断线与重派演练 | 2026-12-23 在独立 PostgreSQL 与两个 TLS 调度流上验证，范围与限制见 [0011-node-access.md](../40-specs/0011-node-access.md)「验收结论」 |
 | A | 文档引用漂移只能靠人工审计 | 已加 [check-doc-references.mjs](../../scripts/check-doc-references.mjs)：链接、行内路径、链接文字、章节引用、目录链接与措辞统一由 verify 拦截 |
 | B | 同一事实在多处写成正文，副本会漂移 | 已在 [docs/README.md](../README.md)「写作原则」立「一处编写，其余引用」，并加 [check-doc-duplication.mjs](../../scripts/check-doc-duplication.mjs) 拦截精确重复行 |

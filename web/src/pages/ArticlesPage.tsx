@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { positiveInt } from '../lib/listParams'
 import { useArticlePage, useArticles } from '../features/operations/queries'
 import { ArticleDrawer, ArticleState } from '../features/operations/ArticleDrawer'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -38,8 +39,9 @@ export default function ArticlesPage() {
     publishedFrom: params.get('publishedFrom') || undefined,
     publishedTo: params.get('publishedTo') || undefined,
     status: params.get('status') ?? '',
-    channelId: Number(params.get('channelId')) || undefined,
-    page: Number(params.get('page')) || 1,
+    // 渠道号只需转发，非法值交给服务端拒绝，不能清除条件后扩大查询范围。
+    channelId: params.get('channelId') || undefined,
+    page: positiveInt(params.get('page')) ?? 1,
   }
   const query = useArticles(filters)
   const getPage = useArticlePage()

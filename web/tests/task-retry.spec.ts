@@ -126,6 +126,33 @@ test('详情重试提示下行失败，手动再试后保留筛选和页码，�
   expect(attempts).toBe(2)
 })
 
+test('取消失败后切换重试会清除旧错误，两个确认操作不能互相提交', async ({ page }) => {
+  const writes: string[] = []
+  await page.route(/\/api\/tasks\?/, (route) =>
+    route.fulfill({ json: { items: [task(7, 'push_failed')], total: 1, page: 1, pageSize: 20 } }),
+  )
+  await page.route(/\/api\/tasks\/7\/(cancel|retry)/, (route) => {
+    const url = new URL(route.request().url())
+    writes.push(route.request().method() + ' ' + url.pathname)
+    if (url.pathname.endsWith('/cancel')) {
+      expect(url.searchParams.get('reason')).toBe('人工取消')
+      return route.fulfill({ status: 409, json: { error: 'conflict', message: '取消未生效' } })
+    }
+    return route.fulfill({ status: 204 })
+  })
+  await page.goto('/tasks?task=7')
+  const dialog = page.getByRole('dialog', { name: '任务 #7' })
+  await dialog.getByRole('button', { name: '确认取消' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('取消未生效')
+  await dialog.getByRole('button', { name: '重新执行' }).click()
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: '确认取消' })).toHaveCount(0)
+  expect(writes).toEqual(['POST /api/tasks/7/cancel'])
+  await dialog.getByRole('button', { name: '确认重新执行' }).click()
+  await expect(page.getByRole('status')).toContainText('任务 #7 已重新派发')
+  expect(writes).toEqual(['POST /api/tasks/7/cancel', 'POST /api/tasks/7/retry'])
+})
+
 test('后台已接手时刷新抽屉，过期按钮和取消确认都不能误触', async ({ page }) => {
   let status = 'run_failed'
   await page.route(/\/api\/tasks\?/, (route) =>

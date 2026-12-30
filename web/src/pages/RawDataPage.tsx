@@ -16,21 +16,16 @@ import { dataLabels, execLabels } from '../features/raw-data/labels'
 import { Metadata, Reader } from '../features/raw-data/Reader'
 import { useSources, useRefreshRaw } from '../features/raw-data/queries'
 import { cn } from '../lib/cn'
-
-/** 仅接受可精确表示的正整数，避免请求错误的资源。 */
-function positive(value: string | null | undefined) {
-  const id = Number(value)
-  return Number.isSafeInteger(id) && id > 0 ? id : undefined
-}
+import { positiveInt } from '../lib/listParams'
 
 /** 允许从渠道页直接进入，URL 只保存用户实际提交的筛选。 */
 function readFilters(params: URLSearchParams): SourceFilters {
   const get = (name: string) => params.get(name) || undefined
   return {
-    page: positive(get('page')) ?? 1,
+    page: positiveInt(get('page')) ?? 1,
     pageSize: 20,
-    categoryId: positive(get('categoryId')),
-    channelId: positive(get('channelId')),
+    categoryId: positiveInt(get('categoryId')),
+    channelId: positiveInt(get('channelId')),
     from: get('from'),
     to: get('to'),
     execStatus: get('execStatus'),
@@ -194,7 +189,7 @@ function FilterBar({ filters, apply }: { filters: SourceFilters; apply: Apply })
 export default function RawDataPage() {
   const [params] = useSearchParams()
   const { id } = useParams()
-  const sourceId = positive(id)
+  const sourceId = positiveInt(id)
   const filters = readFilters(params)
   const navigate = useNavigate()
   const sources = useSources(filters)

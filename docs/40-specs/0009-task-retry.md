@@ -1,7 +1,7 @@
 # 0009. 失败任务手动重试
 
 > 状态：已实现
-> 最后更新：2026-12-17
+> 最后更新：2026-12-30
 
 ## 目标
 
@@ -32,9 +32,12 @@
 
 ## 验收结论
 
+2026-12-30 任务主键、错配详情及写入目标检查见 [issue-tracker.md](../00-overview/issue-tracker.md) #89。
+
 2026-12-17，在独立 PostgreSQL 库中通过 Chromium 操作任务页 [TasksPage.tsx](../../web/src/pages/TasksPage.tsx)，实际运行 admin 和 crawler。统计局任务因本机 DNS 映射被拒绝而进入运行失败。在临时节点启用 [getting-started.md](../30-guides/getting-started.md) 所述的透明代理选项后，原任务重新派发并执行成功，新增一条资源和一条详情。原任务主键、创建时间、配置快照和自动重派计数保持不变，派发令牌已更新。
 
-- [TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖准入、节点匹配、旧任务和下行失败。
+- [TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖准入、节点匹配、旧任务、下行失败和条件更新未命中时的互斥决定。节点先写执行进度时，对照原代次、另一代次和已取消任务的接口响应。
+- [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 在两个重试请求均已等锁后取消调用方令牌，核对单次换代与持有者，并对照渠道暂停、任务取消和清理后的结果。
 - [PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 检查并发竞争、渠道校验与旧代次写入。
 - [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 检查按钮范围、确认、报错后再试和筛选保留。
 

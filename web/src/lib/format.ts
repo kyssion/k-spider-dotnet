@@ -8,16 +8,41 @@ export function formatNumber(value: number): string {
 }
 
 /**
- * 渠道和任务详情仅按纯文本展示 JSON，非法内容仍需可见以便排障。
- * @param value 接口返回的原始文本。
- * @returns 缩进后的 JSON，解析失败时保留原文。
+ * 原文、任务快照和渠道配置共用无损缩进，仅调整结构空白。重新序列化会舍入长整数并丢失重复键。
+ * @param text 未重编码的 JSON 文本。
+ * @returns 对象或数组的缩进结果，非法、过深或非复合内容交给调用方展示原文。
+ */
+export function prettyJson(text: string) {
+  if (!/^\s*[[{]/.test(text)) return
+  try {
+    JSON.parse(text)
+    let level = 0
+    const line = () => '\n' + '  '.repeat(level)
+    return text.replace(/"(?:\\.|[^"\\])*"|\s+|[[\]{},:]/g, (part) => {
+      if (part.startsWith('"')) return part
+      if (part === '[' || part === '{') {
+        if (++level > 32) throw new Error('嵌套过深')
+        return part + line()
+      }
+      if (part === ']' || part === '}') {
+        level--
+        return line() + part
+      }
+      if (part === ',') return ',' + line()
+      return part === ':' ? ': ' : ''
+    })
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 排障界面始终保留无法安全缩进的完整内容。
+ * @param value 接口返回的原文。
+ * @returns 缩进后的 JSON 或原文。
  */
 export function formatJson(value: string): string {
-  try {
-    return JSON.stringify(JSON.parse(value) as unknown, null, 2)
-  } catch {
-    return value
-  }
+  return prettyJson(value) ?? value
 }
 
 /**

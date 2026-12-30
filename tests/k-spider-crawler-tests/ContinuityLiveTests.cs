@@ -34,6 +34,7 @@ public sealed partial class RoundLiveTests
     [TestMethod]
     public async Task OversizedRateLimitPreservesHeadersAcrossNodes()
     {
+        var task = await DispatchAsync("skip", "running");
         using var handler = new ReleaseTests.ResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests)
         {
             Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(20)) },
@@ -42,11 +43,11 @@ public sealed partial class RoundLiveTests
         using var client = new HttpClient(handler) { MaxResponseContentBufferSize = 8 * 1024 * 1024 };
         using var first = new HttpGateway(client, TimeProvider.System);
         using var second = new HttpGateway(client, TimeProvider.System);
-        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => first.GetAsync(ReleaseList.Home, _ct, store: _store));
+        var error = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => first.GetAsync(ReleaseList.Home, _store, task, _ct));
         Assert.AreEqual(HttpStatusCode.TooManyRequests, error.StatusCode);
         Assert.IsTrue(await ScalarAsync<bool>("SELECT cooldown_until>now()+interval '19 minutes' FROM sys_host_cooldown"));
         var waiting = await Assert.ThrowsExactlyAsync<HttpRequestException>(() =>
-            second.GetAsync(ReleaseList.Home, _ct, store: new RoundRepository(_connectionString)));
+            second.GetAsync(ReleaseList.Home, new RoundRepository(_connectionString), task, _ct));
         Assert.IsTrue(SourceFailure.WasDeferred(waiting));
         Assert.AreEqual(1, handler.Calls);
     }
@@ -195,6 +196,7 @@ public sealed partial class RoundLiveTests
         {
             var error = await Assert.ThrowsExactlyAsync<KDbException>(() => engine.RunAsync(task, _ct));
             Assert.IsFalse(error.RolledBack);
+            Assert.AreEqual("P0001", (error.GetBaseException() as PostgresException)?.SqlState);
             Assert.IsTrue(await ScalarAsync<bool>("""
                 SELECT extra @> '{"completed_pages":0,"list_complete":false,"list_stop_reason":"unknown"}'
                     AND NOT (extra ? 'failed_page') FROM sys_task
@@ -288,6 +290,7 @@ public sealed partial class RoundLiveTests
     [TestMethod]
     public async Task UnconfirmedRateLimitRequiresReviewAfterExpiry()
     {
+        var task = await DispatchAsync("skip", "running");
         using var handler = new ReleaseTests.ResponseHandler(_ => new HttpResponseMessage(HttpStatusCode.TooManyRequests)
         {
             Headers = { RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromMinutes(20)) },
@@ -296,14 +299,14 @@ public sealed partial class RoundLiveTests
         using var first = new HttpGateway(client, TimeProvider.System);
         using var second = new HttpGateway(client, TimeProvider.System);
         await ExecuteAsync("ALTER TABLE sys_host_cooldown ADD CONSTRAINT refuse_wait CHECK (cooldown_until IS NULL)");
-        await Assert.ThrowsExactlyAsync<KDbException>(() => first.GetAsync(ReleaseList.Home, _ct, store: _store));
+        await Assert.ThrowsExactlyAsync<KDbException>(() => first.GetAsync(ReleaseList.Home, _store, task, _ct));
         Assert.IsTrue(await ScalarAsync<bool>("SELECT lease_until>now() AND cooldown_until IS NULL FROM sys_host_cooldown"));
         await ExecuteAsync("""
             ALTER TABLE sys_host_cooldown DROP CONSTRAINT refuse_wait;
             UPDATE sys_host_cooldown SET lease_until=now()-interval '1 second'
             """);
         var node = new RoundRepository(_connectionString);
-        var waiting = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => second.GetAsync(ReleaseList.Home, _ct, store: node));
+        var waiting = await Assert.ThrowsExactlyAsync<HttpRequestException>(() => second.GetAsync(ReleaseList.Home, node, task, _ct));
         Assert.IsTrue(SourceFailure.WasDeferred(waiting));
         StringAssert.Contains(waiting.Message, "核对");
         Assert.AreEqual(1, handler.Calls);

@@ -3,7 +3,8 @@ import { Input } from '../../components/ui/Input'
 import { Button } from '../../components/ui/Button'
 import { useAdapterCatalog } from './queries'
 import presets from './news-presets.json'
-import { flashPreset, statsPreset, type CrawlRule, type TrackingBudget } from './crawl'
+import { flashPreset } from './channelAdapters'
+import { statsPreset, type CrawlRule, type TrackingBudget } from './crawl'
 
 /** 同一连接须兼容两段请求，不能把不同节点的能力相加。 */
 interface Target {
@@ -29,7 +30,7 @@ export function ExecutionHint({ source, detail, url, host }: Target) {
     address.password ||
     address.hash
   )
-    return <p>请使用不含凭据、片段或非标准端口的 HTTPS 地址。</p>
+    return <p>HTTPS 地址不能含凭据、片段或非标准端口。</p>
   if (isError) return <p>暂时无法读取节点能力，仍可保存配置。</p>
   if (!data) return <p>正在核对在线节点…</p>
   const ids = (code: string) =>
@@ -68,7 +69,7 @@ export function ExecutionHint({ source, detail, url, host }: Target) {
               <span className="font-mono">{id}</span> · {reason || '能力匹配'}
             </p>
           ))}
-          <p className="mt-2 text-muted-foreground">仅核对能力，派发时还需检查节点余量。</p>
+          <p className="mt-2 text-muted-foreground">派发时还需检查节点余量。</p>
         </details>
       )}
       {!count && (
@@ -144,7 +145,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://example.org/news/"
-            hint="仅访问公开 HTTPS 页面，使用 GET。请勿填写密钥。"
+            hint="仅用 GET 访问公开 HTTPS 页面。请勿填写密钥。"
           />
           <Input
             name="item_path"
@@ -193,7 +194,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
             value={host}
             onChange={(e) => setHost(e.target.value)}
             placeholder="默认与列表同站"
-            hint="跨站时仅填域名。相对地址按实际列表页解析。"
+            hint="跨站只填域名。相对地址按列表页解析。"
           />
           <Input
             name="detail_path"
@@ -202,7 +203,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
             label={flash ? '快讯正文字段' : jsonDetail ? '详情正文路径' : '详情正文选择器'}
             placeholder={jsonDetail ? '$.data.content' : 'div.content'}
             defaultValue={defaults?.detail_path}
-            hint={flash ? '原始条目同时作为资源和详情保存。' : '匹配到非空正文后保存完整详情原文。'}
+            hint={flash ? '条目原文同时存为资源和详情。' : '正文非空时保存完整详情原文。'}
           />
           <div className="grid grid-cols-2 gap-3">
             <Input
@@ -244,7 +245,7 @@ export function CrawlFields({ source, detail, initial, legacy, tracking, writeMo
                 max={10000}
                 placeholder="留空沿用每轮批量上限"
                 defaultValue={tracking?.discovery ?? defaults?.discovery_limit}
-                hint="只计新链接，最多 10000 条。未请求的详情留待后续回填。"
+                hint="最多保存 10000 个新链接，未请求的详情后续回填。"
               />
             )}
           </div>

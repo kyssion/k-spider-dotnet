@@ -58,6 +58,7 @@ public sealed class SchedulerLoop(
     ILogger<SchedulerLoop> logger)
     : PeriodicBackgroundService(TimeSpan.FromSeconds(options.Value.TickSeconds), logger)
 {
+    private readonly RoundAdmission _admission = new(planner, nodeSelector);
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
     // 在同一把锁内判断到期、检查互斥并建单，手动和定时请求不会同时越过检查。
     private readonly SemaphoreSlim[] _channels = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
@@ -137,27 +138,19 @@ public sealed class SchedulerLoop(
         return (result.TaskId, result.Error);
     }
 
-    private async Task<(long? TaskId, Guid? NodeId, string? Error)> DispatchRoundAsync(
+    // 仅已建单且由本轮持有的任务占用扫描内名额。未到期时整个结果为空。
+    private readonly record struct RoundResult(long? TaskId = null, Guid? NodeId = null, string? Error = null);
+
+    /// <summary>两种入口在同一把锁内恢复进度、复核互斥、建单并下发，避免同时越过准入检查。</summary>
+    private async Task<RoundResult> DispatchRoundAsync(
         ChannelRecord channel, IReadOnlyList<NodeSnapshot> nodes, ChannelSchedule? schedule, DateTimeOffset now, CancellationToken ct)
     {
         var gate = _channels[channel.Id & 63];
         await gate.WaitAsync(ct);
         try
         {
-            if (_uncertain.ContainsKey(channel.Id))
-            {
-                // 只恢复本渠道，避免覆盖其他渠道在扫描期间并发提交的手动任务。
-                var state = await tasks.RecoverRoundAsync(channel.Id, ct);
-                if (state.LastRunAt is DateTime last)
-                {
-                    runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(last));
-                }
-                if (state.ActiveId is long pending)
-                {
-                    roundGuard.TryAcquire(channel.Id, pending);
-                }
-                _uncertain.TryRemove(channel.Id, out _);
-            }
+            await RecoverUncertainRoundAsync(channel.Id, ct);
+            // 先核对到期时间。未到期时不查任务表，也不提前校验下一轮采集规则。
             if (schedule is not null && !evaluator.IsDue(schedule, now, runtimeCache.GetLastRun(channel.Id), new DateTimeOffset(channel.UpdateTime)))
             {
                 runtimeCache.ClearWait(channel.Id);
@@ -167,111 +160,143 @@ public sealed class SchedulerLoop(
             {
                 runtimeCache.ClearWait(channel.Id);
                 AdminLog.SchedulerSkipped(logger, channel.Id, "channel_round_in_progress");
-                return (null, null, "该渠道已有未结束任务");
+                return new RoundResult(Error: "该渠道已有未结束任务");
             }
 
-            TaskPlan plan;
-            try
+            var scheduled = schedule is not null;
+            switch (_admission.Evaluate(channel, nodes, scheduled))
             {
-                plan = planner.CreateListRound(channel) with { Scheduled = schedule is not null };
+                case RoundAdmission.InvalidRule:
+                    runtimeCache.ClearWait(channel.Id);
+                    AdminLog.ScheduleInvalid(logger, channel.Id, "采集规则无效");
+                    return new RoundResult(Error: "validation");
+                case RoundAdmission.Waiting wait:
+                    return ObserveWait(channel.Id, scheduled, wait);
+                case RoundAdmission.Ready ready:
+                    // 建单之后必须完成派发或记录失败，手动入口不能因页面关闭中断后半段。
+                    ct.ThrowIfCancellationRequested();
+                    return await CreateAndDispatchAsync(channel, nodes, ready, scheduled ? ct : CancellationToken.None);
+                default:
+                    throw new InvalidOperationException("无法识别的调度准入结果");
             }
-            catch (Exception ex) when (ex is JsonException or FormatException)
-            {
-                runtimeCache.ClearWait(channel.Id);
-                AdminLog.ScheduleInvalid(logger, channel.Id, "采集规则无效");
-                return (null, null, "validation");
-            }
-            var node = channel.Waiting.Length == 0 ? nodeSelector.Select(nodes, plan.Detail.Execution)
-                : NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting, nodeSelector.Capacity);
-            if (node is null)
-            {
-                var full = nodes.Any(n => n.CanExecute(plan.Detail.Execution));
-                ObserveWait(full ? "匹配节点已满载" : nodes.Count == 0 ? "无在线采集节点" : "在线节点能力不符，请核对适配器、执行版本和允许域名");
-                return (null, null, full
-                    ? "匹配节点已满，请稍后重试" : "没有匹配的在线节点，请检查适配器和允许域名");
-            }
-
-            // 建单后必须完成派发或记录失败，不能让客户端关闭页面中断后半段。
-            ct.ThrowIfCancellationRequested();
-            var dispatchCancellation = schedule is null ? CancellationToken.None : ct;
-            SysTaskRecord task;
-            try
-            {
-                while (true)
-                {
-                    try
-                    {
-                        task = await adminTasks.CreateForDispatchAsync(plan, node.NodeId, dispatchCancellation);
-                        break;
-                    }
-                    catch (NodeFullException)
-                    {
-                        // 只有确定未建单才允许换节点，提交结果未知仍走原有恢复路径。
-                        nodes = nodes.Where(n => n.NodeId != node.NodeId).ToList();
-                        node = NodeSelector.Select(nodes, plan.Detail.Execution, channel.Waiting, nodeSelector.Capacity);
-                        if (node is null)
-                        {
-                            ObserveWait("匹配节点已满载");
-                            return (null, null, "匹配节点已满，请稍后重试");
-                        }
-                    }
-                }
-            }
-            catch (ChannelUnavailableException)
-            {
-                runtimeCache.ClearWait(channel.Id);
-                AdminLog.SchedulerSkipped(logger, channel.Id, "channel_unavailable");
-                // 另一管理端可能已推进进度。下次进入时先恢复缓存，避免反复用旧时间竞争。
-                _uncertain[channel.Id] = 0;
-                return (null, null, "渠道状态或调度进度已变化，或已有未结束任务，请刷新后核对");
-            }
-            catch (KDbException error) when (error.MayHaveCommitted)
-            {
-                _uncertain[channel.Id] = 0;
-                throw;
-            }
-            runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(task.CreateTime));
-            if (!roundGuard.TryAcquire(channel.Id, task.Id))
-            {
-                await adminTasks.TryCancelAsync(task.Id, "round_guard_conflict", dispatchCancellation);
-                return (null, null, "渠道任务冲突");
-            }
-            var extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);
-            if (extra?.DispatchToken is null)
-            {
-                AdminLog.TaskTokenMissing(logger, task.Id);
-                return (task.Id, node.NodeId, null);
-            }
-            var token = DispatchToken.From(extra.DispatchToken);
-            var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token, plan.Detail.Execution);
-            if (await dispatcher.DispatchAsync(node.NodeId, request, dispatchCancellation))
-            {
-                // 节点可能已先进入 running，此时不覆盖其状态。
-                if (!(await adminTasks.MarkPushedAsync(task.Id, token, dispatchCancellation)).Applied)
-                {
-                    AdminLog.SchedulerSkipped(logger, channel.Id, "mark_pushed_conflict");
-                }
-            }
-            else
-            {
-                AdminLog.DispatchFailed(logger, task.Id, node.NodeId, "gRPC 下行写入失败");
-                await adminTasks.MarkPushFailedAsync(task.Id, token, "gRPC 下行写入失败", dispatchCancellation);
-            }
-            return (task.Id, node.NodeId, null);
         }
         finally
         {
             gate.Release();
         }
+    }
 
-        // 手动操作只能返回本次错误，不能让未启用计划的渠道产生长期等待告警。
-        void ObserveWait(string reason)
+    /// <summary>只恢复结果不明的渠道。复核失败时保留标记，下次取得渠道锁后继续核对。</summary>
+    private async Task RecoverUncertainRoundAsync(long channelId, CancellationToken ct)
+    {
+        if (!_uncertain.ContainsKey(channelId))
         {
-            if (schedule is null || runtimeCache.RecordWait(channel.Id, reason))
+            return;
+        }
+
+        var state = await tasks.RecoverRoundAsync(channelId, ct);
+        if (state.LastRunAt is DateTime last)
+        {
+            runtimeCache.MarkStarted(channelId, new DateTimeOffset(last));
+        }
+        if (state.ActiveId is long pending)
+        {
+            roundGuard.TryAcquire(channelId, pending);
+        }
+        _uncertain.TryRemove(channelId, out _);
+    }
+
+    /// <summary>仅建单阶段的提交异常需要恢复进度。下发失败交给任务状态机和对账处理。</summary>
+    private async Task<RoundResult> CreateAndDispatchAsync(ChannelRecord channel, IReadOnlyList<NodeSnapshot> nodes,
+        RoundAdmission.Ready ready, CancellationToken ct)
+    {
+        (SysTaskRecord Task, Guid NodeId)? assignment;
+        try
+        {
+            assignment = await TryAssignAsync(ready, nodes, channel.Waiting, ct);
+        }
+        catch (ChannelUnavailableException)
+        {
+            runtimeCache.ClearWait(channel.Id);
+            AdminLog.SchedulerSkipped(logger, channel.Id, "channel_unavailable");
+            // 另一管理端可能已推进进度，下次先恢复缓存再决定是否竞争。
+            _uncertain[channel.Id] = 0;
+            return new RoundResult(Error: "渠道状态或调度进度已变化，或已有未结束任务，请刷新后核对");
+        }
+        catch (KDbException error) when (error.MayHaveCommitted)
+        {
+            _uncertain[channel.Id] = 0;
+            throw;
+        }
+
+        if (assignment is null)
+        {
+            return ObserveWait(channel.Id, ready.Plan.Scheduled, RoundAdmission.AtCapacity);
+        }
+        var (task, nodeId) = assignment.Value;
+        runtimeCache.MarkStarted(channel.Id, new DateTimeOffset(task.CreateTime));
+        if (!roundGuard.TryAcquire(channel.Id, task.Id))
+        {
+            await adminTasks.TryCancelAsync(task.Id, "round_guard_conflict", ct);
+            return new RoundResult(Error: "渠道任务冲突");
+        }
+
+        await DispatchCreatedAsync(task, nodeId, ready.Plan, ct);
+        return new RoundResult(task.Id, nodeId);
+    }
+
+    /// <summary>只有明确未建单的满载拒绝才允许换点。排除已试节点，候选耗尽时不推进调度时间。</summary>
+    private async Task<(SysTaskRecord Task, Guid NodeId)?> TryAssignAsync(RoundAdmission.Ready ready,
+        IReadOnlyList<NodeSnapshot> nodes, string[][] waiting, CancellationToken ct)
+    {
+        var node = ready.Node;
+        while (node is not null)
+        {
+            try
             {
-                AdminLog.SchedulerSkipped(logger, channel.Id, reason);
+                var task = await adminTasks.CreateForDispatchAsync(ready.Plan, node.NodeId, ct);
+                return (task, node.NodeId);
+            }
+            catch (NodeFullException)
+            {
+                nodes = nodes.Where(n => n.NodeId != node.NodeId).ToList();
+                node = _admission.Select(nodes, ready.Plan, waiting);
             }
         }
+        return null;
+    }
+
+    /// <summary>使用本次建单的令牌下发。节点可能先进入 running，条件写回不能覆盖该状态。</summary>
+    private async Task DispatchCreatedAsync(SysTaskRecord task, Guid nodeId, TaskPlan plan, CancellationToken ct)
+    {
+        var extra = AdminJson.Deserialize<TaskExtraView>(task.ExtraJson);
+        if (extra?.DispatchToken is null)
+        {
+            AdminLog.TaskTokenMissing(logger, task.Id);
+            return;
+        }
+        var token = DispatchToken.From(extra.DispatchToken);
+        var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token, plan.Detail.Execution);
+        if (!await dispatcher.DispatchAsync(nodeId, request, ct))
+        {
+            AdminLog.DispatchFailed(logger, task.Id, nodeId, "gRPC 下行写入失败");
+            await adminTasks.MarkPushFailedAsync(task.Id, token, "gRPC 下行写入失败", ct);
+            return;
+        }
+        if (!(await adminTasks.MarkPushedAsync(task.Id, token, ct)).Applied)
+        {
+            AdminLog.SchedulerSkipped(logger, plan.ChannelId, "mark_pushed_conflict");
+        }
+    }
+
+    /// <summary>仅定时扫描记录长期等待。手动操作只返回本次错误，不替换之前的诊断。</summary>
+    private RoundResult ObserveWait(long channelId, bool scheduled, RoundAdmission.Waiting wait)
+    {
+        if (!scheduled || runtimeCache.RecordWait(channelId, wait.Reason))
+        {
+            AdminLog.SchedulerSkipped(logger, channelId, wait.Reason);
+        }
+        return new RoundResult(Error: wait.Error);
     }
 
     /// <summary>

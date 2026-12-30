@@ -216,14 +216,12 @@ internal sealed class FakeTaskRepository : ITaskRepository
 
     public Task<PageResult<SysTaskRecord>> QueryAsync(TaskQuery query, CancellationToken cancellationToken)
     {
-        var items = _tasks.Values
+        var filtered = _tasks.Values
             .Where(task => query.Status is null || task.Status == query.Status)
             .Where(task => query.NodeId is null || task.NodeId == query.NodeId)
             .OrderByDescending(task => task.Id)
-            .Skip((Math.Max(1, query.Page) - 1) * query.PageSize)
-            .Take(query.PageSize)
             .ToList();
-        return Task.FromResult(new PageResult<SysTaskRecord>(items, query.Page, query.PageSize, items.Count));
+        return Task.FromResult(FakePagination.Slice(filtered, query.Page, query.PageSize));
     }
 
     private bool UpdateIf(

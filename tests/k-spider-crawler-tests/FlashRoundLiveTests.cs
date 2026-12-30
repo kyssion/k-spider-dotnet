@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using KSpider.Crawler.Channel;
+using KSpider.Crawler.Common;
 using KSpider.Crawler.Engine;
 using KSpider.Crawler.Hosting;
 using KSpider.Crawler.Kernel;
@@ -88,6 +89,8 @@ public sealed partial class RoundLiveTests
         var body = await ScalarAsync<string>("SELECT body FROM processed_article WHERE detail_id=1");
         // 格隆汇把标题与正文分开。同花顺的标题也在 digest 内，两个来源均逐字核对原文和标题。
         var input = JsonElement.Parse(raw);
+        var link = input.GetProperty(name == "glh" ? "route" : "url").GetString()!;
+        Assert.AreEqual(RecordKey.Create("web", 1, new Uri(link), null), await ScalarAsync<string>("SELECT record_key FROM data_detail WHERE id=1"));
         var title = await ScalarAsync<string>("SELECT title FROM processed_article WHERE detail_id=1");
         Assert.Contains(keyword, title);
         Assert.AreEqual(input.GetProperty("title").GetString(), title);

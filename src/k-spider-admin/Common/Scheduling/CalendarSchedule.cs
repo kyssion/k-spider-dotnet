@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace KSpider.Admin.Scheduler;
+namespace KSpider.Admin.Common.Scheduling;
 
 /// <summary>五段日历规则只判断期间是否命中过一次，漏掉的多个时刻不逐一建单。</summary>
 internal sealed class CalendarSchedule

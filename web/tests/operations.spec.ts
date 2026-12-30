@@ -225,6 +225,47 @@ test('监控查询失败时不显示正常，仍能翻看作业并单独重试',
   await expect(page.getByRole('table', { name: '保留期预览' })).toBeVisible()
 })
 
+test('手动刷新只重读当前作业筛选，同时更新监控并保留预填和渠道条件', async ({ page }) => {
+  const refreshed: string[] = []
+  let refreshing = false
+  await page.route('**/api/operations', (route) =>
+    route.fulfill({ json: refreshing ? { ...metrics, alerts: ['监控已更新'] } : metrics }),
+  )
+  await page.route('**/api/article-jobs/history?**', (route) => {
+    const kind = new URL(route.request().url()).searchParams.get('kind') ?? ''
+    if (refreshing) refreshed.push(kind)
+    const id = refreshing ? 23 : kind ? 22 : 21
+    const items = [
+      {
+        id,
+        kind: 'replay',
+        fromId: 1,
+        toId: 3,
+        status: 'completed',
+        succeeded: 3,
+        failed: 0,
+        skipped: 0,
+        lastId: 3,
+        updatedAt,
+      },
+    ]
+    return route.fulfill({ json: { items, page: 1, pageSize: 10, total: 1 } })
+  })
+  await page.goto('/operations?detail=12&channel=测试')
+  await expect(page.getByText(/重放 #21 ·/)).toBeVisible()
+  await page.getByLabel('作业类型').selectOption('replay')
+  await page.getByRole('button', { name: '筛选作业' }).click()
+  await expect(page.getByText(/重放 #22 ·/)).toBeVisible()
+  refreshing = true
+  await page.getByRole('button', { name: '刷新', exact: true }).click()
+  await expect(page.getByText('监控已更新')).toBeVisible()
+  await expect(page.getByText(/重放 #23 ·/)).toBeVisible()
+  expect(refreshed).toEqual(['replay'])
+  const params = new URL(page.url()).searchParams
+  expect(params.get('detail')).toBe('12')
+  expect(params.get('channel')).toBe('测试')
+})
+
 test('暂停作业按原编号确认恢复，保留筛选，支持区分空范围和跳过', async ({ page }) => {
   let resumed = 0
   await page.route('**/api/operations', (route) =>
@@ -628,6 +669,32 @@ test('重放丢失回执后沿用编号，成功后再提交使用新编号', as
   expect(keys[2]).not.toBe(keys[1])
 })
 
+test('重放收到不完整的成功回执，保留原编号直到人工核对成功', async ({ page }) => {
+  const requests: string[] = []
+  await page.route('**/api/operations', (route) => route.fulfill({ json: metrics }))
+  await page.route('**/api/article-jobs/history?**', (route) =>
+    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 10 } }),
+  )
+  await page.route('**/api/article-jobs', (route) => {
+    requests.push(route.request().postDataJSON().requestId)
+    return route.fulfill({ status: 202, json: requests.length === 1 ? {} : { id: 42 } })
+  })
+
+  await page.goto('/operations?detail=12')
+  await page.getByRole('button', { name: '提交重放' }).click()
+  await page.getByRole('button', { name: '确认重放' }).click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  await expect(page.getByLabel('作业编号')).toHaveValue('')
+  await page.reload()
+  await page.getByRole('button', { name: '核对 #12 至 #12' }).click()
+  expect(requests).toHaveLength(1)
+  await page.getByRole('button', { name: '确认重放' }).click()
+  await expect(page.getByLabel('作业编号')).toHaveValue('42')
+  await expect(page.getByText('尚未收到回执')).toHaveCount(0)
+  expect(requests[0]).toBeTruthy()
+  expect(requests).toEqual([requests[0], requests[0]])
+})
+
 test('重放回执丢失后刷新与离开页面，按区间核对且不自动重发', async ({ page }) => {
   const keys: string[] = []
   await page.route('**/api/operations', (route) => route.fulfill({ json: metrics }))
@@ -888,4 +955,25 @@ test('按发布日期检索并跨页连续阅读，原文与筛选随当前稿�
   await page.keyboard.press('Escape')
   await expect(page.getByLabel('发布起日')).toHaveValue('2026-09-01')
   await expect(page.getByLabel('关键词')).toHaveValue('吴清')
+})
+
+test('主机核对编号异常不能改为恢复同编号作业', async ({ page }) => {
+  const writes: string[] = []
+  await page.route('**/api/**', (route) => {
+    const request = route.request()
+    if (request.method() !== 'GET') {
+      writes.push(request.url())
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({
+      json: request.url().endsWith('/api/operations')
+        ? { ...metrics, hostWaits: [{ host: 'test.example', reviewId: 19 }] }
+        : { items: [], total: 0, page: 1, pageSize: 10 },
+    })
+  })
+  await page.goto('/operations')
+  await page.getByRole('button', { name: '核对主机' }).click()
+  await page.getByRole('button', { name: '已核对，确认解除' }).click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  expect(writes).toEqual([])
 })

@@ -1,6 +1,7 @@
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
 using KSpider.Admin.Tasks.Abstractions;
 using Microsoft.Extensions.Hosting;
@@ -29,6 +30,28 @@ public enum RetryOutcome
     Conflict,
     /// <summary>推送失败已写回，可以再次尝试。</summary>
     DispatchFailed,
+}
+
+/// <summary>换代未命中时将响应与互斥归属分开判断。Busy 还需区分渠道停用与容量不足。</summary>
+internal readonly record struct RetryMiss(RetryOutcome Outcome, bool ReleaseGuard)
+{
+    /// <summary>依据数据库复读的同一任务判断。没读到状态与仓储确认任务不存在有不同的释放语义。</summary>
+    internal static RetryMiss Decide(SysTaskRecord original, TaskTransitionResult result)
+    {
+        if (result.Outcome == TaskTransitionOutcome.NotFound)
+        {
+            return new(RetryOutcome.NotFound, true);
+        }
+        if (result.Outcome == TaskTransitionOutcome.Conflict && result.Task == original)
+        {
+            return new(RetryOutcome.Busy, false);
+        }
+
+        // 另一请求可能已经换代，甚至再次失败。只有明确的终态才能解除渠道占用。
+        var terminal = result.Task is { } observed &&
+            AdminTaskStatusExtensions.TryParse(observed.Status, out var state) && state.IsTerminal();
+        return new(RetryOutcome.Conflict, terminal);
+    }
 }
 
 /// <summary>手动重派与定时建单共享互斥和选点，不创建任务，也不推进渠道调度时间。</summary>
@@ -78,37 +101,43 @@ public sealed class TaskRetryService(
             return RetryOutcome.Busy;
         }
 
-        // 失败任务本来就持有互斥。争抢同一任务的请求由库内条件更新裁决，败方不能释放胜方的互斥。
-        // 一旦开始换代，浏览器断开不能把任务遗留在 pushing。发送超时仍由下行通道执行。
-        var stopping = lifetime.ApplicationStopping;
+        // 失败任务原本即可持有互斥。取得占用后由数据库裁决，浏览器断开不能把任务遗留在 pushing。
+        return await AssignAsync(task, detail, node, candidates, lifetime.ApplicationStopping);
+    }
+
+    /// <summary>选点预检之后仍需在库内复核容量。只有取得新代次的请求才能执行下行。</summary>
+    private async Task<RetryOutcome> AssignAsync(SysTaskRecord task, TaskDetail detail, NodeSnapshot node,
+        IReadOnlyList<NodeSnapshot> candidates, CancellationToken stopping)
+    {
         var (target, result) = await selector.AssignRetryAsync(task, detail.Execution, node, candidates,
             candidate => tasks.TryManualRetryAsync(task, candidate, stopping));
         if (!result.Applied || result.Token is not { } token)
         {
-            // 取消或清理可能早于本次取得互斥，失败方只能释放已复核为终态或不存在的同一任务。
-            if (result.Outcome == TaskTransitionOutcome.NotFound)
+            var miss = RetryMiss.Decide(task, result);
+            if (miss.ReleaseGuard)
             {
-                guard.Release(detail.ChannelId, id);
-                return RetryOutcome.NotFound;
+                guard.Release(detail.ChannelId, task.Id);
             }
-            if (result.Task is { } observed && AdminTaskStatusExtensions.TryParse(observed.Status, out var state) && state.IsTerminal())
+            if (miss.Outcome == RetryOutcome.Busy && (await channels.GetAsync(detail.ChannelId, stopping))?.Status != "active")
             {
-                guard.Release(detail.ChannelId, id);
+                return RetryOutcome.Inactive;
             }
-            // 原记录未变时，仍可能是渠道不可用、其他任务占用或候选节点均已满载。
-            if (result.Outcome == TaskTransitionOutcome.Conflict && result.Task == task)
-            {
-                return (await channels.GetAsync(detail.ChannelId, stopping))?.Status == "active"
-                    ? RetryOutcome.Busy : RetryOutcome.Inactive;
-            }
-            return RetryOutcome.Conflict;
+            return miss.Outcome;
         }
 
-        var request = new DispatchRequest(id, task.TaskType, task.TaskDetailJson, token, detail.Execution);
-        if (!await dispatcher.DispatchAsync(target.NodeId, request, stopping))
+        var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token, detail.Execution);
+        return await SendAsync(target.NodeId, request, stopping);
+    }
+
+    /// <summary>发送与回写共用已确认的派发代次，超时由下行通道控制。</summary>
+    private async Task<RetryOutcome> SendAsync(Guid nodeId, DispatchRequest request, CancellationToken stopping)
+    {
+        var id = request.TaskId;
+        var token = request.DispatchToken;
+        if (!await dispatcher.DispatchAsync(nodeId, request, stopping))
         {
             const string reason = "手动重试推送失败";
-            AdminLog.DispatchFailed(logger, id, target.NodeId, reason);
+            AdminLog.DispatchFailed(logger, id, nodeId, reason);
             var failure = await tasks.MarkPushFailedAsync(id, token, reason, stopping);
             return failure.Applied ? RetryOutcome.DispatchFailed : RetryOutcome.Conflict;
         }

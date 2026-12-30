@@ -1,7 +1,7 @@
 # 0020. 采集连续性与重叠建单
 
 > 状态：已实现
-> 最后更新：2026-12-24
+> 最后更新：2026-12-30
 > 关联 ADR：[0033-crawl-continuity.md](../20-adr/0033-crawl-continuity.md)
 
 ## 目标
@@ -33,6 +33,7 @@
 
 2026-12-24 使用本机 PostgreSQL 16.11 隔离库。将六项复现用例移入基线 `c1096d5` 的独立副本，含两种队列长度共七例，均复现原问题。修复后复核结果见问题追踪中各项对应的测试。
 
-- [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 覆盖前五项，包括内置列表与规则来源切换、首屏解析异常、提交阶段异常和已提交页保护。[RoundLiveTests.cs](../../tests/k-spider-crawler-tests/RoundLiveTests.cs) 复核旧派发失权和满窗口计数。[ReleaseTests.cs](../../tests/k-spider-crawler-tests/ReleaseTests.cs) 核对成功响应的字节限制。
-- [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 用独立管理端服务容器和模拟下行复核第六项，覆盖间隔与日历计划。[PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 另核对旧冲突数据下的重试保护。
+- [ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 覆盖前五项，包括内置列表与规则来源切换、首屏解析异常、提交阶段异常和已提交页保护。[DispatchLiveTests.cs](../../tests/k-spider-crawler-tests/DispatchLiveTests.cs)、[DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 复核旧派发失权和满窗口计数。[ReleaseTests.cs](../../tests/k-spider-crawler-tests/ReleaseTests.cs) 核对成功响应的字节限制。
+- [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 另核对发送前取消、正文受限时的发布顺序和短暂归还故障。隔离方式见 [testing.md](../30-guides/testing.md)「crawler PostgreSQL Live」。
+- [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 用独立管理端服务容器和模拟下行复核第六项，覆盖间隔与日历计划。[PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 另核对旧冲突数据下的重试保护。
 - 运行保障通过真实接口核对旧报告和未知结果，[operations.spec.ts](../../web/tests/operations.spec.ts) 通过离线浏览器核对展示。测试范围见 [testing.md](../30-guides/testing.md)。

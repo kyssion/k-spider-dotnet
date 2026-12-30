@@ -12,14 +12,22 @@ import {
   type ChannelListFilters,
 } from '../../api/endpoints/channels'
 import { isApiError } from '../../api/errors'
-import { queryKeys } from '../../lib/query-keys'
+import { invalidateQueries, queryKeys } from '../../lib/query-keys'
 
-/** 渠道列表；placeholderData 保留上一页，翻页时不闪空表。 */
+/** 只在同一范围翻页时保留旧行，防止新分类或状态下仍能操作上次筛选的渠道。 */
 export function useChannels(filters: ChannelListFilters) {
   return useQuery({
     queryKey: queryKeys.channels.list(filters),
     queryFn: () => listChannels(filters),
-    placeholderData: (previous) => previous,
+    placeholderData: (previous, query) => {
+      const before = query?.queryKey[2]
+      return before &&
+        before.categoryId === filters.categoryId &&
+        before.status === filters.status &&
+        before.pageSize === filters.pageSize
+        ? previous
+        : undefined
+    },
   })
 }
 
@@ -41,22 +49,24 @@ export function useChannelCategories() {
   })
 }
 
-/** 暂停渠道；成功后失效渠道全部查询（列表+详情）。 */
-export function usePauseChannel() {
-  const queryClient = useQueryClient()
+/** 暂停和恢复共用失效范围，等列表与详情都刷新后再结束操作。 */
+function useChannelCommand(command: (id: number) => Promise<void>) {
+  const client = useQueryClient()
   return useMutation({
-    mutationFn: (id: number) => pauseChannel(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.channels.all }),
+    // TanStack Query 还提供第二个上下文参数，端点只接收渠道编号。
+    mutationFn: (id: number) => command(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: queryKeys.channels.all }),
   })
 }
 
-/** 恢复渠道；成功后失效渠道全部查询。 */
+/** 暂停渠道，失败时由确认框保留操作上下文。 */
+export function usePauseChannel() {
+  return useChannelCommand(pauseChannel)
+}
+
+/** 恢复渠道，服务端仍会校验当前状态。 */
 export function useResumeChannel() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (id: number) => resumeChannel(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.channels.all }),
-  })
+  return useChannelCommand(resumeChannel)
 }
 
 /** 分类操作无需等待适配器目录。 */
@@ -71,10 +81,11 @@ export function useWriteConfiguration() {
     mutationFn: writeConfiguration,
     onSettled: async (_, error) => {
       if (error && !(isApiError(error) && [404, 409].includes(error.status))) return
-      await Promise.all(
-        [queryKeys.channels.all, queryKeys.rawData.all, queryKeys.overview].map((queryKey) =>
-          client.invalidateQueries({ queryKey }),
-        ),
+      await invalidateQueries(
+        client,
+        queryKeys.channels.all,
+        queryKeys.rawData.all,
+        queryKeys.overview,
       )
     },
   })
@@ -94,10 +105,6 @@ export function useRunChannel() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: runChannel,
-    onSuccess: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: queryKeys.tasks.all }),
-        client.invalidateQueries({ queryKey: queryKeys.overview }),
-      ]),
+    onSuccess: () => invalidateQueries(client, queryKeys.tasks.all, queryKeys.overview),
   })
 }

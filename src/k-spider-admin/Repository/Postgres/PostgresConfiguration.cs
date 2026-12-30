@@ -183,32 +183,25 @@ internal sealed partial class PostgresChannelRepository
     {
         return ExecuteAsync(async db =>
         {
-            await using var transaction = await db.BeginTransactionAsync(cancellationToken);
             try
             {
-                var result = await action(db);
-                await transaction.CommitAsync(cancellationToken);
-                return result;
+                return await InTransactionAsync(db, action, cancellationToken);
             }
-            catch (Exception exception)
+            catch (PostgresException error)
             {
-                // 业务冲突可由用户纠正，其他数据库异常交给公共 KDbException 边界。
-                await transaction.RollbackAsync(CancellationToken.None);
-                if (exception is PostgresException error)
+                // 即时约束和延迟约束使用同一业务映射，其余错误交给公共 KDbException 边界。
+                switch (error.SqlState)
                 {
-                    switch (error.SqlState)
-                    {
-                        case PostgresErrorCodes.UniqueViolation:
-                            return WriteResult.Conflict("分类路径或同分类下的渠道名称已存在");
-                        case PostgresErrorCodes.ForeignKeyViolation:
-                            return WriteResult.Conflict("所选分类不存在或记录仍有关联，请刷新后检查");
-                        case PostgresErrorCodes.UntranslatableCharacter:
-                        case PostgresErrorCodes.NumericValueOutOfRange:
-                            return new WriteResult(WriteStatus.Invalid, Message: "参数包含数据库无法保存的值");
-                    }
+                    case PostgresErrorCodes.UniqueViolation:
+                        return WriteResult.Conflict("分类路径或同分类下的渠道名称已存在");
+                    case PostgresErrorCodes.ForeignKeyViolation:
+                        return WriteResult.Conflict("所选分类不存在或记录仍有关联，请刷新后检查");
+                    case PostgresErrorCodes.UntranslatableCharacter:
+                    case PostgresErrorCodes.NumericValueOutOfRange:
+                        return new WriteResult(WriteStatus.Invalid, Message: "参数包含数据库无法保存的值");
+                    default:
+                        throw;
                 }
-
-                throw;
             }
         }, cancellationToken);
     }

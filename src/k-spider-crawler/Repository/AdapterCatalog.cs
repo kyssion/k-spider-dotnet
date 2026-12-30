@@ -54,9 +54,9 @@ public sealed class PostgresAdapterCatalog(string? connectionString) : IAdapterC
         {
             await using var db = new DataConnection(new DataOptions().UsePostgreSQL(connectionString));
             await using var transaction = await db.BeginTransactionAsync(cancellationToken);
+            var changed = 0;
             try
             {
-                var changed = 0;
                 foreach (var entry in entries)
                 {
                     var affected = await db.ExecuteAsync(Upsert, cancellationToken,
@@ -78,15 +78,15 @@ public sealed class PostgresAdapterCatalog(string? connectionString) : IAdapterC
                     }
                     changed += affected;
                 }
-
-                await transaction.CommitAsync(cancellationToken);
-                return changed;
             }
             catch
             {
                 await transaction.RollbackAsync(CancellationToken.None);
                 throw;
             }
+            // 提交拒写时事务可能已由服务端结束，保留原始错误供启动日志分类。
+            await transaction.CommitAsync(cancellationToken);
+            return changed;
         }
         catch (Exception exception) when (exception is not (OperationCanceledException or AdapterRoleConflictException))
         {

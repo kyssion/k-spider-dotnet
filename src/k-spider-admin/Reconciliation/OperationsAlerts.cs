@@ -1,5 +1,4 @@
 using KSpider.Admin.Repository.Models;
-using KSpider.Admin.Repository.Postgres;
 using KSpider.Admin.Scheduler;
 
 namespace KSpider.Admin.Reconciliation;
@@ -8,7 +7,7 @@ namespace KSpider.Admin.Reconciliation;
 internal static class OperationsAlerts
 {
     /// <summary>沿用服务、任务与主机、渠道的输出顺序。所有时间边界均以本次数据库时钟计算。</summary>
-    internal static IReadOnlyList<MonitorAlert> Evaluate(PostgresOperationsRepository.Metrics metrics, int onlineNodes,
+    internal static IReadOnlyList<MonitorAlert> Evaluate(OperationsMetrics metrics, int onlineNodes,
         MonitoringOptions limits, ChannelRuntimeCache runtime)
     {
         var alerts = new List<MonitorAlert>();
@@ -35,7 +34,7 @@ internal static class OperationsAlerts
     }
 
     /// <summary>心跳与作业超时使用严格小于，积压年龄在到达阈值时即告警。</summary>
-    private static void AddServiceAlerts(List<MonitorAlert> alerts, PostgresOperationsRepository.Metrics metrics,
+    private static void AddServiceAlerts(List<MonitorAlert> alerts, OperationsMetrics metrics,
         int onlineNodes, MonitoringOptions limits)
     {
         var timeoutCutoff = metrics.Now.AddSeconds(-limits.ProcessTimeoutSeconds);
@@ -86,7 +85,7 @@ internal static class OperationsAlerts
     }
 
     /// <summary>任务告警保留关联编号。主机冷却和需要人工核对的许可必须使用不同的去重键。</summary>
-    private static void AddTaskAndHostAlerts(List<MonitorAlert> alerts, PostgresOperationsRepository.Metrics metrics)
+    private static void AddTaskAndHostAlerts(List<MonitorAlert> alerts, OperationsMetrics metrics)
     {
         foreach (var id in metrics.InvalidTasks)
         {

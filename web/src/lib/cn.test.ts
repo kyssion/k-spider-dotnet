@@ -12,6 +12,15 @@ describe('cn', () => {
     expect(cn('px-2', undefined, false, 'text-sm')).toBe('px-2 text-sm')
   })
 
+  it.each([
+    'text-primary text-[13px] text-[color:var(--accent)]',
+    'text-2xl text-[1.5rem] text-[clamp(1rem,3vw,2rem)]',
+    'border-0 border-[2px] border-[color:var(--accent)]',
+    'md:flex-1 md:flex-auto flex-2',
+  ])('同前缀的长度、颜色与布局保持默认覆盖顺序 %s', (classes) => {
+    expect(cn(classes)).toBe(twMerge(classes))
+  })
+
   it('后者覆盖冲突的 Tailwind 类', () => {
     expect(cn('p-2', 'p-4')).toBe('p-4')
   })

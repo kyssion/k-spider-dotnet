@@ -1,7 +1,7 @@
 # 0003. 渠道管理
 
 > 状态：已实现
-> 最后更新：2026-12-16
+> 最后更新：2026-12-30
 > 关联 ADR：[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)（渠道语义见 [data-model.md](../10-architecture/data-model.md)，调度见 [distributed.md](../10-architecture/distributed.md)）
 
 ## 目标
@@ -53,6 +53,8 @@
 - 渠道已退役或不存在：拒绝操作，退役返回 `409 conflict`，不存在返回 `404 not_found`（按当前实现确认）。
 
 ## 验收结论
+
+2026-12-30 渠道详情错配与重读后建单的复测见 [issue-tracker.md](../00-overview/issue-tracker.md) #89。
 
 2026-12-14：按所有者指令以当前实现结果正式确认本规格契约与验收，状态转为「已实现」。
 

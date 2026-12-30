@@ -1,7 +1,7 @@
 # 0011. 远程采集节点接入
 
 > 状态：已实现
-> 最后更新：2026-12-24
+> 最后更新：2026-12-30
 > 关联 ADR：[0022-node-transport.md](../20-adr/0022-node-transport.md)
 
 ## 目标
@@ -30,6 +30,8 @@
 断线重连只保留当前连接，过期回报不能覆盖重派结果。
 
 ## 验收结论
+
+2026-12-30 补测无效注册、确认帧写入中断、旧流退出和同标识恢复，见 [issue-tracker.md](../00-overview/issue-tracker.md) #91。
 
 2026-12-23 通过。[NodeAccessTests.cs](../../tests/k-spider-admin-tests/NodeAccessTests.cs) 与 [RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 覆盖两端配置拒绝路径。[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 使用回环 TLS、两个 gRPC 客户端与独立 PostgreSQL，验证缺失及错误令牌、首帧错误、管理面隔离、错误节点回复、探测超时、断线重派、旧代次失效、同标识重连与取消。另在回环明文模式启动一个 admin 与两个 crawler 进程，两个节点均成功注册，前端 Live E2E 三项通过。
 

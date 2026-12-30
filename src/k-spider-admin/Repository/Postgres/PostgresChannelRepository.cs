@@ -65,8 +65,6 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
 
     public Task<PageResult<ChannelRecord>> QueryAsync(ChannelQuery query, CancellationToken cancellationToken)
     {
-        var page = Math.Max(1, query.Page);
-        var pageSize = Math.Clamp(query.PageSize, 1, 100);
         var where = new StringBuilder("WHERE 1=1");
         var parameters = new List<DataParameter>();
 
@@ -82,30 +80,9 @@ internal sealed partial class PostgresChannelRepository(IAdminDbConnectionFactor
             parameters.Add(Parameter("status", query.Status));
         }
 
-        var countSql = $"SELECT count(*)::bigint FROM channel {where}";
-        var listSql = $"""
-            SELECT {ChannelColumns}
-            FROM channel
-            {where}
-            ORDER BY id
-            LIMIT @limit::int OFFSET @offset::int
-            """;
-
-        return ExecuteAsync(async db =>
-        {
-            var total = await db.ExecuteAsync<long>(countSql, cancellationToken, parameters.ToArray());
-            var listParameters = new List<DataParameter>(parameters)
-            {
-                Parameter("limit", pageSize),
-                Parameter("offset", (page - 1) * pageSize),
-            };
-            var items = await db.QueryToListAsync(
-                ReadChannel,
-                listSql,
-                cancellationToken,
-                listParameters.ToArray());
-            return new PageResult<ChannelRecord>(items, page, pageSize, total);
-        }, cancellationToken);
+        return QueryPageAsync(new PageWindow(query.Page, query.PageSize), ChannelColumns,
+            $"channel {where}", "id",
+            ReadChannel, parameters, cancellationToken);
     }
 
     public Task<IReadOnlyList<ChannelCategoryRecord>> ListCategoriesAsync(CancellationToken cancellationToken)

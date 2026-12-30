@@ -14,12 +14,14 @@ import { Pagination } from '../components/data/Pagination'
 import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
-import { ConfigurationDialog, type Editor } from '../features/channels/ConfigurationDialog'
+import { ConfigurationDialog } from '../features/channels/ConfigurationDialog'
+import type { Editor } from '../features/channels/configuration'
 import { CategoryTree } from '../features/channels/CategoryTree'
 import { PauseChannelDialog } from '../features/channels/PauseChannelDialog'
 import { scheduleSummary } from '../features/channels/schedule'
 import { useChannelCategories, useChannels, useResumeChannel } from '../features/channels/queries'
 import { getChannelStatus } from '../lib/status'
+import { listParams, positiveInt } from '../lib/listParams'
 import type { ChannelView } from '../api/types'
 
 /** 服务端分页固定页大小；admin 对 pageSize 有上限保护。 */
@@ -34,9 +36,9 @@ const PAGE_SIZE = 20
 export function ChannelsPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const page = positiveInt(searchParams.get('page'), 1)
+  const page = positiveInt(searchParams.get('page')) ?? 1
   const status = searchParams.get('status') ?? undefined
-  const categoryId = positiveIntOrNull(searchParams.get('category'))
+  const categoryId = positiveInt(searchParams.get('category')) ?? null
   const channels = useChannels({
     page,
     pageSize: PAGE_SIZE,
@@ -54,19 +56,8 @@ export function ChannelsPage() {
   // 待确认暂停的渠道；null 表示对话框关闭。
   const [pauseTarget, setPauseTarget] = useState<ChannelView | null>(null)
 
-  /** 更新 URL 参数；非页码筛选变化时回到第一页，避免越界空页。 */
-  function updateParam(key: string, value: string | null) {
-    const next = new URLSearchParams(searchParams)
-    if (!value) {
-      next.delete(key)
-    } else {
-      next.set(key, value)
-    }
-    if (key !== 'page') {
-      next.delete('page')
-    }
-    setSearchParams(next)
-  }
+  const updateParam = (key: string, value: string | null) =>
+    setSearchParams(listParams(searchParams, key, value))
 
   /** 渠道列；适配器与写入模式用等宽字体，便于运营核对配置。 */
   const columns: Array<DataTableColumn<ChannelView>> = [
@@ -370,19 +361,4 @@ export function ChannelsPage() {
       )}
     </div>
   )
-}
-
-/** 解析正整数 URL 参数；非法值回退默认页，避免 NaN 请求。 */
-function positiveInt(value: string | null, fallback: number): number {
-  const parsed = Number(value)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback
-}
-
-/** 解析可选正整数 URL 参数；缺失或非法返回 null（不限分类）。 */
-function positiveIntOrNull(value: string | null): number | null {
-  if (value === null) {
-    return null
-  }
-  const parsed = Number(value)
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : null
 }

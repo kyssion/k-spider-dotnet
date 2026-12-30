@@ -1,3 +1,4 @@
+import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import type { ArticleFilters, JobFilters } from '../api/endpoints/operations'
 import type { SourceFilters } from '../api/endpoints/raw-data'
 import type { ChannelListFilters } from '../api/endpoints/channels'
@@ -52,4 +53,14 @@ export const queryKeys = {
    */
   faults: (kind: 'article' | 'detail', after: number) =>
     ['operations', 'faults', kind, after] as const,
+}
+
+/**
+ * 一次写入可能影响多个页面，统一等待相关查询刷新，具体范围由各业务操作决定。
+ * @param client 当前控制台实例的缓存。
+ * @param keys 需要失效的查询前缀。
+ * @returns 全部活动查询的刷新完成信号。
+ */
+export function invalidateQueries(client: QueryClient, ...keys: QueryKey[]) {
+  return Promise.all(keys.map((queryKey) => client.invalidateQueries({ queryKey })))
 }

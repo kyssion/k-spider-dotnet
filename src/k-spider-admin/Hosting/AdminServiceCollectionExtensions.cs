@@ -46,8 +46,11 @@ public static class AdminServiceCollectionExtensions
         services.AddSingleton<IOverviewRepository, PostgresOverviewRepository>();
         // 原始数据只读：列表不读 raw，详情才按需读取大字段。
         services.AddSingleton<IRawDataRepository, PostgresRawDataRepository>();
+        services.AddSingleton<PostgresSchemaCheck>();
         services.AddSingleton<PostgresArticleRepository>();
         services.AddSingleton<PostgresOperationsRepository>();
+        services.AddSingleton<PostgresMonitorHistory>();
+        services.AddSingleton<PostgresOperationsRecovery>();
         services.AddSingleton<OperationsQuery>();
         services.AddOptions<MonitoringOptions>().Bind(configuration.GetSection("Admin:Monitoring"))
             .ValidateDataAnnotations().ValidateOnStart();

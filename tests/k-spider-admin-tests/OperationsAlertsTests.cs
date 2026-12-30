@@ -1,6 +1,5 @@
 using KSpider.Admin.Reconciliation;
 using KSpider.Admin.Repository.Models;
-using KSpider.Admin.Repository.Postgres;
 using KSpider.Admin.Scheduler;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -11,7 +10,7 @@ namespace KSpider.Admin.Tests;
 public sealed class OperationsAlertsTests
 {
     private static readonly DateTime Now = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static readonly PostgresOperationsRepository.Metrics Healthy = new(
+    private static readonly OperationsMetrics Healthy = new(
         Now, LastCycleAt: Now, Pending: 0, Failed: 0, Queued: 0, Paused: 0, Retrying: 0,
         OldestQueuedAt: null, Waiting: 0, Unsupported: 0, Channels: [], Faults: 0,
         InvalidTasks: [], DetailFaults: 0, OldestReadyReplay: null, Incremental: null);

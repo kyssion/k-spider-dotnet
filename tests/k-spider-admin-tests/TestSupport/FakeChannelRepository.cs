@@ -45,15 +45,12 @@ internal sealed class FakeChannelRepository : IChannelRepository
             throw QueryException;
         }
 
-        var page = Math.Max(1, query.Page);
-        var pageSize = Math.Clamp(query.PageSize, 1, 100);
         var filtered = _channels.Values
             .Where(channel => query.CategoryId is null || channel.CategoryId == query.CategoryId)
             .Where(channel => query.Status is null || channel.Status == query.Status)
             .OrderBy(channel => channel.Id)
             .ToList();
-        var items = filtered.Skip((page - 1) * pageSize).Take(pageSize).ToList();
-        return Task.FromResult(new PageResult<ChannelRecord>(items, page, pageSize, filtered.Count));
+        return Task.FromResult(FakePagination.Slice(filtered, query.Page, query.PageSize));
     }
 
     public Task<IReadOnlyList<ChannelCategoryRecord>> ListCategoriesAsync(CancellationToken cancellationToken)

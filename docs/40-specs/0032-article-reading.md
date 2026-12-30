@@ -35,5 +35,5 @@
 2026-12-26 在本机使用已登记原文及隔离 PostgreSQL 验收。
 
 - [PublicationTests.cs](../../tests/k-spider-process-tests/PublicationTests.cs) 与 [JsonNewsTests.cs](../../tests/k-spider-process-tests/JsonNewsTests.cs) 对照七类文章的 UTC 时刻和失效时间线索。[QualityTests.cs](../../tests/k-spider-process-tests/QualityTests.cs) 覆盖旧稿保持空值、按需重放和原文不变。
-- [ReadingLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReadingLiveTests.cs) 在有数据的旧结构上连续执行两次基线，核对单篇和组合筛选、东八区跨日、越界页、特殊字符与片段上界。[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 检查缺列时拒绝启动。
+- [ReadingLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReadingLiveTests.cs) 在有数据的旧结构上连续执行两次基线，核对单篇和组合筛选、东八区跨日、越界页、特殊字符与片段上界。[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 检查缺列时拒绝启动。
 - [operations.spec.ts](../../web/tests/operations.spec.ts) 覆盖文本高亮、跨页重试、回退、当前原文定位与保留筛选。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 在发布包演练库中限定发布日期检索证监会稿件，核对源站时间、命中片段、高亮、正文和原文。

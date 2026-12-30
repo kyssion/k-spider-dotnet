@@ -1,5 +1,7 @@
 using System.Data.Common;
 using KSpider.Admin.Repository.Exceptions;
+using KSpider.Admin.Repository.Models;
+using LinqToDB;
 using LinqToDB.Data;
 
 namespace KSpider.Admin.Repository.Postgres;
@@ -57,6 +59,28 @@ internal abstract class PostgresRepositoryBase
         }
     }
 
+    /// <summary>业务失败显式回滚。提交阶段服务端可能已结束事务，交给驱动释放，保留原始拒写或失联异常。</summary>
+    protected static async Task<T> InTransactionAsync<T>(DataConnection db, Func<DataConnection, Task<T>> action,
+        CancellationToken ct, System.Data.IsolationLevel? isolation = null)
+    {
+        await using var transaction = isolation.HasValue
+            ? await db.BeginTransactionAsync(isolation.Value, ct)
+            : await db.BeginTransactionAsync(ct);
+        T result;
+        try
+        {
+            result = await action(db);
+        }
+        catch
+        {
+            await transaction.RollbackAsync(CancellationToken.None);
+            throw;
+        }
+
+        await transaction.CommitAsync(ct);
+        return result;
+    }
+
     /// <summary>
     ///     执行不返回值的数据库操作。
     /// </summary>
@@ -75,6 +99,23 @@ internal abstract class PostgresRepositoryBase
     protected static DataParameter Parameter(string name, object? value)
     {
         return new DataParameter(name, value);
+    }
+
+    /// <summary>管理列表的总数和当页共用同一组筛选条件。表名、列和稳定排序由仓储指定，用户输入只走参数。</summary>
+    protected Task<PageResult<T>> QueryPageAsync<T>(
+        PageWindow window, string columns, string fromAndWhere, string orderBy,
+        Func<DbDataReader, T> read, IReadOnlyList<DataParameter> filters, CancellationToken ct)
+    {
+        return ExecuteAsync(async db =>
+        {
+            var total = await db.ExecuteAsync<long>($"SELECT count(*) FROM {fromAndWhere}", ct, [.. filters]);
+            var items = await db.QueryToListAsync(read, $"""
+                SELECT {columns} FROM {fromAndWhere}
+                ORDER BY {orderBy}
+                LIMIT @limit::int OFFSET @offset::bigint
+                """, ct, [.. filters, Parameter("limit", window.PageSize), Parameter("offset", window.Offset)]);
+            return new PageResult<T>(items, window.Page, window.PageSize, total);
+        }, ct);
     }
 
     /// <summary>

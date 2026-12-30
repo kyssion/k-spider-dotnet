@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, type ReactNode } from 'react'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { useRoutes } from 'react-router-dom'
 import { ConsoleLayout } from './ConsoleLayout'
@@ -14,11 +14,13 @@ import { NotFoundPage } from '../pages/NotFoundPage'
 const RawDataPage = lazy(() => import('../pages/RawDataPage'))
 const ArticlesPage = lazy(() => import('../pages/ArticlesPage'))
 const OperationsPage = lazy(() => import('../pages/OperationsPage'))
-const browser = (
-  <Suspense fallback={<LoadingState />}>
-    <RawDataPage />
-  </Suspense>
-)
+
+/** 三个延迟加载页共用加载提示，保持控制台外壳和导航可用。 */
+function deferred(page: ReactNode) {
+  return <Suspense fallback={<LoadingState />}>{page}</Suspense>
+}
+
+const browser = deferred(<RawDataPage />)
 
 /**
  * 应用路由表。
@@ -37,22 +39,8 @@ export function AppRoutes() {
         { path: 'channels/:id', element: <ChannelDetailPage /> },
         { path: 'raw-data', element: browser },
         { path: 'raw-data/sources/:id', element: browser },
-        {
-          path: 'articles',
-          element: (
-            <Suspense fallback={<LoadingState />}>
-              <ArticlesPage />
-            </Suspense>
-          ),
-        },
-        {
-          path: 'operations',
-          element: (
-            <Suspense fallback={<LoadingState />}>
-              <OperationsPage />
-            </Suspense>
-          ),
-        },
+        { path: 'articles', element: deferred(<ArticlesPage />) },
+        { path: 'operations', element: deferred(<OperationsPage />) },
         { path: 'tasks', element: <TasksPage /> },
         { path: 'nodes', element: <NodesPage /> },
       ],

@@ -1,3 +1,5 @@
+using System.Text;
+using System.Text.Json;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Npgsql;
 
@@ -48,6 +50,37 @@ public sealed partial class ArticleTests
         await using var command = new NpgsqlCommand(sql, db);
         return await command.ExecuteScalarAsync();
     }
+
+    /// <summary>刻意保留地址与更新时间，让预筛只能靠详情编码识别同花顺的输入切换。</summary>
+    [TestMethod]
+    [TestCategory("Live")]
+    public Task SharedHostSwitchesParserWithoutChangingAddressOrTime() => WithQueueAsync(async (db, connection) =>
+    {
+        var store = new ArticleRepository(connection);
+        var page = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", "ths_flash_page1.json"));
+        var item = JsonElement.Parse(page).GetProperty("data").GetProperty("list")[0];
+        await QueryAsync(db, """
+            DELETE FROM data_detail WHERE id>2;
+            UPDATE data_detail SET fetch_url='https://news.10jqka.com.cn/20260930/c680400243.shtml',
+                adapter='glh.live.detail'
+            """);
+        async Task CheckAsync(string adapter, byte[] raw, string expected)
+        {
+            await using var update = new NpgsqlCommand("UPDATE data_detail SET adapter=@adapter,raw=@raw WHERE id=1", db);
+            update.Parameters.AddWithValue("adapter", adapter);
+            update.Parameters.AddWithValue("raw", raw);
+            await update.ExecuteNonQueryAsync();
+            await store.RunCycleAsync(2, default);
+            // 另一行仅主机相符，不能借用本站任一解析器。
+            Assert.AreEqual(1L, await QueryAsync(db, "SELECT count(*) FROM processed_article"));
+            Assert.AreEqual(expected, await QueryAsync(db, """
+                SELECT parser_code||'/'||parser_version FROM processed_article WHERE detail_id=1 AND status='success'
+                """));
+        }
+        await CheckAsync("web.html.detail", Fixture("ths_article"), "ths.today/2");
+        await CheckAsync("ths.flash.detail", Encoding.UTF8.GetBytes(item.GetRawText()), "ths.flash/1");
+        await CheckAsync("web.html.detail", Fixture("ths_article"), "ths.today/2");
+    });
 
     /// <summary>无重试时填满新输入，混合积压时跳过外部锁并互借，单条批量跨进程轮转。</summary>
     [TestMethod]

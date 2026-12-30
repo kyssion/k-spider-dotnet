@@ -23,26 +23,27 @@ internal sealed class MonitoringOptions
 }
 
 /// <summary>监控快照和周期告警共用一次规则判定，在线节点以连接目录为准。</summary>
-internal sealed class OperationsQuery(PostgresOperationsRepository store, INodeDirectory nodes, IOptions<MonitoringOptions> options,
+internal sealed class OperationsQuery(PostgresOperationsRepository store, PostgresMonitorHistory history,
+    PostgresOperationsRecovery recovery, INodeDirectory nodes, IOptions<MonitoringOptions> options,
     IOptions<ReconciliationOptions> reconciliation, ChannelRuntimeCache runtime)
 {
     /// <summary>查询当前输入对应的详情写入故障。</summary>
-    internal Task<List<DetailFaultView>> DetailFaultsAsync(long after, CancellationToken ct) => store.DetailFaultsAsync(after, ct);
+    internal Task<List<DetailFaultView>> DetailFaultsAsync(long after, CancellationToken ct) => recovery.DetailFaultsAsync(after, ct);
 
     /// <summary>仅恢复与界面编号匹配且仍处于暂停的故障。</summary>
-    internal Task<int> ResumeDetailAsync(long id, CancellationToken ct) => store.ResumeDetailAsync(id, ct);
+    internal Task<int> ResumeDetailAsync(long id, CancellationToken ct) => recovery.ResumeDetailAsync(id, ct);
 
     /// <summary>操作员核实来源等待要求后仅解除本次过期许可。</summary>
-    internal Task<int> ResumeHostAsync(Guid id, CancellationToken ct) => store.ResumeHostAsync(id, ct);
+    internal Task<int> ResumeHostAsync(Guid id, CancellationToken ct) => recovery.ResumeHostAsync(id, ct);
 
     /// <summary>只响应人工查询，全量分组不进入后台巡检。</summary>
     internal Task<List<ChannelArticleQuality>> ArticleQualityAsync(CancellationToken ct) => store.ArticleQualityAsync(ct);
 
     /// <summary>页面读取不触发采样或清理。</summary>
-    internal Task<List<MonitorPoint>> TrendsAsync(bool weekly, CancellationToken ct) => store.TrendsAsync(weekly, ct);
+    internal Task<List<MonitorPoint>> TrendsAsync(bool weekly, CancellationToken ct) => history.TrendsAsync(weekly, ct);
 
     /// <summary>仅后台巡检在发布告警后持久化汇总。</summary>
-    internal Task SampleAsync(OperationsView view, CancellationToken ct) => store.SampleAsync(view, ct);
+    internal Task SampleAsync(OperationsView view, CancellationToken ct) => history.SampleAsync(view, ct);
 
     /// <summary>各规则共享同一批连接快照及数据库时钟。</summary>
     internal async Task<OperationsView> ReadAsync(CancellationToken ct, bool preview = true)

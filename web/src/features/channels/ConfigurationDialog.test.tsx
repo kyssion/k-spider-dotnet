@@ -3,7 +3,9 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as api from '../../api/endpoints/channels'
-import { ConfigurationDialog, type Editor } from './ConfigurationDialog'
+import { ApiError } from '../../api/errors'
+import { ConfigurationDialog } from './ConfigurationDialog'
+import type { Editor } from './configuration'
 
 const category = { id: 1, parentId: null, path: 'news', name: '资讯', sortNo: 0, status: 'active' }
 const channel = {
@@ -23,11 +25,13 @@ const channel = {
 
 /** 空目录用于区分新建和保留已有适配器两个场景。 */
 function openEditor(editor: Editor, adapters: api.AdapterOption[] = []) {
-  vi.spyOn(api, 'listAdapters').mockResolvedValue(adapters)
+  const catalog = vi.spyOn(api, 'listAdapters').mockResolvedValue(adapters)
   const write = vi.spyOn(api, 'writeConfiguration').mockResolvedValue(undefined)
   const saved = vi.fn()
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
       <ConfigurationDialog
         editor={editor}
         categories={[category, { ...category, id: 2, parentId: 1, path: 'news/child' }]}
@@ -37,10 +41,141 @@ function openEditor(editor: Editor, adapters: api.AdapterOption[] = []) {
       />
     </QueryClientProvider>,
   )
-  return { user: userEvent.setup(), write, saved }
+  return { user: userEvent.setup(), write, saved, catalog }
 }
 
 afterEach(() => vi.restoreAllMocks())
+
+/** 模拟能处理两种详情格式的目录，供手动切换和重复套用同一预设使用。 */
+function openNewsEditor(item?: typeof channel) {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  return openEditor({ kind: 'channel', item }, [
+    { code: 'web.json.list', name: 'JSON 列表', type: 'source' },
+    { code: 'web.html.detail', name: 'HTML 详情', type: 'detail' },
+    { code: 'web.json.detail', name: 'JSON 详情', type: 'detail' },
+    { code: 'glh.live.list', name: '快讯列表', type: 'source' },
+    { code: 'glh.live.detail', name: '快讯原文', type: 'detail' },
+  ])
+}
+
+it('通用列表仅有异格式详情可选时，默认配对与规则提示都使用实际目录', async () => {
+  vi.spyOn(api, 'getAdapterCatalog').mockResolvedValue({
+    onlineCount: 0,
+    reportedCount: 0,
+    items: [],
+  })
+  const { user } = openEditor({ kind: 'channel' }, [
+    { code: 'web.json.list', name: 'JSON 列表', type: 'source' },
+    { code: 'web.html.detail', name: 'HTML 详情', type: 'detail' },
+    { code: 'glh.live.list', name: '快讯列表', type: 'source' },
+    { code: 'glh.live.detail', name: '快讯原文', type: 'detail' },
+  ])
+  const source = await screen.findByLabelText('列表适配器')
+  expect(screen.getByLabelText('详情适配器')).toHaveValue('web.html.detail')
+  expect(screen.queryByLabelText('详情正文选择器')).toBeInTheDocument()
+  await user.selectOptions(source, 'glh.live.list')
+  await user.selectOptions(source, 'web.json.list')
+  expect(screen.getByLabelText('详情适配器')).toHaveValue('web.html.detail')
+  expect(screen.getByLabelText('详情正文选择器')).toBeVisible()
+})
+
+it('重复套用同一预设重填规则，切换方案只重填预算并关闭试采调度', async () => {
+  const { user, write, saved } = openNewsEditor()
+  const preset = await screen.findByRole('button', { name: '新浪财经滚动' })
+  await user.type(screen.getByLabelText('渠道名称'), '新渠道')
+  await user.click(preset)
+  await user.click(screen.getByLabelText('启用定时调度'))
+  await user.type(screen.getByLabelText('调度间隔（秒）'), '360')
+  await user.type(screen.getByLabelText('列表数组路径'), '.edited')
+  await user.selectOptions(screen.getByLabelText('详情适配器'), 'web.json.detail')
+  await user.click(screen.getByText('单条试采'))
+  expect(screen.getByLabelText('启用定时调度')).not.toBeChecked()
+  expect(screen.getByLabelText('每轮批量上限')).toHaveValue(1)
+  expect(screen.getByLabelText('列表数组路径')).toHaveValue('$.result.data.edited')
+  expect(screen.getByLabelText('详情适配器')).toHaveValue('web.json.detail')
+  await user.click(screen.getByText('持续追新'))
+  expect(screen.getByLabelText('启用定时调度')).not.toBeChecked()
+  expect(screen.getByLabelText('列表数组路径')).toHaveValue('$.result.data.edited')
+  await user.clear(screen.getByLabelText('列表保存上限'))
+  await user.click(preset)
+  expect(screen.getByLabelText('列表数组路径')).toHaveValue('$.result.data')
+  expect(screen.getByLabelText('详情适配器')).toHaveValue('web.html.detail')
+  expect(screen.getByLabelText('列表保存上限')).toHaveValue(10000)
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  expect(write.mock.calls[0][0]).toMatchObject({
+    input: {
+      channelName: '新渠道',
+      writeMode: 'skip',
+      scheduleJson: '{"enabled":false,"interval_seconds":360}',
+    },
+  })
+})
+
+it('手动切换列表重选详情，快讯临时锁定写入模式，历史同码仅随原列表保留', async () => {
+  const { user, write, saved } = openNewsEditor({
+    ...channel,
+    detailAdapter: channel.sourceAdapter,
+    writeMode: 'append',
+  })
+  const source = await screen.findByLabelText('列表适配器')
+  const detail = screen.getByLabelText('详情适配器')
+  expect(detail).toHaveValue('')
+  await user.click(screen.getByText('新浪财经滚动'))
+  expect(screen.getByLabelText('写入模式')).toHaveValue('append')
+  await user.selectOptions(source, 'glh.live.list')
+  expect(detail).toHaveValue('glh.live.detail')
+  expect(detail.querySelectorAll('option')).toHaveLength(1)
+  expect(screen.getByLabelText('写入模式')).toHaveValue('skip')
+  await user.selectOptions(source, 'web.json.list')
+  expect(detail).toHaveValue('web.json.detail')
+  expect(detail.querySelectorAll('option')).toHaveLength(2)
+  expect(screen.queryByText('单条试采')).toBeNull()
+  expect(screen.getByLabelText('写入模式')).toHaveValue('append')
+  await user.selectOptions(source, 'old')
+  expect(detail).toHaveValue('')
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  expect(write.mock.calls[0][0]).toMatchObject({
+    input: { sourceAdapter: 'old', detailAdapter: 'old', extraJson: channel.extraJson },
+  })
+})
+
+it('套用预设后遇到版本冲突，重试仍保留规则草稿、精确版本与未知嵌套扩展', async () => {
+  const extra = '"custom":{"id":9223372036854775807,"tags":["x,}","crawl"]}'
+  const item = {
+    ...channel,
+    extraJson: '{' + extra + '}',
+    updateTime: '2026-12-28T12:23:45.123456Z',
+  }
+  const { user, write, saved } = openNewsEditor(item)
+  await user.click(await screen.findByText('新浪财经滚动'))
+  await user.click(screen.getByText('持续追新'))
+  await user.clear(screen.getByLabelText('每轮批量上限'))
+  await user.type(screen.getByLabelText('每轮批量上限'), '7')
+  await user.type(screen.getByLabelText('详情正文选择器'), ' p')
+  write.mockRejectedValueOnce(new ApiError(409, 'conflict', '渠道已修改'))
+  await user.click(screen.getByText('保存'))
+  expect(await screen.findByText('渠道已修改')).toBeVisible()
+  expect(screen.getByLabelText('每轮批量上限')).toHaveValue(7)
+  expect(screen.getByLabelText('详情正文选择器')).toHaveValue('#artibody p')
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  const change = write.mock.calls[1][0]
+  expect(change).toEqual(write.mock.calls[0][0])
+  if (change.resource !== 'channels' || !change.input) throw new Error('缺少渠道写入')
+  expect(change.input.expectedUpdateTime).toBe(item.updateTime)
+  expect(change.input.extraJson).toContain(extra)
+  expect(JSON.parse(change.input.extraJson).crawl).toMatchObject({
+    batch_limit: 7,
+    discovery_limit: 10000,
+    detail_path: '#artibody p',
+  })
+})
 
 it('禁止移动到自身和后代，不能提交包含斜杠的路径段', async () => {
   const { user, write } = openEditor({ kind: 'category', item: category })
@@ -56,6 +191,30 @@ it('空目录阻止新建渠道，说明缺少的配置', async () => {
   openEditor({ kind: 'channel' })
   expect(await screen.findByText(/尚无可用的列表适配器/)).toBeVisible()
   expect(screen.getByText('保存')).toBeDisabled()
+})
+
+it('写入冲突后目录刷新失败，重试仍保留渠道草稿和原始版本', async () => {
+  const item = { ...channel, updateTime: '2026-12-28T00:00:00.123456Z' }
+  const { user, write, catalog, saved } = openEditor({ kind: 'channel', item })
+  const name = await screen.findByLabelText('渠道名称')
+  await user.type(name, '草稿')
+  await user.selectOptions(screen.getByLabelText('写入模式'), 'append')
+  write.mockRejectedValueOnce(new ApiError(409, 'conflict', '渠道已修改'))
+  catalog.mockRejectedValueOnce(new Error('目录暂时不可用'))
+  await user.click(screen.getByText('保存'))
+  expect(await screen.findByText(/目录暂时不可用/)).toBeVisible()
+  expect(screen.getByText('渠道已修改')).toBeVisible()
+  expect(screen.getByLabelText('渠道名称')).toHaveValue('快讯草稿')
+  expect(screen.getByText('保存')).toBeDisabled()
+  await user.click(screen.getByText('重试'))
+  await waitFor(() => expect(screen.getByText('保存')).toBeEnabled())
+  expect(screen.getByLabelText('写入模式')).toHaveValue('append')
+  await user.click(screen.getByText('保存'))
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce())
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(write.mock.calls[1][0]).toMatchObject({
+    input: { channelName: '快讯草稿', expectedUpdateTime: item.updateTime, writeMode: 'append' },
+  })
 })
 
 it('未知调度需先确认覆盖，确认后只提交当前可见的间隔字段', async () => {

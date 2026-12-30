@@ -9,6 +9,8 @@ internal sealed record Listing(Uri Address, byte[] Raw, Uri? Page = null);
 
 internal interface IListParser : ICrawlerParser
 {
+    /// <summary>内置入口与声明式规则共用来源键空间。</summary>
+    string KeyPrefix { get; }
     IReadOnlyList<Listing> ReadList(byte[] html);
 }
 
@@ -22,6 +24,9 @@ internal interface IDetailParser : ICrawlerParser
 internal sealed partial class ReleaseParser : HtmlRuleParser, IListParser, IDetailParser
 {
     internal new const string Code = "stats.zxfb.html";
+
+    /// <summary>统计局两种入口都沿用历史键，切换规则后不重复入库。</summary>
+    public override string KeyPrefix => "stats.zxfb";
 
     // 站内相对路径和完整地址最终都必须是同一栏目下的静态稿件。
     [GeneratedRegex(@"\A/sj/zxfb/[0-9]{6}/t[0-9]{8}_[0-9]+\.html\z")]

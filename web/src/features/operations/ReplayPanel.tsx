@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useReplay } from './queries'
+import { positiveInt } from '../../lib/listParams'
 import { TableToolbar } from '../../components/data/DataTable'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -66,14 +67,10 @@ export function ReplayPanel({
     event.preventDefault()
     replay.reset()
     const fields = new FormData(event.currentTarget)
-    const fromId = Number(fields.get('from'))
-    const toId = Number(fields.get('to'))
-    if (
-      !Number.isSafeInteger(fromId) ||
-      !Number.isSafeInteger(toId) ||
-      fromId < 1 ||
-      fromId > toId
-    ) {
+    // 区间进入 JSON 请求，必须先验证十进制原文，再转换成能精确表示的数字。
+    const fromId = positiveInt(String(fields.get('from')))
+    const toId = positiveInt(String(fields.get('to')))
+    if (!fromId || !toId || fromId > toId) {
       setError('请填写有效的详情编号，结束编号不能小于起始编号')
       return
     }

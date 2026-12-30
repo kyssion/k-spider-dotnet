@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-26
+> 最后更新：2026-12-30
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -59,6 +59,8 @@ web/src/
 
 ### 依赖规则
 
+[eslint.config.js](../../web/eslint.config.js) 对生产代码检查页面直接调用 `fetch`、基础组件反向导入和 API 层静态导入 UI 的常见写法。别名间接调用、动态加载和静态资源例外仍需评审。
+
 ```text
 app → pages → features → components
                      ↘ api → lib
@@ -92,9 +94,11 @@ app → pages → features → components
 - 失败任务可从列表或抽屉确认重新执行。交互见 [0009-task-retry.md](../40-specs/0009-task-retry.md)。
 - `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
 
-渠道编辑绑定打开时的版本，冲突时保留输入，重新打开后再核对。重放确认后按详情区间在当前标签页会话中保留未确认的请求编号。刷新或离开后再次确认同一区间沿用原编号，收到回执后主动提交生成新编号。存储不可用时提示用户，仅保证当前面板的重试。服务端去重范围见 [admin.md](admin.md)「文章与运行保障」。
+重放确认后按详情区间在当前标签页会话中保留未确认的请求编号。刷新或离开后再次确认同一区间沿用原编号，收到回执后主动提交生成新编号。存储不可用时提示用户，仅保证当前面板的重试。服务端去重范围见 [admin.md](admin.md)「文章与运行保障」。
 
 渠道配置维护沿用渠道页，写入和目录接口见 [admin.md](admin.md)「配置维护」，交互见 [0005-channel-configuration.md](../40-specs/0005-channel-configuration.md)。
+[ConfigurationDialog.tsx](../../web/src/features/channels/ConfigurationDialog.tsx) 绑定打开时的版本，冲突时保留输入，重新打开后再核对。适配器目录刷新失败时保留已加载的表单，允许原地重试，目录恢复前暂停提交。
+[ConfigurationFields.tsx](../../web/src/features/channels/ConfigurationFields.tsx) 组装表单。[channelAdapters.ts](../../web/src/features/channels/channelAdapters.ts) 按实际目录匹配预设与默认详情，选择框和能力预览共用配对结果。[channelPlan.ts](../../web/src/features/channels/channelPlan.ts) 区分重新套用预设和切换试采、追新方案，后者仅重置预算输入并更新模式和调度开关，保留已编辑的解析规则。[ScheduleFields.tsx](../../web/src/features/channels/ScheduleFields.tsx) 控制固定间隔与日历字段的切换。写入参数组装见 [configuration.ts](../../web/src/features/channels/configuration.ts)。
 渠道表单提供统计局预设与通用采集规则编辑、适配器组合和在线匹配数量。规格见 [0008-channel-execution.md](../40-specs/0008-channel-execution.md)。
 
 原始数据页按分类与渠道进入资源列表，阅读时保留列表查询串；详情分页独立，切换资源不沿用上一条内容。超长 UTF-8 文本可以按段阅读，HTML 仅作为原文显示。复制与下载覆盖完整载荷。
@@ -154,9 +158,13 @@ app → pages → features → components
 
 - 页面通过 feature hooks 调用 `web/src/api/endpoints/`，不直接拼 URL 或 `fetch`。
 - Query key 统一由 `web/src/lib/query-keys.ts` 生成，避免字符串散落。
-- 列表使用服务端分页与筛选；翻页使用 `placeholderData` 保持旧页，避免闪烁。
+- 列表使用服务端分页与筛选。渠道列表的 [queries.ts](../../web/src/features/channels/queries.ts) 仅在分类、状态和页大小不变时用 `placeholderData` 保留旧页，防止筛选变化后误操作旧行。
 - 写操作成功只失效相关列表/详情；不做写操作乐观更新；`409` 重新拉取并提示状态已变化。
-- 查询默认重试 1 次，4xx 不重试；mutation 默认不重试。
+- [query-client.ts](../../web/src/app/query-client.ts) 默认对网络异常和 5xx 最多重试两次。状态小于 500 的 `ApiError` 和写请求默认不重试，具体查询可单独关闭重试。
+- 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
+- [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 的渠道筛选只经过查询字符串，保留原文供服务端按长整数解析。先转成 JS 数字可能查询另一个渠道，静默丢弃非法条件又会扩大查询范围。
+- [client.ts](../../web/src/api/client.ts) 的 `apiPage`、`apiRows` 和 `apiDetail` 校验需要按数字主键定位的响应。列表内任一主键无法表示为正安全整数，或详情编号与请求不符，整次查询按异常响应处理。发起写入前再次校验目标及分类关联编号。主机核对和暂停作业按用户确认的对象选择端点，主机使用 UUID。
+- [format.ts](../../web/src/lib/format.ts) 对任务快照、渠道配置和原文预览只调整 JSON 的结构空白，避免重新序列化改变数字、重复键和转义。原文复制和下载仍使用未格式化内容。
 
 ### 错误处理
 
@@ -177,6 +185,7 @@ app → pages → features → components
 
 - `web/src/api/client.ts` 是唯一 HTTP 出口：同源 `/api`、JSON 解析、错误归一化与取消信号；
   用户系统暂缓期间无 CSRF 注入与 401 跳转（ADR 0014）。
+- [client.ts](../../web/src/api/client.ts) 按端点核对成功状态。查询需要 JSON 对象或数组，创建和受理操作还要校验对应的正安全整数编号，空响应命令只接受 204。格式异常生成前端本地 `invalid_response`，保留 HTTP 状态，不把未确认的写操作当作成功。此检查不覆盖每个 DTO 字段。
 - `web/src/api/errors.ts` 定义 `ApiError`（status、code、message），页面按 code/status 决定展示方式。
 - DTO 类型集中在 `web/src/api/types.ts` 或 `web/src/api/endpoints/`；与 admin 契约保持同名、同语义。
 - 契约稳定后评估由 OpenAPI 生成类型；在此之前手写 DTO，变更时必须同步本文与对应规格。
@@ -246,6 +255,12 @@ app → pages → features → components
 ### 全包体积优化
 
 [vite.config.ts](../../web/vite.config.ts) 按 [0041-web-minification.md](../20-adr/0041-web-minification.md) 仅在生产构建启用 Terser 两轮压缩。[Icon.tsx](../../web/src/components/ui/Icon.tsx) 用路径字符串表示单路径图标，保留特殊描边和独立形状。
+
+2026-12-30 增加查询与写入编号校验后，JS gzip 一度达到 140125 字节。检查产物发现 [cn.ts](../../web/src/lib/cn.ts) 的校验器集合还包含图像、阴影等未使用的规则。改为只匹配控制台所用的数值、字号和长度后，配合共用 JSON 缩进，十条路由复测中六条加载 123532 字节 JS gzip，四条加载 139358 字节。全包原始 JS 444063 字节，gzip 余量 642 字节。新增动态单位或任意值时用 [cn.test.ts](../../web/src/lib/cn.test.ts) 与默认规则对照。
+
+2026-12-30 完成文章编号、重放和分页输入修复后，`pnpm --dir web run check:bundle --routes` 复测十条路由。六条加载 123917 字节 JS gzip，四条加载 139898 字节。全包原始 JS 445357 字节，gzip 余量仅 102 字节。下一次增加交互前先排查重复引入和共享组件的实际使用量。
+
+2026-12-29 完成回执校验和列表整理后，在相同源码上对照 Terser 的 `reduce_funcs`。关闭这项单次调用函数内联优化后，原始 JS 从 444618 增至 445330 字节，gzip 从 139999 降至 139861 字节，两个数值均在原有预算内。`pnpm --dir web run check:bundle --routes` 复测十条路由，六条只加载入口，另外四条同时加载数据页面。与本次评审起点相比，入口 gzip 从 123914 降至 123854 字节，全包 gzip 从 139941 降至 139861 字节。后续增加页面功能前需复测余量。
 
 2026-12-25 增加 [0027-monitoring.md](../40-specs/0027-monitoring.md) 后，以 Vite 的 build API 在同一工作区分别执行默认压缩和两轮压缩，并对生产产物运行 `pnpm check:bundle --routes`。十条路由按实际发起 API 请求时已加载的文件计量，接口使用隔离响应。下表单位为字节。两组构建均未改变预算，CSS gzip 均为 7784。
 

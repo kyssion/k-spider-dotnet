@@ -1,7 +1,7 @@
 # k-spider-admin 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-26
+> 最后更新：2026-12-30
 
 本文定义 admin 服务的实现结构、调度/对账落点、REST/gRPC 与前端托管；调度语义与业务数据语义分别以
 [distributed.md](distributed.md)、[data-model.md](data-model.md) 为准。模块状态以根
@@ -38,6 +38,7 @@ k-spider-admin/
 - `Scheduler`、`Reconciliation`、`Grpc` 通过 `Tasks/Abstractions` 访问节点与探测能力，对账还复用调度模块的选点与渠道互斥。任务仓储通过同一节点目录读取候选节点能力，供 [distributed.md](distributed.md)「采集故障与主机冷却」中的条件更新使用。
 - API 只调用 `Tasks`、`Scheduler` 与查询服务；所有数据库访问收敛在 `Repository`。
 - 后台循环和仓储按单例注册，数据库连接按操作创建。调度缓存、互斥映射和在线连接保留在进程内。跨进程建单复核见 [distributed.md](distributed.md)「调度进度」。
+- 建单、进度复核、带锁状态迁移与配置写入共用 [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 的 `InTransactionAsync`。事务体异常时显式回滚，提交异常保留原始原因，供 [KDbException.cs](../../src/k-spider-admin/Repository/Exceptions/KDbException.cs) 判断是否可能已提交，或由 [PostgresConfiguration.cs](../../src/k-spider-admin/Repository/Postgres/PostgresConfiguration.cs) 识别约束冲突。
 - 任务状态迁移只允许经过 `Tasks/AdminTaskService`；端点、对账与 gRPC 不直接拼状态更新。
 
 节点连接注册表是**在线判定事实源**，`sys_node` 是镜像；`sys_task` 是任务状态事实源。节点直写 `running` /
@@ -58,6 +59,12 @@ k-spider-admin/
 
 调度循环按 [distributed.md](distributed.md)「渠道调度」「渠道任务执行配置」规划 active 渠道。到期时复核已有任务是否终结或已被清理，补偿完成通知丢失。定时扫描隔离渠道配置、单行写入及下发异常，日志只记渠道、阶段和错误类型。连接不可用等全库故障结束本轮，宿主取消立即退出。建单结果不明时，在同一渠道锁内复核持久化进度和非终态占用后才允许再次建单。
 
+[SchedulerLoop.cs](../../src/k-spider-admin/Scheduler/SchedulerLoop.cs) 持有渠道锁并管理进度、互斥与下发。通过到期和在途复核后，[RoundAdmission.cs](../../src/k-spider-admin/Scheduler/RoundAdmission.cs) 仅根据配置与节点快照判定规则无效、等待或可建单。首次选点和库内明确拒绝满载后的换点都遵循 [NodeSelector.cs](../../src/k-spider-admin/Scheduler/NodeSelector.cs) 的历史回填偏好与容量限制。手动触发在建单前响应调用方取消，进入建单后继续完成下发或记录失败。
+
+[ScheduleRule.cs](../../src/k-spider-admin/Common/Scheduling/ScheduleRule.cs) 只解析计划并按传入时间判断到期。[ChannelScheduleEvaluator.cs](../../src/k-spider-admin/Scheduler/ChannelScheduleEvaluator.cs) 保留调度入口。建单事务在取得渠道锁后重新读取数据库时间、进度和在途状态。巡检用采样时间减去宽限期，以最近产出为基准，不套用渠道配置生效时间。异常历史计划的降级判断只留在巡检。
+
+[TaskRetryService.cs](../../src/k-spider-admin/Scheduler/TaskRetryService.cs) 在取得渠道互斥前响应调用方取消，换代与下发改用宿主停止令牌。条件更新未命中时，`RetryMiss` 根据复读结果决定返回值和是否释放互斥。原任务没有变化才复查渠道是否停用。只有确认原任务消失或终结才能按任务编号释放，避免与另一请求共享的互斥被误放。
+
 ### 对账与节点判死
 
 扫描按 `update_time`、`id` 升序续读，每个节拍最多处理一批。遍历期间固定首次读取的数据库截止时间，到末页再从头扫描，避免新增过期任务使早先跳过的记录一直得不到复核。游标只存在于进程内，重启重新扫描。页内按探测轮次并行等待，单次最多同时等待 8 个应答，连接下行仍串行。先处理整轮到期项，其余状态迁移按扫描顺序执行。单条异常单独记录，全库异常保留游标供下一轮重试。无法解析的任务包按 [distributed.md](distributed.md)「连续运行与异常包」处理，失败计数异常时记录编号。
@@ -70,11 +77,15 @@ k-spider-admin/
 
 ### gRPC 节点通道
 
-`SchedulerGrpcService` 依据 [distributed.md](distributed.md)「gRPC 双向流」校验凭据与首帧。写入在线镜像、发出确认帧后才将连接发布给调度器。`NodeLifecycle` 协调同一节点的重连、超时判死与离线写入，旧流退出时不能注销替代连接。探测按节点与请求编号共同匹配。管理端停机信号取消等待首帧和已注册流的读取，随后按连接归属清除在线镜像。
+[SchedulerGrpcService.cs](../../src/k-spider-admin/Grpc/SchedulerGrpcService.cs) 的 `Authenticate` 和 `PrepareAsync` 依据 [distributed.md](distributed.md)「gRPC 双向流」校验凭据、首帧与能力。此时连接还未发布。`TryPublishAsync` 在 [NodeLifecycle.cs](../../src/k-spider-admin/Tasks/NodeLifecycle.cs) 的同一节点锁内依次写在线镜像、发送确认帧、替换注册表连接。读循环不持有这把锁。探测按节点与请求编号共同匹配。
+
+管理端停机时中断首帧等待和已注册流的读取。连接准备完成后统一由 `DisconnectAsync` 在节点锁内按引用注销。没有在线连接时标记离线。若替换未成功且原连接仍在，按它的类型和设备恢复镜像。其他连接已经接管时保留其镜像。清理不沿用请求取消令牌，写库失败记录日志。
 
 ### REST 管理 API
 
 REST 分组和实现状态见本文「REST 端点状态」。
+渠道、任务、原始资源和资源下的详情列表共用 [PageResult.cs](../../src/k-spider-admin/Repository/Models/PageResult.cs) 中的分页规则。页码至少为 1，页大小限制在 1 到 100。[PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 使用 64 位偏移量，超过末页时返回空列表并保留筛选后的总数。
+
 用户系统暂缓期间管理页面与 REST 匿名可访问（ADR 0014），无会话与 CSRF；安全响应头与统一异常边界保留。
 
 ### 前端托管
@@ -140,7 +151,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 - `GET /api/article-jobs/history` 返回分页对象，分页参数同文章列表。可组合 id（正整数）、kind（incremental / replay）、status（queued / paused / completed），先筛选再按编号倒序分页。`POST /api/article-jobs/{id}/resume` 仅将暂停的重放重新排队，成功 204，编号非法 400，不存在 404，状态冲突 409。
 - `GET /api/operations` 返回 onlineNodes、pending、lastCycleAt、failedArticles、queuedJobs、pausedJobs、retryingJobs、oldestQueuedAt、waitingArticles、unsupportedDetails、channels 和 alerts。在线数以当前采集连接为准。待办和最近周期时间在首次巡检前为空。失败文章只计匹配当前输入的失败，等待加工统计成功详情中可解析但缺少当前结果的数量，未支持统计其余无解析器的成功详情。排队含退避中的作业，最早等待时间取排队作业的最早创建时间。
 - 渠道包含 channelId、name、lastSourceAt（原资源更新时间）、lastAttemptAt（最近建单或资源操作）、lastSuccessAt（最近成功详情写入）、lastAddedAt（最近新增详情）、lastSuccessfulRoundAt（保留历史内最近成功轮次，含无新增）、inactiveTaskId（无进展任务）、abandonedTaskId（最近一轮放弃时的任务）、retentionDays、expiredSources、affectedDetails、affectedArticles、stale、repeatedFailure。到期影响见 [data-model.md](data-model.md)「保留与归档」。
-- 保持 `/api/health` 探活含义。admin 在监听前检查业务与系统基线中各表的主键列、节点、目录、原文、调度和加工所需列名与类型，以及写入依赖的唯一键，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
+- 保持 `/api/health` 探活含义。admin 在监听前通过 [PostgresSchemaCheck.cs](../../src/k-spider-admin/Repository/Postgres/PostgresSchemaCheck.cs) 检查业务与系统基线中各表的主键列、节点、目录、原文、调度和加工所需列名与类型，以及写入依赖的唯一键，异常阻止启动。独立巡检按阈值生成控制台和日志告警，详情见 [0026-operational-safeguards.md](../20-adr/0026-operational-safeguards.md)。
 
 ### 分渠道文章质量
 
@@ -167,6 +178,10 @@ REST 分组和实现状态见本文「REST 端点状态」。
 等候时不持有数据库连接。某个读者取消不会中断同组其他读者，全部取消才撤销该组。查询失败只传给本组，后续组重新执行。完成后不缓存页面。回归见 [ArticleSearchQueueTests.cs](../../tests/k-spider-admin-tests/ArticleSearchQueueTests.cs) 和 [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs)。
 
 ### 运行诊断
+
+仓储按列名读取汇总和渠道数据，组成 [OperationsModels.cs](../../src/k-spider-admin/Repository/Models/OperationsModels.cs) 中的 `OperationsMetrics`。[OperationsAlerts.cs](../../src/k-spider-admin/Reconciliation/OperationsAlerts.cs) 依此评估告警，最近任务与最近一份列表报告的归属回归见 [MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs)。
+
+[PostgresOperationsRows.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRows.cs) 按列名读取全局汇总和渠道行。没有渠道时也保留心跳和重放进度。每次巡检在同一连接上依次读取聚合、在途任务和主机等待。[PostgresOperationsRecovery.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRecovery.cs) 让详情隔离与主机许可的查询和恢复共用各自的核对条件。[PostgresMonitorHistory.cs](../../src/k-spider-admin/Repository/Postgres/PostgresMonitorHistory.cs) 负责采样、过期清理和趋势查询。
 
 [PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 在同一条 SQL 中按详情所属渠道与到期资源所属渠道分组。文章仅投影匹配和计数所需列，按详情编号有序读取，便于沿已有索引归并，再关联到期资源。实际执行计划由数据库选择。资源数独立统计，避免遗漏没有详情的资源或重复计算多详情资源。到期比较使用两个时间点相减得到的时长，跨夏令时仍按每天 24 小时计算。历史时间、非成功资源的重试校验、等待主机的标记分别聚合。后台巡检关闭到期预览，页面与巡检都不跨请求缓存。性能对照见 [measurements.md](../30-guides/measurements.md)「大库查询对照」和「并发检索与运行保障临时写入」。
 

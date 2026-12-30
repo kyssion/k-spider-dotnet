@@ -238,6 +238,49 @@ test('资源列表区分加载失败和空数据，重试沿用筛选', async ({
   expect(calls).toBe(2)
 })
 
+test('目录只提供 HTML 详情时，默认配对、能力预览和提交规则一致', async ({ page }) => {
+  await directory(page)
+  const options = [
+    { code: 'web.json.list', type: 'source', name: 'JSON 列表' },
+    { code: 'web.html.detail', type: 'detail', name: 'HTML 详情' },
+  ]
+  await page.route('**/api/crawler-adapters', (route) => route.fulfill({ json: options }))
+  await page.route('**/api/crawler-adapters/catalog', (route) =>
+    route.fulfill({
+      json: {
+        onlineCount: 1,
+        reportedCount: 1,
+        items: options.map((item) => ({ ...item, supportingNodeIds: ['a'] })),
+        executionNodes: [{ nodeId: 'a', executionVersion: 1, allowedHosts: ['feed.example.org'] }],
+      },
+    }),
+  )
+  await page.route('**/api/channels', (route) =>
+    route.fulfill({ status: 409, json: { error: 'conflict', message: '渠道重名' } }),
+  )
+  await page.goto('/channels?category=3')
+  await page.getByRole('button', { name: '新建渠道' }).click()
+  const form = page.getByRole('dialog')
+  // 不能手选详情或套用预设，否则会掩盖浏览器自动选中首项与表单内部状态的偏差。
+  await expect(form.getByLabel('详情适配器')).toHaveValue('web.html.detail')
+  await form.getByLabel('渠道名称').fill('混合格式')
+  await form.getByLabel('列表入口 URL').fill('https://feed.example.org/news')
+  await form.getByLabel('列表数组路径').fill('$.data')
+  await form.getByLabel('详情链接字段').fill('url')
+  await form.getByLabel('详情正文选择器').fill('#body')
+  await expect(form.getByText('1 个在线节点可执行')).toBeVisible()
+  const request = page.waitForRequest('**/api/channels')
+  await form.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(form.getByRole('alert')).toHaveText('渠道重名')
+  const input = (await request).postDataJSON()
+  expect(input).toMatchObject({ sourceAdapter: 'web.json.list', detailAdapter: 'web.html.detail' })
+  expect(JSON.parse(input.extraJson).crawl).toMatchObject({
+    item_path: '$.data',
+    detail_path: '#body',
+  })
+  await expect(form.getByLabel('详情正文选择器')).toHaveValue('#body')
+})
+
 test('配置 JSON 分页与 HTML 详情，按同一节点匹配能力', async ({ page }) => {
   await directory(page)
   const options = [

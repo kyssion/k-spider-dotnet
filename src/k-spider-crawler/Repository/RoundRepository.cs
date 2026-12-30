@@ -1,5 +1,6 @@
 using System.Text.Json;
 using KSpider.Grpc.Execution;
+using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Channel;
 using LinqToDB;
 using LinqToDB.Data;
@@ -41,9 +42,9 @@ internal sealed partial class RoundRepository(string connectionString)
     internal async Task<bool> ClaimAsync(Dispatch task, CancellationToken ct)
     {
         // 格隆汇重派接续已提交的页，其他列表仍从头开始。仅保留与原任务断点一致的进度。
-        const string claim = """
+        const string claim = $$"""
             UPDATE sys_task SET status='running',extra=CASE
-                WHEN extra ? 'live_cursor' AND task_detail->'execution'->>'source_adapter'='glh.live.list'
+                WHEN extra ? 'live_cursor' AND task_detail->'execution'->>'source_adapter'='{{GlhLiveList.Code}}'
                 THEN (extra-'failed_page'-'list_stop_reason') || CASE WHEN extra->>'live_cursor'='0'
                     THEN '{"list_complete":true,"list_stop_reason":"completed"}'::jsonb ELSE '{}'::jsonb END
                 ELSE extra-'completed_pages'-'failed_page'-'list_complete'-'list_stop_reason' END,
@@ -107,7 +108,7 @@ internal sealed partial class RoundRepository(string connectionString)
         {
             throw new InvalidOperationException("任务上限与规则不一致");
         }
-        if (execution.SourceAdapter == "glh.live.list" && cursor is not null)
+        if (execution.SourceAdapter == GlhLiveList.Code && cursor is not null)
         {
             if (!long.TryParse(cursor, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var value))
             {
@@ -125,7 +126,7 @@ internal sealed partial class RoundRepository(string connectionString)
     }
 
     /// <summary>主机许可可能等待很久。发出请求前重新核实派发，不能用渠道状态推断已在途任务被取消。</summary>
-    internal async Task CheckOwnerAsync(Dispatch task, CancellationToken ct)
+    public async Task CheckOwnerAsync(Dispatch task, CancellationToken ct)
     {
         const string sql = "SELECT EXISTS(SELECT 1 FROM sys_task WHERE " + Owner + " AND status='running')";
         if (!await ExecuteAsync(db => db.ExecuteAsync<bool>(sql, ct, Identity(task)), ct))
@@ -134,12 +135,21 @@ internal sealed partial class RoundRepository(string connectionString)
         }
     }
 
+    /// <summary>列表与详情使用同一写入模式，覆盖时各自指定冲突键及保留字段。</summary>
+    private static string Conflict(string mode, string overwrite) => mode switch
+    {
+        "overwrite" => overwrite,
+        "skip" => "ON CONFLICT DO NOTHING",
+        "append" => "",
+        _ => throw new InvalidOperationException("未知写入模式"),
+    };
+
     /// <summary>进度更新同时锁定任务行，保证取消、重派与本批数据提交之间有确定顺序。</summary>
     private Task<T> BatchAsync<T>(Dispatch task, Func<DataConnection, Task<T>> write, CancellationToken ct) =>
         ExecuteAsync(async db =>
         {
             await using var transaction = await db.BeginTransactionAsync(ct);
-            var committing = false;
+            T result;
             try
             {
                 const string touch = "UPDATE sys_task SET update_time=now() WHERE " + Owner + " AND status='running'";
@@ -147,20 +157,20 @@ internal sealed partial class RoundRepository(string connectionString)
                 {
                     throw new DispatchLostException();
                 }
-                var result = await write(db);
-                committing = true;
-                await transaction.CommitAsync(ct);
-                return result;
+                result = await write(db);
             }
             catch (Exception ex)
             {
                 await transaction.RollbackAsync(CancellationToken.None);
-                if (!committing && ex is not (DispatchLostException or OperationCanceledException))
+                if (ex is not (DispatchLostException or OperationCanceledException))
                 {
                     throw new KDbException("渠道批次已回滚", ex) { RolledBack = true };
                 }
                 throw;
             }
+            // 仅业务失败且回滚成功时才能标记 RolledBack。提交失败交给外层保留驱动错误。
+            await transaction.CommitAsync(ct);
+            return result;
         }, ct);
 
     /// <summary>仅写运行系终态，fail_count 与重派仍由 admin 维护。</summary>

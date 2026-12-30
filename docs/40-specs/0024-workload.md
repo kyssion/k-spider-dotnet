@@ -36,5 +36,5 @@
 2026-12-24 本机隔离 PostgreSQL 16.11 对照，回归入口见 [issue-tracker.md](../00-overview/issue-tracker.md) #58 至 #63。单批限制为 1 时重建仓储后仍能轮转。仅锁故障或历史行时连续两轮有心跳，解除后补齐。容量设为 2 时，100 个到期渠道只建两单，单槽竞争只成功一次。
 
 - 30 万条当前版本结果连续三轮空转，详情读取由 2700018 行次降至 900006，仍需每轮扫描一次以识别晚提交与换版。三轮分别为 158、158、156 毫秒。
-- 同机使用十万篇每篇三千汉字的重复样文，请求预热后取三次中位数。每页 20 条的首页从 54 降至 13 毫秒，关键词 absent 无匹配从 700 降至 332 毫秒。检索对照仅替换 [PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs)。[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 核对转义、大小写与越界总数。样文压缩率、并发量和部署资源会影响耗时，未设生产时延承诺。
+- 同机使用十万篇每篇三千汉字的重复样文，请求预热后取三次中位数。每页 20 条的首页从 54 降至 13 毫秒，关键词 absent 无匹配从 700 降至 332 毫秒。检索对照仅替换 [PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs)。[OperationsLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsLiveTests.cs) 核对转义、大小写与越界总数。样文压缩率、并发量和部署资源会影响耗时，未设生产时延承诺。
 - 十条路由冷启动实测中，首页 JS gzip 为 128596 字节，原文、文章和运行保障页为 139880 字节。全包 JS gzip 139880 字节，CSS 原始 39688 字节。前端统计见 [check-bundle-budget.mjs](../../web/scripts/check-bundle-budget.mjs)，原始与 gzip 限制仍由 [bundle-budget.json](../../web/bundle-budget.json) 定义。平台与实站边界见 [testing.md](../30-guides/testing.md)「发布演练」。

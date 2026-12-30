@@ -9,6 +9,24 @@ public sealed partial class ArticleTests
     private static byte[] Fixture(string name) =>
         File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", name + "_detail.html"));
 
+    /// <summary>解析器版本属于已保存的结果。同站正文和快讯各自独立升级。</summary>
+    [TestMethod]
+    [DataRow("stats.zxfb", "www.stats.gov.cn", 2)]
+    [DataRow("sina.finance", "finance.sina.com.cn", 3)]
+    [DataRow("nbd.news", "www.nbd.com.cn", 2)]
+    [DataRow("csrc.news", "www.csrc.gov.cn", 2)]
+    [DataRow("ths.today", "news.10jqka.com.cn", 2)]
+    [DataRow("ths.flash", "news.10jqka.com.cn", 1)]
+    [DataRow("glh.live", "www.gelonghui.com", 1)]
+    [DataRow("wscn.article", "api-one-wscn.awtmt.com", 1)]
+    [DataRow("eastmoney.news", "newsinfo.eastmoney.com", 1)]
+    public void ParserRetainsInputIdentity(string code, string host, int version)
+    {
+        var parser = ArticleParser.All.Single(p => p.Code == code);
+        Assert.AreEqual(host, parser.Host);
+        Assert.AreEqual(version, parser.Version);
+    }
+
     [TestMethod]
     [DataRow("stats.zxfb", "stats_policy", "中国采购经理指数", "制造业")]
     [DataRow("sina.finance", "sina_article", "美光", "美元")]

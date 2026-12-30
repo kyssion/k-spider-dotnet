@@ -1,3 +1,5 @@
+import { prettyJson } from '../../lib/format'
+
 /** 预览限制只影响渲染和缩进，下载始终使用完整字节。 */
 const LIMIT = 64 * 1024
 
@@ -14,31 +16,6 @@ function splitText(text: string) {
   return segments
 }
 
-/** 只整理结构空白，保留大整数、重复键和字符串转义。深度过大时退回原文。 */
-function pretty(text: string) {
-  if (!/^\s*[[{]/.test(text)) return
-  try {
-    JSON.parse(text)
-    let level = 0
-    const line = () => '\n' + '  '.repeat(level)
-    return text.replace(/"(?:\\.|[^"\\])*"|\s+|[[\]{},:]/g, (part) => {
-      if (part.startsWith('"')) return part
-      if (part === '[' || part === '{') {
-        if (++level > 32) throw new Error('嵌套过深')
-        return part + line()
-      }
-      if (part === ']' || part === '}') {
-        level--
-        return line() + part
-      }
-      if (part === ',') return ',' + line()
-      return part === ':' ? ': ' : ''
-    })
-  } catch {
-    return undefined
-  }
-}
-
 /** 严格解码，拒绝用替换字符掩盖二进制或错误编码。 */
 export function decodePayload(base64: string) {
   const bytes = Uint8Array.from(atob(base64), (ch) => ch.charCodeAt(0))
@@ -46,7 +23,7 @@ export function decodePayload(base64: string) {
     const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
     if (text.includes('\0')) throw new Error('包含二进制数据')
     const segments = splitText(text)
-    const formatted = bytes.length <= LIMIT ? pretty(text) : undefined
+    const formatted = bytes.length <= LIMIT ? prettyJson(text) : undefined
     return {
       bytes,
       text,
