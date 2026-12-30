@@ -61,9 +61,14 @@ internal sealed class FakeTaskRepository : ITaskRepository
         return Task.FromResult(task);
     }
 
+    /// <summary>在指定状态的读取前注入故障，区分取消预检和已提交后的通知。</summary>
+    internal Action<SysTaskRecord?, CancellationToken>? OnRead { get; set; }
+
     public Task<SysTaskRecord?> GetAsync(long id, CancellationToken cancellationToken)
     {
-        return Task.FromResult(_tasks.GetValueOrDefault(id));
+        var row = _tasks.GetValueOrDefault(id);
+        OnRead?.Invoke(row, cancellationToken);
+        return Task.FromResult(row);
     }
 
     public Task<(DateTime? LastRunAt, long? ActiveId)> RecoverRoundAsync(long channelId, CancellationToken ct)

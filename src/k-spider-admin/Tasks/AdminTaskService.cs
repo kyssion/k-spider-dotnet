@@ -1,6 +1,7 @@
 using KSpider.Admin.Common.Json;
 using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
+using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks.Abstractions;
 using Microsoft.Extensions.Logging;
@@ -182,11 +183,31 @@ public sealed class AdminTaskService(
             return await ConflictAsync(taskId, cancellationToken);
         }
 
-        var channelId = ChannelIdOf(task);
-        await SendCancellationAsync(task);
-        await NotifyTerminalAsync(task);
+        // 任务编号与所属渠道不随重派改变。先释放本任务的互斥，不能让通知链路的故障挡住后续调度。
+        var channelId = await NotifyTerminalAsync(task);
+        var cancelled = await ReadCancelledAsync(taskId);
+        if (cancelled is not null)
+        {
+            await SendCancellationAsync(cancelled);
+        }
         AdminLog.TaskTransitionApplied(logger, taskId, channelId, "cancelled", reason);
-        return new TaskTransitionResult(TaskTransitionOutcome.Applied, task);
+        return new TaskTransitionResult(TaskTransitionOutcome.Applied, cancelled);
+    }
+
+    /// <summary>取消按任务编号生效，预读后可能已换代。终态不会再换代，只能用已取消行的节点和令牌通知。</summary>
+    private async Task<SysTaskRecord?> ReadCancelledAsync(long taskId)
+    {
+        try
+        {
+            var current = await tasks.GetAsync(taskId, CancellationToken.None);
+            return current?.Status == AdminTaskStatus.Cancelled.ToDbValue() ? current : null;
+        }
+        catch (KDbException error)
+        {
+            // 更新已经成功。复核失败时沿用节点的归属检查兜底，禁止猜测旧节点或引导调用方重发。
+            AdminLog.ItemFailed(logger, "取消后核对派发归属", taskId, error.GetBaseException().GetType().Name);
+            return null;
+        }
     }
 
     /// <inheritdoc />
@@ -267,8 +288,7 @@ public sealed class AdminTaskService(
             return await ConflictAsync(taskId, cancellationToken);
         }
 
-        var channelId = ChannelIdOf(task);
-        await NotifyTerminalAsync(task);
+        var channelId = await NotifyTerminalAsync(task);
         AdminLog.ReconciliationAbandoned(logger, taskId, channelId, reason);
         if (current is AdminTaskStatus.Pushing or AdminTaskStatus.Pushed or AdminTaskStatus.Running)
         {
@@ -363,13 +383,14 @@ public sealed class AdminTaskService(
             : new TaskTransitionResult(TaskTransitionOutcome.Conflict, current);
     }
 
-    private async Task NotifyTerminalAsync(SysTaskRecord task)
+    /// <summary>按任务编号释放互斥，返回同一次解析的渠道号供迁移日志使用。</summary>
+    private async Task<long> NotifyTerminalAsync(SysTaskRecord task)
     {
         var channelId = ChannelIdOf(task);
         if (channelId <= 0)
         {
             AdminLog.TaskDetailMissing(logger, task.Id);
-            return;
+            return channelId;
         }
 
         foreach (var observer in terminalObservers)
@@ -389,6 +410,7 @@ public sealed class AdminTaskService(
                     observer.GetType().Name);
             }
         }
+        return channelId;
     }
 
     private static long ChannelIdOf(SysTaskRecord task) => TaskDetail.ChannelOf(task.TaskDetailJson);

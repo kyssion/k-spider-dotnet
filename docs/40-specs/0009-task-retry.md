@@ -32,6 +32,8 @@
 
 ## 验收结论
 
+2026-12-30，并发重派与取消的通知归属、任务筛选回退后的确认范围见 [issue-tracker.md](../00-overview/issue-tracker.md) #97、#99。
+
 2026-12-30 任务主键、错配详情及写入目标检查见 [issue-tracker.md](../00-overview/issue-tracker.md) #89。
 
 2026-12-17，在独立 PostgreSQL 库中通过 Chromium 操作任务页 [TasksPage.tsx](../../web/src/pages/TasksPage.tsx)，实际运行 admin 和 crawler。统计局任务因本机 DNS 映射被拒绝而进入运行失败。在临时节点启用 [getting-started.md](../30-guides/getting-started.md) 所述的透明代理选项后，原任务重新派发并执行成功，新增一条资源和一条详情。原任务主键、创建时间、配置快照和自动重派计数保持不变，派发令牌已更新。

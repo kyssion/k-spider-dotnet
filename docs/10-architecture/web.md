@@ -159,6 +159,7 @@ app → pages → features → components
 - 页面通过 feature hooks 调用 `web/src/api/endpoints/`，不直接拼 URL 或 `fetch`。
 - Query key 统一由 `web/src/lib/query-keys.ts` 生成，避免字符串散落。
 - [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 维护 URL、筛选、分页与配置窗口。[CategoryPanel.tsx](../../web/src/features/channels/CategoryPanel.tsx) 负责分类树和窄屏收起后的键盘焦点。[queries.ts](../../web/src/features/channels/queries.ts) 仅在分类、状态和页大小不变时保留旧页。[ChannelTable.tsx](../../web/src/features/channels/ChannelTable.tsx) 在占位期间禁用行写操作，切换查询范围时清除暂停确认和恢复错误。配置窗口同样绑定打开时的范围，独立于列表加载状态，冲突后重读失败仍保留草稿。
+- [ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 按渠道主键隔离暂停、恢复和建单状态。[TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 的行选择只在打开时的查询范围内有效。地址变化时清除行选择，按新地址的任务参数定位。抽屉切换范围或编号就重新建立确认状态，同范围、同编号的数据更新沿用原操作意图。
 - 写操作成功只失效相关列表/详情；不做写操作乐观更新；`409` 重新拉取并提示状态已变化。
 - [query-client.ts](../../web/src/app/query-client.ts) 默认对网络异常和 5xx 最多重试两次。状态小于 500 的 `ApiError` 和写请求默认不重试，具体查询可单独关闭重试。
 - 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
@@ -253,6 +254,8 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-30 M27.2 对照 `a130940`，六条入口路由 JS gzip 从 123725 增至 123729 字节，另外四条从 139552 增至 139555 字节。全包 JS 原始大小 444537 字节，gzip 余量 445 字节，CSS gzip 保持 7809 字节。
 
 2026-12-30 渠道页拆分前后均用 `pnpm --dir web run check:bundle --routes` 测量生产构建。六条入口路由的 JS gzip 从 123532 增至 123725 字节，另外四条从 139358 增至 139552 字节。全包 JS 原始大小从 444063 增至 444482 字节，gzip 余量 448 字节。十条路由的 CSS gzip 均保持 7809 字节，预算未调整。
 

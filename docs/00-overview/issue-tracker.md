@@ -9,6 +9,8 @@
 
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
+| 100 | 任务取消和渠道暂停遇到 409 后仍可点击旧确认 | 操作者可能按过期状态再次提交 | 2026-12-30 在 Chromium 加载生产构建，沿用 [core.spec.ts](../../web/tests/core.spec.ts) 的运行中任务与活跃渠道。令后续查询分别返回成功、退役，写入返回冲突。错误出现至网络空闲，两例都只写一次，重读次数均为零，确认按钮仍可用。请求均由本地模拟接口接收 | 见 [roadmap.md](roadmap.md) M27.3 |
+| 101 | 前端开发依赖审计仍有一条中等级别提示 | ESLint 工具链经直接及配置模块两条路径引用 [pnpm-lock.yaml](../../web/pnpm-lock.yaml) 中的 minimatch 11.0.22 | 2026-12-30 执行 `pnpm --dir web audit --audit-level moderate --registry https://registry.npmjs.org/ --json`，审计返回修复范围为 11.0.25 及以上 | 单独核对 [pnpm-workspace.yaml](../../web/pnpm-workspace.yaml) 的覆盖范围与锁文件。只更新受影响的传递依赖，验证冻结安装、检查规则与审计结果 |
 | 26 | 证监会要闻实站试采尚未通过 | 现站详情入库和加工缺少实证 | [testing.md](../30-guides/testing.md)「四站小批量实测」 | 核实官方公开直达入口与访问条件，取得授权后再小批量复测，保留跳转限制 |
 | 73 | 大库全文检索并发超时 | 偏载时共享名额可能拖慢轻载客户端。隔离测试按日期预留能缩短单日等待，仍有宽日期超期 | [measurements.md](../30-guides/measurements.md)「多客户端检索与日期预留」「检索排队和请求期限」及「隔离库文章检索索引对照」 | 对照固定预留和临时借用，核对后到请求的等待与取消，保留字面匹配和精确总数 |
 | 76 | 两页快讯任务完成仍可能漏稿 | 格隆汇突发超过窗口时缩短间隔仍会漏稿，额外页数受起点和批量影响。同花顺重派时页码移动也可能跳过旧稿 | [measurements.md](../30-guides/measurements.md)「格隆汇补读预算」「快讯轮询间隔与重派成本」及「快讯缺口的可辨识性」 | 核对预算不足及续读异常时的停止条件和时效，避免把未知缺口报成精确漏稿数 |
@@ -17,6 +19,9 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 99 | 任务页打开失败行的重试确认，再回退到全部状态，抽屉仍可提交上一范围的重试 | [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 核对回退与前进均清除旧确认，写请求数为零。 |
+| 98 | 同一文档内从渠道 2 回退到渠道 1，已打开的暂停窗口跟着改为渠道 1 | [core.spec.ts](../../web/tests/core.spec.ts) 构造两条相邻详情历史，核对旧弹窗关闭、重新确认前零提交及最终请求路径。隔离规则见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
+| 97 | 取消预读后重派先提交，库内已取消新代次，流上仍向旧节点发送原令牌 | [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 用表锁控制更新顺序，对照重派与节点成功两条路径。[AdminTaskServiceTests.cs](../../tests/k-spider-admin-tests/AdminTaskServiceTests.cs) 注入提交后读失败。处理见 [admin.md](../10-architecture/admin.md)「调度」。 |
 | 96 | 跨重启组合演练偶发在收尾超时，最后一轮停在 `run_failed:0` | [ScheduledLiveTests.cs](../../tests/k-spider-crawler-tests/ScheduledLiveTests.cs) 消除刚建单就暂停渠道的竞态，沿用 35 秒上限，增加暂停后复核。临时副本在末轮 `pushed → running` 时持锁，执行收尾第一步后释放。两种场景修复前均超时，修复后均通过。演练顺序见 [testing.md](../30-guides/testing.md)「crawler PostgreSQL Live」。 |
 | 95 | 模拟新预设更换列表入口后，省略采集规则的统计局历史任务显示了新主机 | [TaskHostReview.test.tsx](../../web/src/features/tasks/TaskHostReview.test.tsx) 替换编辑器预设，核对 v1 缺省、显式空值、自带规则和无法识别的快照。判据见 [web.md](../10-architecture/web.md)「运行排查」。 |
 | 94 | 同筛选翻页占位时上页写按钮仍可用，浏览器回退后旧范围的确认框仍能提交 | [core.spec.ts](../../web/tests/core.spec.ts) 阻塞第二页响应并检查两种状态的六个按钮，核对切换分类后的实际恢复编号、键盘取消和回退。处理见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |

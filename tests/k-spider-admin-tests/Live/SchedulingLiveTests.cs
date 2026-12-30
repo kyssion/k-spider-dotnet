@@ -2,6 +2,7 @@ using KSpider.Admin.Hosting;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Scheduler;
+using KSpider.Admin.Tasks;
 using KSpider.Admin.Tasks.Abstractions;
 using KSpider.Admin.Tests.TestSupport;
 using Microsoft.AspNetCore.Builder;
@@ -16,6 +17,69 @@ namespace KSpider.Admin.Tests.Live;
 
 public sealed partial class ConsoleLiveTests
 {
+    /// <summary>允许取消预读，阻塞条件更新。重派先提交时通知最新持有者，节点先成功时不能再发取消。</summary>
+    [TestMethod]
+    [DataRow("pushing")]
+    [DataRow("success")]
+    public Task CancellationTargetsOnlyTheCommittedDispatch(string concurrentStatus)
+    {
+        var dispatcher = new FakeNodeDispatcher();
+        return WithConsoleAsync(async (_, db, services, ct) =>
+        {
+            var service = services.GetRequiredService<IAdminTaskService>();
+            var guard = services.GetRequiredService<ChannelRoundGuard>();
+            await using var sql = new NpgsqlCommand("""
+                INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+                VALUES(gen_random_uuid(),'channel_round','{"channel_id":7,"round_type":"list","batch_limit":10}',
+                       'running','{"dispatch_token":"original","fail_count":0}')
+                """, db);
+            await sql.ExecuteNonQueryAsync(ct);
+            Assert.IsTrue(guard.TryAcquire(7, 1));
+            var replacement = Guid.NewGuid();
+            await using var block = await db.BeginTransactionAsync(ct);
+            sql.CommandText = "LOCK TABLE sys_task IN EXCLUSIVE MODE";
+            await sql.ExecuteNonQueryAsync(ct);
+            var cancel = service.TryCancelAsync(1, "人工取消", ct);
+            sql.CommandText = "SELECT EXISTS(SELECT FROM pg_locks WHERE relation='sys_task'::regclass AND NOT granted)";
+            while (!cancel.IsCompleted && !(bool)(await sql.ExecuteScalarAsync(ct))!)
+            {
+                await Task.Delay(10, ct);
+            }
+            Assert.IsFalse(cancel.IsCompleted);
+            Assert.IsEmpty(dispatcher.Cancels);
+            sql.CommandText = concurrentStatus == "success"
+                ? "UPDATE sys_task SET status='success' WHERE id=1"
+                : """
+                    UPDATE sys_task SET status='pushing',node_id=@node,update_time=clock_timestamp(),
+                        extra='{"dispatch_token":"replacement","fail_count":1}' WHERE id=1
+                    """;
+            sql.Parameters.AddWithValue("node", replacement);
+            await sql.ExecuteNonQueryAsync(ct);
+            await block.CommitAsync(ct);
+            var result = await cancel;
+            var stored = await service.GetAsync(1, ct);
+            Assert.IsNotNull(stored);
+            if (concurrentStatus == "success")
+            {
+                Assert.AreEqual(TaskTransitionOutcome.Conflict, result.Outcome);
+                Assert.AreEqual("success", stored.Status);
+                Assert.IsEmpty(dispatcher.Cancels);
+                Assert.IsTrue(guard.IsHeld(7));
+                return;
+            }
+
+            Assert.IsTrue(result.Applied);
+            Assert.AreEqual("cancelled", stored.Status);
+            Assert.AreEqual(stored, result.Task);
+            Assert.AreEqual(replacement, stored.NodeId);
+            Assert.IsFalse(guard.IsHeld(7));
+            Assert.IsTrue((await service.TryCancelAsync(1, "再次取消", ct)).Applied);
+            Assert.AreEqual(replacement, dispatcher.CancelNodes.Single());
+            Assert.AreEqual(1L, dispatcher.Cancels.Single().TaskId);
+            Assert.AreEqual("replacement", dispatcher.Cancels.Single().DispatchToken.Value);
+        }, services => services.AddSingleton<INodeDispatcher>(dispatcher));
+    }
+
     /// <summary>让两个重试都通过预检再放行。客户端在换代前后取消的边界和失败方的互斥归属同时可见。</summary>
     [TestMethod]
     [DataRow("unchanged", RetryOutcome.Dispatched, RetryOutcome.Conflict, true)]

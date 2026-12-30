@@ -9,6 +9,9 @@ internal sealed class FakeNodeDispatcher : INodeDispatcher
 
     public List<CancelRequest> Cancels { get; } = [];
 
+    // 同一任务可能已换节点，验证取消时必须同时核对下行目的地与令牌。
+    public List<Guid> CancelNodes { get; } = [];
+
     public bool DispatchResult { get; set; } = true;
 
     public bool CancelResult { get; set; } = true;
@@ -27,6 +30,7 @@ internal sealed class FakeNodeDispatcher : INodeDispatcher
         CancelRequest request,
         CancellationToken cancellationToken)
     {
+        CancelNodes.Add(nodeId);
         Cancels.Add(request);
         return Task.FromResult(CancelResult);
     }

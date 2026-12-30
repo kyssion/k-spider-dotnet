@@ -556,6 +556,39 @@ test('渠道详情错配时不提供写入口，重读恢复后只对请求渠�
   await expect.poll(() => writes).toEqual(['/api/channels/1/run'])
 })
 
+test('渠道详情回退不能把上一渠道的暂停确认移给当前渠道', async ({ page }) => {
+  const writes: string[] = []
+  await page.route('**/api/channels/**', (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'GET') {
+      writes.push(path)
+      return route.fulfill({ status: 204 })
+    }
+    const id = Number(path.split('/').pop())
+    return route.fulfill({ json: { ...CHANNELS.items[0], id, channelName: '渠道' + id } })
+  })
+  await page.goto('/channels/1')
+  await expect(page.getByRole('heading', { name: '渠道1' })).toBeVisible()
+  // 构造同一文档的相邻详情历史，不用整页重载掩盖路由复用时的状态残留。
+  await page.evaluate(() => {
+    history.pushState({ idx: history.state.idx + 1 }, '', '/channels/2')
+    window.dispatchEvent(new PopStateEvent('popstate', { state: history.state }))
+  })
+  await expect(page.getByRole('heading', { name: '渠道2' })).toBeVisible()
+  const pause = page.getByRole('button', { name: '暂停', exact: true })
+  await pause.click()
+  await expect(page.getByRole('dialog')).toContainText('渠道2')
+  await page.goBack()
+  await expect(page).toHaveURL(/\/channels\/1$/)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(writes).toEqual([])
+  await pause.click()
+  await expect(page.getByRole('dialog')).toContainText('渠道1')
+  await page.getByRole('button', { name: '确认暂停' }).click()
+  await expect.poll(() => writes).toEqual(['/api/channels/1/pause'])
+})
+
 test('渠道详情展示适配器与状态且暂停需要二次确认', async ({ page }) => {
   let paused = false
   await page.route('**/api/channels/1', (route) =>

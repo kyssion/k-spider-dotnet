@@ -1,5 +1,6 @@
 using System.Text.Json;
 using KSpider.Admin.Common.Json;
+using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
 using KSpider.Admin.Tests.TestSupport;
@@ -59,6 +60,33 @@ public sealed class AdminTaskServiceTests
         Assert.AreEqual(1, observer.Notifications.Count);
         Assert.AreEqual(task.Id, observer.Notifications[0].TaskId);
         Assert.AreEqual(NewPlan().ChannelId, observer.Notifications[0].ChannelId);
+    }
+
+    /// <summary>提交后的通知复核独立于请求。读库失败不能暗示调用方重发，也不能把取消发给旧节点。</summary>
+    [TestMethod]
+    public async Task CancelKeepsCommittedResultWhenNotificationReadFails()
+    {
+        var (service, repository, dispatcher, observer) = NewService();
+        var task = await SeedTaskAsync(repository, "running", 0);
+        using var request = new CancellationTokenSource();
+        CancellationToken? followUp = null;
+        repository.OnRead = (row, ct) =>
+        {
+            if (row?.Status == "cancelled")
+            {
+                followUp = ct;
+                throw new KDbException("取消后读库失败", new IOException());
+            }
+        };
+
+        var result = await service.TryCancelAsync(task.Id, "人工取消", request.Token);
+
+        Assert.IsTrue(result.Applied);
+        Assert.AreEqual("cancelled", repository.Tasks.Single().Status);
+        Assert.IsNull(result.Task);
+        Assert.AreEqual(CancellationToken.None, followUp);
+        Assert.IsEmpty(dispatcher.Cancels);
+        Assert.AreEqual(task.Id, observer.Notifications.Single().TaskId);
     }
 
     [TestMethod]

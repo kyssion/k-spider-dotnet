@@ -8,7 +8,7 @@
 
 ## 近期优先级
 
-内部维护阶段的验收记录见本文「M26 · 故障处理与模块职责」。发版、检索和来源扩展仍按各自优先级安排。
+内部维护按本文「M27 · 操作归属与故障隔离」推进，先处理有失败样例的写入风险。发版、检索和来源扩展仍按各自优先级安排。
 
 ### 候选版收尾（发版前 P0）
 
@@ -43,6 +43,46 @@
 ## M24 · 分析（P3，暂缓）
 
 待明确分析问题、数据口径与使用者后再评估立项。
+
+## M27 · 操作归属与故障隔离
+
+### M26 后复查
+
+2026-12-30 以 `a130940` 为基线。保留 [system-overview.md](../10-architecture/system-overview.md)「模块」的三个后端部署单元和现有 gRPC 契约项目。当前最容易出错的是一次操作跨越两次观察时，代码仍在使用第一次看到的对象。数据库换代与浏览器回退分别有可复现的失败样例，见 [issue-tracker.md](issue-tracker.md) #97–99。其余项目列出代码证据和验证办法，未推断线上事故。
+
+沿用本文「评审基线」的物理行口径，对 Git 跟踪的 C#、TS 和 TSX 源码做静态扫描。后端用 SDK 所带 Roslyn 统计方法声明和项目内一级命名空间的显式 `using`，前端用 TypeScript 语法树追踪相对路径导入、再导出和字面量动态导入，包含类型引用。抽查从入口到写入及故障恢复的调用链。文件数、方法行数和依赖边用于定位，不能据此判断运行时调用频率或测试覆盖率。
+
+| 范围 | 基线与判断 | 优先保留的边界 |
+| --- | --- | --- |
+| 后端整体 | 157 个文件、14,259 行。四个项目中至少 60 行的方法分别为管理端 8 个、采集端 6 个、加工端和契约端各 0 个。[AdminServiceCollectionExtensions.cs](../../src/k-spider-admin/Hosting/AdminServiceCollectionExtensions.cs) 的 106 行注册可以顺序阅读，拆分收益有限 | 三个服务的实体保持独立。四个链接源文件按路径只计一次，编译方由 [SolutionLayoutTests.cs](../../tests/k-spider-guards/SolutionLayoutTests.cs) 核对 |
+| 管理端 | 113 个文件、9,766 行。仓储仍通过调度选项引用 Scheduler，通过状态及节点能力引用 Tasks，两个模块又都使用仓储。巡检、调度与对账还通过 SQL 中的状态集合耦合 | 选点做预判，事务内按渠道、节点的顺序锁后复核。每次只下移一项纯规则，保留状态机作为迁移依据 |
+| 采集端 | 30 个文件、2,929 行。适配器和解析器、渠道和解析器双向引用。[ChannelRound.cs](../../src/k-spider-crawler/Channel/ChannelRound.cs) 同时包含窗口键和按类型创建解析器的绑定逻辑 | 保留资源快照、派发归属和主机许可的独立检查。新来源应当能分别核对编码、角色、解析和写入 |
+| 加工与共享判据 | 加工端 7 个文件、870 行，契约端 3 个文件、308 行，链接源码 386 行。主要复杂度在 [ArticleQueue.cs](../../src/k-spider-process/ArticleQueue.cs) 的候选筛选和锁后重读，以及增量与重放的独立提交 | 复用 [ArticleInputs.cs](../../src/ArticleInputs.cs) 与 [DetailInputs.cs](../../src/DetailInputs.cs) 的输入判据。每次改变快筛条件都要与完整判定对照，不能只看相同主机 |
+| 前端 | 85 个文件、8,995 行，392 条去重有向边，未发现文件环。跨功能的两条边都复用 [Reader.tsx](../../web/src/features/raw-data/Reader.tsx)。[RawDataPage.tsx](../../web/src/pages/RawDataPage.tsx) 直接引用 17 个文件，筛选和导航已分开。更应检查操作状态的生存期 | HTTP 统一经 [client.ts](../../web/src/api/client.ts)。地址决定查询范围，确认窗口和写入回执需绑定同一目标。体积基准见 [web.md](../10-architecture/web.md)「全包体积优化」 |
+| 回归和交付 | v2 测试 111 个 C# 文件、15,923 行，前端测试及辅助代码 49 个文件、5,185 行。核对三份 DDL、构建配置、脚本和两条 CI 工作流。日常门禁覆盖离线行为，行锁竞争和真实连接仍需要独立演练 | 保留 v1 隔离和逐例对照。Live 要区分需要预置数据的场景与自行建表的场景。发布切换、实站、生产恢复分别按本文「近期优先级」推进 |
+
+### 分批优化与验收
+
+P1 先解决错误通知与错误写入对象，再核对写入冲突和故障证据。P2 先固定跨模块判据，再按责任拆分。P3 处理测试组织与交付成本。编号是建议执行顺序，同一优先级的独立项可以单独回退。
+
+| 进度与优先级 | 位置与风险 | 改动边界 | 验收条件 |
+| --- | --- | --- | --- |
+| 已完成 M27.1 · P1 | [AdminTaskService.cs](../../src/k-spider-admin/Tasks/AdminTaskService.cs) 取消预读和更新之间发生重派，通知使用了旧节点和令牌 | 保持按任务编号取消，终态通知依照已提交的归属，见 [admin.md](../10-architecture/admin.md)「调度」 | 强制重派先提交、成功先提交、重复取消和复核读失败，分别核对状态、通知次数、令牌和互斥 |
+| 已完成 M27.2 · P1 | [ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 暂停确认跟随新渠道，[TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 旧选中行遮住新范围 | 按渠道编号和任务查询范围隔离确认，同一范围刷新保留交互，链接定位继续可用 | 后退与前进不复活旧确认，切换期间零写入。重新确认只提交当前编号。对照十条路由体积 |
+| 待办 M27.3 · P1 | [queries.ts](../../web/src/features/tasks/queries.ts) 取消失败直接返回，[queries.ts](../../web/src/features/channels/queries.ts) 启停仅成功时刷新。冲突后的旧确认见 [issue-tracker.md](issue-tracker.md) #100 | 对照 [web.md](../10-architecture/web.md)「数据请求与缓存」，把两例模拟 409 固定为浏览器回归，并覆盖恢复渠道。区分重读与重发，保留用户核对信息 | 双窗口核对任务终结、渠道退役和重读失败。每次确认只有一次写入，旧状态不产生新的操作目标 |
+| 待办 M27.4 · P1 | [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs)、[RoundRepository.cs](../../src/k-spider-crawler/Repository/RoundRepository.cs) 和 [ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 在异常分支直接等待回滚。若回滚也抛错，首个异常可能丢失 | 先在独立事务注入业务拒写与回滚失败，分别保留原始原因、回滚是否确认及连接失效信号。沿用各服务的异常边界 | 对照回滚成功、回滚失败、提交失联及取消。回滚未确认不得标记已回滚或累计内容失败，日志不带载荷 |
+| 待办 M27.5 · P2 | [PostgresTaskRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresTaskRepository.cs) 为读取容量引用 Scheduler，任务状态集合还出现在 [TaskAssignmentLocks.cs](../../src/k-spider-admin/Repository/Postgres/TaskAssignmentLocks.cs) 与巡检 SQL | 从组合根传入已校验的容量值。按用途逐一对照在途、占槽、失败与终态集合，避免混用 | 项目内仓储不再引用调度命名空间。枚举逐状态对照，满载、同节点换代和并发建单结果一致 |
+| 待办 M27.6 · P2 | [PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 的 ReadMetricsAsync 为 145 行，任务报告、积压、到期和文章统计共用聚合。冲突及主机等待另读 | 先记录 SQL、执行计划和快照时间边界，按指标来源整理查询块与字段映射。保留单连接和共享扫描 | 对照空库、无渠道、异常快照、并发更新和大量历史。渠道数增加不增加往返次数，后台巡检不启动人工预览 |
+| 待办 M27.7 · P2 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 的 BackfillAsync 同时维护游标、推迟上限、计罚和异常优先级 | 先用表驱动用例固定判定，再分离单条处理与轮次累计。适配器实例创建留给绑定层，避免解析器依赖整轮状态 | 对照未发送、已发送失败、同版隔离、跨域回填、取消和换代。核对 32 条推迟边界、请求次数、队列次序和首个异常 |
+| 待办 M27.8 · P2 | [ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 的 RunCycleAsync 在重放失败分支再次执行增量，若两批同时报错，调用方只收到后者 | 固定两批各自的提交与退避结果，再把执行顺序和错误汇报分开。保留 [ArticleReplay.cs](../../src/k-spider-process/ArticleReplay.cs) 的游标事务 | 对照双成功、单侧失败、双失败、行隔离和停机取消。核对游标、心跳、重试次数和可见故障，禁止重复跑一批 |
+| 待办 M27.9 · P2 | [NodesPage.tsx](../../web/src/pages/NodesPage.tsx) 与 [ChannelDiagnostics.tsx](../../web/src/features/operations/ChannelDiagnostics.tsx) 主函数各 246 行。节点镜像与在线能力的拼装、诊断跳转和表格展示互相牵连 | 先测包体，再分别提取节点能力投影、诊断列和定位逻辑。对照 [package.json](../../web/package.json) 声明与产物关系，不靠调整上限过门禁 | 镜像离线但连接在线、缺少能力、筛选回退、无报告和窄屏均可独立验证。入口与延迟块均计入预算，优先增加全包余量 |
+| 待办 M27.10 · P3 | [core.spec.ts](../../web/tests/core.spec.ts) 混合总览、渠道与任务场景。[PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 需要预置夹具，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 自建隔离表 | 按场景拆浏览器测试，仅共享静态构造。列明各 Live 入口初始化和清理责任，前置检查须明确失败 | 对照用例名、数据行和断言。单跑与整组均通过，缺夹具给出原因，结束后无遗留进程与自建 schema |
+
+### M27 回归与回退
+
+首批在基线上先复现。重派先提交时 [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 捕获到旧节点编号，成功先提交的对照组通过。[core.spec.ts](../../web/tests/core.spec.ts) 和 [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 回退后各多出一个旧确认。修复后两种数据库竞争在隔离 PostgreSQL 上各通过三轮，两种历史导航在 Chromium 上各通过三轮。[AdminTaskServiceTests.cs](../../tests/k-spider-admin-tests/AdminTaskServiceTests.cs) 另行覆盖取消提交后复核读失败。
+
+每批先固定输入和可观察结果，再执行 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」及对应专项。发现行为偏差时只撤回该批实现，保留复现用例。公共接口、调度语义、表结构及依赖调整先走 [change-protocol.md](../50-ai/change-protocol.md)。工具链审计 [issue-tracker.md](issue-tracker.md) #101 可独立处理，避免与业务调整混改锁文件。问题 #26、#73、#76 仍按各自原有验收边界跟踪，M27 不代替发版和上线验收。
 
 ## M26 · 故障处理与模块职责
 

@@ -38,15 +38,17 @@ export function TasksPage() {
   const nodeId = searchParams.get('nodeId') || undefined
   const valid = !nodeId || UUID.test(nodeId)
   const tasks = useTasks({ page, pageSize: PAGE_SIZE, status, nodeId }, valid)
-  // 列表只保存操作意图和编号。当前行失效后由抽屉按编号复核，不能沿用旧行的状态。
-  const [selected, setSelected] = useState<{ id: number; retry: boolean }>()
+  // 行操作只属于打开时的列表。回退时立即丢弃，前进到同一筛选也不能重新激活旧的确认。
+  const scope = searchParams.toString()
+  const [selected, setSelected] = useState<{ id: number; retry: boolean; scope: string }>()
+  if (selected && selected.scope !== scope) setSelected(undefined)
   const [dispatchedId, setDispatchedId] = useState<number | null>(null)
   const taskId = selected?.id ?? positiveInt(searchParams.get('task')) ?? 0
   const onPage = tasks.isError ? undefined : tasks.data?.items.find((item) => item.id === taskId)
 
   /** 列表与重新派发后的跟踪链接共用入口。 */
   function openTask(id: number, retry = false) {
-    setSelected({ id, retry })
+    setSelected({ id, retry, scope })
     setDispatchedId(null)
   }
 
@@ -241,7 +243,7 @@ export function TasksPage() {
 
       {taskId > 0 && (
         <TaskDrawer
-          key={taskId}
+          key={scope + ':' + taskId}
           id={taskId}
           row={onPage}
           waiting={valid && tasks.isPending}

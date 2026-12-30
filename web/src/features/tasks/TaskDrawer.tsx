@@ -37,7 +37,7 @@ function retryScope(task: TaskView): string {
   }
 }
 
-/** 以任务编号为组件键，保证切换目标时清空操作状态，轮询同一任务时保留确认步骤。 */
+/** 按查询范围和任务编号隔离操作状态，同范围刷新时保留确认步骤。 */
 export function TaskDrawer({ id, row, waiting, initialRetry, onClose }: Props) {
   const detail = useTask(row || waiting ? null : id)
   const activeTask = row ?? (detail.isError ? null : detail.data)

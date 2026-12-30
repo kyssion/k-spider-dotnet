@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import type { ChannelView } from '../api/types'
 import { Icon } from '../components/ui/Icon'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
@@ -27,10 +28,6 @@ export function ChannelDetailPage() {
   // 非法编号走禁用查询分支，避免按舍入后的编号查询和操作其他渠道。
   const id = positiveInt(params.id) ?? 0
   const channel = useChannel(id)
-  const resume = useResumeChannel()
-  const run = useRunChannel()
-  // 暂停二次确认对话框开关。
-  const [confirmPause, setConfirmPause] = useState(false)
 
   if (channel.isLoading) {
     return <LoadingState label="正在加载渠道…" />
@@ -42,7 +39,15 @@ export function ChannelDetailPage() {
     return <ErrorState title="渠道不存在" message="该渠道可能已被删除。" />
   }
 
-  const data = channel.data
+  // 路由切换可能直接命中缓存。按主键隔离整个操作区，旧确认、错误和迟到的建单回执不能转给下一渠道。
+  return <ChannelDetails key={id} data={channel.data} />
+}
+
+/** 同一渠道刷新时保留交互状态。data 已经由接口层核对过请求编号。 */
+function ChannelDetails({ data }: { data: ChannelView }) {
+  const resume = useResumeChannel()
+  const run = useRunChannel()
+  const [confirmPause, setConfirmPause] = useState(false)
   const { rule } = splitExtra(data.extraJson)
   const crawl = rule ?? (data.sourceAdapter === 'stats.zxfb.list' ? statsPreset : undefined)
 
@@ -88,12 +93,12 @@ export function ChannelDetailPage() {
         }
       />
 
-      {run.error && run.variables === data.id && (
+      {run.error && (
         <p role="alert" className="text-sm text-destructive">
           {run.error.message}
         </p>
       )}
-      {run.data && run.variables === data.id && (
+      {run.data && (
         <p role="status" className="text-sm">
           已创建采集任务{' '}
           <Link className="panel-link" to={'/tasks?task=' + run.data.taskId}>

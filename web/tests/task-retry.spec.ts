@@ -27,6 +27,36 @@ function task(id: number, status: string) {
   }
 }
 
+test('任务筛选回退和前进都不恢复旧行的重试确认', async ({ page }) => {
+  const writes: string[] = []
+  await page.route('**/api/tasks**', (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() !== 'GET') {
+      writes.push(url.pathname)
+      return route.fulfill({ status: 204 })
+    }
+    if (url.pathname === '/api/tasks/2') return route.fulfill({ json: task(2, 'run_failed') })
+    const row = url.searchParams.has('status') ? task(2, 'run_failed') : task(1, 'running')
+    return route.fulfill({ json: { items: [row], total: 1, page: 1, pageSize: 20 } })
+  })
+  await page.goto('/tasks')
+  const status = page.getByRole('combobox', { name: '状态' })
+  await status.selectOption('run_failed')
+  const table = page.getByRole('table', { name: '任务列表' })
+  await table.getByRole('button', { name: '重新执行' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByRole('button', { name: '确认重新执行' })).toBeVisible()
+  await page.goBack()
+  await expect(page).toHaveURL(/\/tasks$/)
+  await expect(dialog).toHaveCount(0)
+  await expect(table).toContainText('#1')
+  await page.goForward()
+  await expect(table).toContainText('#2')
+  await expect(dialog).toHaveCount(0)
+  expect(writes).toEqual([])
+})
+
 test('列表只为两种失败状态提供重试，确认期间不能重复提交', async ({ page }) => {
   const states = [
     'run_failed',
