@@ -108,7 +108,7 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 [0028-running-recovery.md](../40-specs/0028-running-recovery.md) 的组合场景在原定时测试外增加一条预先持锁的真实列表待办，先接入受限节点，再接入可回填的节点。每个条件最多等待 35 秒，任一超时均失败。通过管理接口模拟操作员确认许可，重放首次提交后丢弃回执。浏览器刷新和会话存储异常另用离线 E2E 注入。
 
-[ScheduledLiveTests.cs](../../tests/k-spider-crawler-tests/ScheduledLiveTests.cs) 在独立 schema 运行两个只允许各自登记域名的 worker，生产网关的底层 HTTP 处理器只返回登记的首篇列表和正文。自动调度同时验证多轮覆盖和跳过重复，核对跨重启重连、积压补齐、原文字节与文章接口。发布演练由脚本将 K_SPIDER_LIVE_PACKAGE 指向校验后的管理与加工程序，采集 worker 来自当前测试构建。单独 Live 使用同配置构建的两个子进程。仅允许使用可信包，测试账号须能启动回环服务。
+[ScheduledLiveTests.cs](../../tests/k-spider-crawler-tests/ScheduledLiveTests.cs) 在独立 schema 运行两个只允许各自登记域名的 worker，生产网关的底层 HTTP 处理器只返回登记的首篇列表和正文。自动调度同时验证多轮覆盖和跳过重复，核对跨重启重连、积压补齐、原文字节与文章接口。收尾先禁用隔离渠道的定时计划，保留已派任务加载渠道的条件。待任务全部终结且文章追平后再暂停渠道，立即复核同一条件。发布演练由脚本将 K_SPIDER_LIVE_PACKAGE 指向校验后的管理与加工程序，采集 worker 来自当前测试构建。单独 Live 使用同配置构建的两个子进程。仅允许使用可信包，测试账号须能启动回环服务。
 
 使用 [dev-workflow.md](dev-workflow.md)「常用命令」中的 crawler 联调命令。专用库须初始化业务表并允许创建 schema。目录测试清理自建编码，渠道轮次测试在随机 schema 加载基线并于测试结束时删除。发现保存、积压回填和扫描边界用例见 [0018-discovery-queue.md](../40-specs/0018-discovery-queue.md)。HTTP 使用 [TestData/README.md](../../src/k-spider-test/TestData/README.md) 已登记的同篇列表和发布稿响应，外站联调另见 [getting-started.md](getting-started.md)「采集国家统计局最新发布」。
 

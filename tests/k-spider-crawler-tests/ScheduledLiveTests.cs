@@ -132,14 +132,21 @@ public sealed partial class RoundLiveTests
             SELECT count(*)=2 FROM (SELECT task_detail->>'channel_id' FROM sys_task
               WHERE status='success' GROUP BY 1 HAVING count(*)>=2) rounds
             """);
-        // 停止下一轮后等待已经派出的轮次落定，否则核对期间的正常覆盖也会改变原文版本。
-        await ExecuteAsync("UPDATE channel SET status='paused',update_time=clock_timestamp()");
-        await UntilAsync("所有在途任务结束，文章追平最新详情", """
+        // 建单与节点读取渠道之间仍有窗口。先关计划阻止下一轮建单，保持渠道可用，让在途轮次能加载并完成。
+        await ExecuteAsync("""
+            UPDATE channel SET schedule=jsonb_set(schedule,'{enabled}','false'),update_time=clock_timestamp()
+            WHERE schedule @> '{"enabled":true}'
+            """);
+        const string settled = """
             SELECT NOT EXISTS(SELECT FROM sys_task WHERE status NOT IN ('success','abandoned'))
               AND (SELECT count(*) FROM processed_article a JOIN data_detail d ON d.id=a.detail_id
                   WHERE a.input_update_time=d.update_time AND a.source_url=d.fetch_url
                     AND a.status='success' AND a.title<>'' AND a.body<>'')=2
-            """);
+            """;
+        await UntilAsync("所有在途任务结束，文章追平最新详情", settled);
+        // 暂停后再次核对，确保没有按旧计划迟到的任务或被覆盖的原文。
+        await ExecuteAsync("UPDATE channel SET status='paused',update_time=clock_timestamp()");
+        Assert.IsTrue(await ScalarAsync<bool>(settled));
         Assert.AreEqual(2L, await ScalarAsync<long>("SELECT count(*) FROM data_source"));
         Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_source WHERE exec_status<>'success'"));
         Assert.AreEqual(2L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));

@@ -17,6 +17,7 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 96 | 跨重启组合演练偶发在收尾超时，最后一轮停在 `run_failed:0` | [ScheduledLiveTests.cs](../../tests/k-spider-crawler-tests/ScheduledLiveTests.cs) 消除刚建单就暂停渠道的竞态，沿用 35 秒上限，增加暂停后复核。临时副本在末轮 `pushed → running` 时持锁，执行收尾第一步后释放。两种场景修复前均超时，修复后均通过。演练顺序见 [testing.md](../30-guides/testing.md)「crawler PostgreSQL Live」。 |
 | 95 | 模拟新预设更换列表入口后，省略采集规则的统计局历史任务显示了新主机 | [TaskHostReview.test.tsx](../../web/src/features/tasks/TaskHostReview.test.tsx) 替换编辑器预设，核对 v1 缺省、显式空值、自带规则和无法识别的快照。判据见 [web.md](../10-architecture/web.md)「运行排查」。 |
 | 94 | 同筛选翻页占位时上页写按钮仍可用，浏览器回退后旧范围的确认框仍能提交 | [core.spec.ts](../../web/tests/core.spec.ts) 阻塞第二页响应并检查两种状态的六个按钮，核对切换分类后的实际恢复编号、键盘取消和回退。处理见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 93 | 把统计局的列表和详情编码反填并省略规则，节点上报两个编码后，定时扫描仍创建了任务 | [AdapterRules.cs](../../src/k-spider-grpc/AdapterRules.cs) 在进入旧节点兼容路径前核对两端保留编码。[ExecutionContractTests.cs](../../tests/k-spider-grpc-tests/ExecutionContractTests.cs) 覆盖反填和单端冒用，[SchedulerLoopTests.cs](../../tests/k-spider-admin-tests/SchedulerLoopTests.cs) 核对手动、定时均不建单、不发送、不推进进度。 |
