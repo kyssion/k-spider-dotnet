@@ -158,7 +158,7 @@ app → pages → features → components
 
 - 页面通过 feature hooks 调用 `web/src/api/endpoints/`，不直接拼 URL 或 `fetch`。
 - Query key 统一由 `web/src/lib/query-keys.ts` 生成，避免字符串散落。
-- 列表使用服务端分页与筛选。渠道列表的 [queries.ts](../../web/src/features/channels/queries.ts) 仅在分类、状态和页大小不变时用 `placeholderData` 保留旧页，防止筛选变化后误操作旧行。
+- [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 维护 URL、筛选、分页与配置窗口。[CategoryPanel.tsx](../../web/src/features/channels/CategoryPanel.tsx) 负责分类树和窄屏收起后的键盘焦点。[queries.ts](../../web/src/features/channels/queries.ts) 仅在分类、状态和页大小不变时保留旧页。[ChannelTable.tsx](../../web/src/features/channels/ChannelTable.tsx) 在占位期间禁用行写操作，切换查询范围时清除暂停确认和恢复错误。配置窗口同样绑定打开时的范围，独立于列表加载状态，冲突后重读失败仍保留草稿。
 - 写操作成功只失效相关列表/详情；不做写操作乐观更新；`409` 重新拉取并提示状态已变化。
 - [query-client.ts](../../web/src/app/query-client.ts) 默认对网络异常和 5xx 最多重试两次。状态小于 500 的 `ApiError` 和写请求默认不重试，具体查询可单独关闭重试。
 - 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
@@ -215,7 +215,7 @@ app → pages → features → components
 
 [NodesPage.tsx](../../web/src/pages/NodesPage.tsx) 独立读取节点镜像和上报目录，只有后者用于能力排查。每十五秒刷新连接负载和最近联系时间，达到或超过配置上限时标记提示。旧服务缺少负载时只显示能力。[CrawlFields.tsx](../../web/src/features/channels/CrawlFields.tsx) 逐节点列出版本、适配器和域名缺口。能力匹配不表示节点有空位。任务页传递完整 UUID 到既有 `nodeId` 筛选，可叠加状态和页码。编号无效时不查询列表，切换条件不沿用旧行。
 
-[TaskHostReview.tsx](../../web/src/features/tasks/TaskHostReview.tsx) 在操作员主动核对时读取运行保障快照，依据 v1 任务包的列表入口显示该主机最近一次查询的等待信息。缺少可核对的地址时省略入口，未报告等待也不能据此断言重派会成功。判据见 [distributed.md](distributed.md)「采集故障与主机冷却」。
+[TaskHostReview.tsx](../../web/src/features/tasks/TaskHostReview.tsx) 在操作员主动核对时读取运行保障快照，依据 v1 任务包的列表入口显示该主机最近一次查询的等待信息。仅统计局旧快照省略规则时使用 v1 固定主机，不读取新建渠道预设。无法核对地址时省略入口，未报告等待也不能据此断言重派会成功。判据见 [distributed.md](distributed.md)「采集故障与主机冷却」。
 
 ### 试采与持续运行
 
@@ -253,6 +253,8 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-30 渠道页拆分前后均用 `pnpm --dir web run check:bundle --routes` 测量生产构建。六条入口路由的 JS gzip 从 123532 增至 123725 字节，另外四条从 139358 增至 139552 字节。全包 JS 原始大小从 444063 增至 444482 字节，gzip 余量 448 字节。十条路由的 CSS gzip 均保持 7809 字节，预算未调整。
 
 [vite.config.ts](../../web/vite.config.ts) 按 [0041-web-minification.md](../20-adr/0041-web-minification.md) 仅在生产构建启用 Terser 两轮压缩。[Icon.tsx](../../web/src/components/ui/Icon.tsx) 用路径字符串表示单路径图标，保留特殊描边和独立形状。
 

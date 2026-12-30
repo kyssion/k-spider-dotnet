@@ -349,6 +349,80 @@ test('渠道翻页保留筛选，改分类重置页码，浏览器返回可恢�
   await expect(page).toHaveURL(/status=active&page=2$/)
 })
 
+test('翻页占位行只读，切换分类后不能沿用旧渠道操作', async ({ page }) => {
+  const writes: string[] = []
+  let release!: () => void
+  const nextPage = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/channel-categories', (route) => route.fulfill({ json: CATEGORIES }))
+  await page.route('**/api/channels**', async (route) => {
+    const request = route.request()
+    const { pathname, searchParams } = new URL(request.url())
+    if (request.method() !== 'GET') {
+      writes.push(pathname)
+      return route.fulfill({ status: 204 })
+    }
+    const second = searchParams.get('page') === '2'
+    if (second) await nextPage
+    const id = searchParams.has('categoryId') ? 3 : second ? 2 : 1
+    return route.fulfill({
+      json: {
+        ...CHANNELS,
+        page: second ? 2 : 1,
+        total: 22,
+        items: [
+          { ...CHANNELS.items[0], id, channelName: '列表渠道' + id },
+          { ...CHANNELS.items[0], id: id + 10, status: 'paused', channelName: '暂停渠道' + id },
+        ],
+      },
+    })
+  })
+  await page.goto('/channels')
+  const rows = page.getByRole('table', { name: '渠道列表' })
+  await page.getByRole('button', { name: '下一页' }).click()
+  try {
+    await expect(page).toHaveURL(/page=2/)
+    await expect(rows).toContainText('列表渠道1')
+    // 两种状态的所有写按钮都必须锁定，不能只防暂停。
+    await expect(rows.getByRole('button', { disabled: true })).toHaveCount(6)
+  } finally {
+    release()
+  }
+  await expect(rows).toContainText('列表渠道2')
+  await page.getByRole('button', { name: '测试模块' }).click()
+  await expect(rows).toContainText('列表渠道3')
+  await rows.getByRole('button', { name: '恢复' }).click()
+  await expect.poll(() => writes).toEqual(['/api/channels/13/resume'])
+})
+
+test('键盘取消恢复行焦点，历史回退关闭上一范围的暂停与删除确认', async ({ page }) => {
+  await mockChannelApis(page)
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (request.method() !== 'GET') writes.push(request.url())
+  })
+  await page.goto('/channels')
+  for (const name of ['暂停', '删除', '删除分类']) {
+    await page.getByRole('button', { name: '测试模块' }).click()
+    await expect(page).toHaveURL(/category=2/)
+    await expect(page.getByRole('button', { name: '测试模块', pressed: true })).toBeVisible()
+    const trigger = page.getByRole('button', { name, exact: true })
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.goBack()
+    await expect(page).toHaveURL(/\/channels$/)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '全部渠道', pressed: true })).toBeVisible()
+  }
+  expect(writes).toEqual([])
+})
+
 test('取消任务需要二次确认', async ({ page }) => {
   let cancelled = false
   await page.route(/\/api\/tasks(\?.*)?$/, (route) =>

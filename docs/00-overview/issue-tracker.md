@@ -17,6 +17,8 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 95 | 模拟新预设更换列表入口后，省略采集规则的统计局历史任务显示了新主机 | [TaskHostReview.test.tsx](../../web/src/features/tasks/TaskHostReview.test.tsx) 替换编辑器预设，核对 v1 缺省、显式空值、自带规则和无法识别的快照。判据见 [web.md](../10-architecture/web.md)「运行排查」。 |
+| 94 | 同筛选翻页占位时上页写按钮仍可用，浏览器回退后旧范围的确认框仍能提交 | [core.spec.ts](../../web/tests/core.spec.ts) 阻塞第二页响应并检查两种状态的六个按钮，核对切换分类后的实际恢复编号、键盘取消和回退。处理见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 93 | 把统计局的列表和详情编码反填并省略规则，节点上报两个编码后，定时扫描仍创建了任务 | [AdapterRules.cs](../../src/k-spider-grpc/AdapterRules.cs) 在进入旧节点兼容路径前核对两端保留编码。[ExecutionContractTests.cs](../../tests/k-spider-grpc-tests/ExecutionContractTests.cs) 覆盖反填和单端冒用，[SchedulerLoopTests.cs](../../tests/k-spider-admin-tests/SchedulerLoopTests.cs) 核对手动、定时均不建单、不发送、不推进进度。 |
 | 92 | 任务、作业历史在计数与取页之间发生提交时，响应混合两个时刻的结果 | [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 合并为单语句。双连接的插入、删除复现和执行计划见 [measurements.md](../30-guides/measurements.md)「管理分页的快照与执行计划」。 |
 | 91 | 同一节点重连时确认帧写失败，注册表仍是原采集节点，数据库却保留了未接管的 process 类型和设备 | [SchedulerGrpcService.cs](../../src/k-spider-admin/Grpc/SchedulerGrpcService.cs) 在退出时按连接引用核对镜像归属。[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 的 FailedAckDoesNotPublishOrDisplaceOwner 分别核对首次登记、替换失败、后续重试及正常关闭。 |

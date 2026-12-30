@@ -396,3 +396,27 @@ test('编辑渠道保留打开时的微秒版本，暂停冲突后仍可核对�
   await expect(dialog.getByRole('alert')).toHaveText('渠道已更改')
   await expect(dialog.getByLabel('渠道名称')).toHaveValue('保留输入')
 })
+
+test('渠道冲突后列表重读失败仍保留草稿，取消后可重试读取', async ({ page }) => {
+  await directory(page)
+  let reads = 0
+  await page.route('**/api/channels?*', (route) => {
+    if (++reads === 2)
+      return route.fulfill({ status: 409, json: { error: 'conflict', message: '列表已变更' } })
+    return route.fulfill({ json: { items: [channel], total: 1, page: 1, pageSize: 20 } })
+  })
+  await page.route('**/api/channels/5', (route) =>
+    route.fulfill({ status: 409, json: { error: 'conflict', message: '更新冲突' } }),
+  )
+  await page.goto('/channels')
+  await page.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('渠道名称').fill('待核对草稿')
+  await dialog.getByRole('button', { name: '保存' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('更新冲突')
+  await expect(dialog.getByLabel('渠道名称')).toHaveValue('待核对草稿')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('alert')).toContainText('列表已变更')
+  await page.getByRole('button', { name: '重试' }).click()
+  await expect(page.getByRole('button', { name: '编辑', exact: true })).toBeVisible()
+})

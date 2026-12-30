@@ -2,18 +2,19 @@ import { useQuery } from '@tanstack/react-query'
 import { TableTime } from '../../components/data/DataTable'
 import { Button } from '../../components/ui/Button'
 import { queryKeys } from '../../lib/query-keys'
-import { statsPreset } from '../channels/crawl'
 
 /** 仅提取 v1 快照的第一页主机。渠道可能已换源，不能用当前配置兜底。 */
 function listHost(json: string) {
   try {
     const execution = JSON.parse(json)?.execution
     if (execution?.version !== 1) return
-    const url =
+    // 旧快照未携带规则时，v1 采集器访问固定主机。新建渠道的表单预设随时可能变化。
+    if (
       (execution.crawl === undefined || execution.crawl === null) &&
       execution.source_adapter === 'stats.zxfb.list'
-        ? statsPreset.list_url
-        : execution.crawl?.list_url
+    )
+      return 'www.stats.gov.cn'
+    const url = execution.crawl?.list_url
     if (typeof url !== 'string') return
     const address = new URL(url)
     if (

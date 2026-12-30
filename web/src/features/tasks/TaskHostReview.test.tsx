@@ -6,6 +6,11 @@ import { TaskHostReview } from './TaskHostReview'
 import * as api from '../../api/endpoints/operations'
 import { queryKeys } from '../../lib/query-keys'
 
+// 模拟未来编辑器改用另一入口。历史 v1 任务必须与当时的采集端约定一致。
+vi.mock('../channels/crawl', () => ({
+  statsPreset: { list_url: 'https://new.example/list' },
+}))
+
 afterEach(() => vi.restoreAllMocks())
 
 /** 测试只提供等待明细，不依赖无关的作业与产出指标。 */
@@ -58,10 +63,26 @@ it('内置统计局任务按固定入口显示', () => {
   show('{"execution":{"version":1,"source_adapter":"stats.zxfb.list"}}')
   expect(screen.getByText(/快照列表主机/)).toHaveTextContent('www.stats.gov.cn')
 })
+
+it('显式空规则仍使用历史入口，不能读取新预设', () => {
+  show('{"execution":{"version":1,"source_adapter":"stats.zxfb.list","crawl":null}}')
+  expect(screen.getByText(/快照列表主机/)).toHaveTextContent('www.stats.gov.cn')
+})
+
+it('有规则时按已保存的列表入口核对，不读取详情主机或新版预设', () => {
+  show(
+    '{"execution":{"version":1,"source_adapter":"stats.zxfb.list","crawl":{"list_url":"https://old.example/page","detail_host":"detail.example"}}}',
+  )
+  expect(screen.getByText(/快照列表主机/)).toHaveTextContent('old.example')
+})
+
 it.each([
   '{',
   '{}',
   '{"execution":{"version":2}}',
+  '{"execution":{"version":2,"source_adapter":"stats.zxfb.list"}}',
+  '{"execution":{"version":1,"source_adapter":"stats.zxfb.list","crawl":{}}}',
+  '{"execution":{"version":1,"source_adapter":"stats.zxfb.list","crawl":{"list_url":"http://www.stats.gov.cn/"}}}',
   '{"execution":{"version":1,"crawl":{"list_url":"https://u@a.example/"}}}',
 ])('无法确认来源时隐藏核对入口 %s', (json) => {
   show(json)
