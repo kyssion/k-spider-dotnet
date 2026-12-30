@@ -7,6 +7,15 @@ namespace KSpider.Process;
 /// <summary>存储故障不计入正文错误，只有确认提交后才能报告成功隔离的行数。</summary>
 internal sealed class KDbException(Exception inner, int isolatedCount = 0) : Exception("文章加工存储失败", inner)
 {
+    /// <summary>双失败时主异常链仍指向最先失败的重放，增量保留独立的异常链和已提交隔离数。</summary>
+    internal KDbException(KDbException replay, KDbException incremental) : this(replay, incremental.IsolatedCount)
+    {
+        IncrementalFailure = incremental;
+    }
+
+    /// <summary>仅在同轮两批均发生存储故障时存在。单批异常保留原有类型、堆栈和内部异常。</summary>
+    internal KDbException? IncrementalFailure { get; }
+
     internal int IsolatedCount { get; } = isolatedCount;
 }
 
@@ -99,20 +108,12 @@ internal sealed class ArticleRepository(string connection)
     }
 
     /// <summary>周期内两种工作独立提交。没有重放也必须留下增量巡检记录。</summary>
-    internal async Task RunCycleAsync(int limit, CancellationToken ct)
+    internal Task RunCycleAsync(int limit, CancellationToken ct)
     {
         var batch = new BatchOptions(limit, null, null);
-        try
-        {
-            await RunBatchAsync(batch, BatchKind.QueuedReplay, ct);
-        }
-        catch (KDbException)
-        {
-            // 旧区间的约束冲突不能阻塞新文章。保留原异常让宿主记录重放失败。
-            await RunBatchAsync(batch, BatchKind.Incremental, ct);
-            throw;
-        }
-        await RunBatchAsync(batch, BatchKind.Incremental, ct);
+        return ArticleCycle.RunAsync(
+            token => RunBatchAsync(batch, BatchKind.QueuedReplay, token),
+            token => RunBatchAsync(batch, BatchKind.Incremental, token), ct);
     }
 
     /// <summary>作业游标与文章在同一事务提交。增量只隔离明确拒写的单行，重放失败则回退整批。</summary>

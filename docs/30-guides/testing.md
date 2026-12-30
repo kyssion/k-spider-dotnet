@@ -15,8 +15,8 @@
 | v2 架构 / 契约守卫 | `tests/k-spider-guards/` | 是 | 解决方案布局、共享源码的链接路径与编译项目、三份 DDL 幂等及建表与守卫清单双向核对、表注释、CPM/编译门禁配置 |
 | gRPC 契约 | `tests/k-spider-grpc-tests/` | 是 | v1 双向流、oneof、字段编号与类型、消息往返、执行快照 |
 | admin 核心测试 | `tests/k-spider-admin-tests/` | 是 | 任务状态机、schedule、同渠道互斥、手动建单、任务生命周期、对账重派/放弃、DI 图；渠道启停、安全头、异常边界与匿名访问的 HTTP 行为（进程内 Kestrel + 内存仓储） |
-| crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 适配器发现与规则、已接入渠道的真实响应、注册与连接限制、去重键与 HTTP 冷却。[HttpGatewayTests.cs](../../tests/k-spider-crawler-tests/HttpGatewayTests.cs) 对照轮次取消与请求超时的许可归还 |
-| process 服务 | `tests/k-spider-process-tests/` | 是，排除 Live | 解析已登记文章原文、校验批量、周期和重放参数 |
+| crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 适配器发现与规则、已接入渠道的真实响应、注册与连接限制、去重键、HTTP 冷却、回填预算与异常优先级。[HttpGatewayTests.cs](../../tests/k-spider-crawler-tests/HttpGatewayTests.cs) 对照轮次取消与请求超时的许可归还 |
+| process 服务 | `tests/k-spider-process-tests/` | 是，排除 Live | 解析已登记文章原文、校验批量、周期和重放参数，核对批次顺序、停机与故障汇报 |
 | crawler 与 process PostgreSQL Live | 上述两个项目 | 否 | 采集轮写入、并发上限、排队取消、失败重试与重放，见本文各服务的 Live 说明。采集恢复边界见 [0019-crawl-recovery.md](../40-specs/0019-crawl-recovery.md) |
 | admin PostgreSQL Live | `tests/k-spider-admin-tests/Live/` | 否 | 仓储与 TLS 双节点故障恢复，需 `K_SPIDER_LIVE_DB`，按 `TestCategory=Live` 排除 |
 | 注释一致性 | `web` ESLint jsdoc + C# XML doc | 是 | `@param`/`@returns`/类型/标签与签名一致；业务项目缺失 XML 文档也会阻断；语义描述由评审确认 |

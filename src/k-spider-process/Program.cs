@@ -41,13 +41,9 @@ try
             {
                 await repository.RunCycleAsync(batch.Limit, stop.Token);
             }
-            catch (KDbException ex) when (ex.IsolatedCount > 0)
-            {
-                Console.Error.WriteLine($"本轮增量已提交，隔离 {ex.IsolatedCount} 条拒写，请在运行保障核对");
-            }
             catch (KDbException ex)
             {
-                Console.Error.WriteLine($"周期加工存储失败，请检查作业状态和数据库（{ex.GetBaseException().GetType().Name}）");
+                Console.Error.WriteLine(ArticleCycle.Describe(ex));
             }
             await Task.Delay(TimeSpan.FromSeconds(interval), stop.Token);
         }
