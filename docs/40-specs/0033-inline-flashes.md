@@ -1,7 +1,7 @@
 # 格隆汇与同花顺快讯
 
 > 状态：已实现
-> 最后更新：2026-12-26
+> 最后更新：2026-12-30
 > 关联 ADR：[0048-inline-flashes.md](../20-adr/0048-inline-flashes.md)
 
 ## 目标
@@ -37,3 +37,5 @@
 - [ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 和 [AdapterCatalogApiTests.cs](../../tests/k-spider-admin-tests/AdapterCatalogApiTests.cs) 检查预设保存、错误配对、域名及能力限制。[InlineFlashTests.cs](../../tests/k-spider-crawler-tests/InlineFlashTests.cs) 覆盖短页、游标停滞、付费试读、异常业务状态、空正文及地址错配。
 - [FlashRoundLiveTests.cs](../../tests/k-spider-crawler-tests/FlashRoundLiveTests.cs) 在隔离库运行完整双页，格隆汇写入 30 条，同花顺写入 100 条。两站各轮只发两次列表请求，重复轮没有新增或改写，按原文字节核对首条，并核对全量资源详情一致性、发布时间、加工、重放、检索和渠道可读数。格隆汇四条无标题稿件按导语成题。
 - 第二页约束故障后仅保留首批 15 条或 50 条。格隆汇按 2694746 继续，同花顺重扫后依据稿件键补齐。完成的格隆汇任务再次重派未发请求。
+
+2026-12-30，[SourceConsistencyLiveTests.cs](../../tests/k-spider-crawler-tests/SourceConsistencyLiveTests.cs) 在快讯派发后将渠道切换为同花顺要闻，原任务仍按冻结快照写入两页快讯。在隔离库模拟两条沿用要闻编码的旧数据，分别保留换版拒写和当前成功结果。仅改回详情编码后，管理端不再展示旧隔离，按旧编号恢复返回 409，原成功结果变为待更新。增量重算两条后改写标题再重放，除写入时间外两次结果逐字段相同。

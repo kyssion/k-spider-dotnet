@@ -36,6 +36,8 @@
 
 保存渠道和恢复任务时，[ChannelExecution.cs](../../src/k-spider-grpc/ChannelExecution.cs) 检查快照版本、写入模式和预算，再由 [AdapterRules.cs](../../src/k-spider-grpc/AdapterRules.cs) 校验角色配对及来源限制。节点按适配器目录绑定解析器。来源键前缀和规范地址由列表解析器给出，统计局的两种入口共用 [ReleaseParser.cs](../../src/k-spider-crawler/Parser/ReleaseParser.cs)。键的组成见 [data-model.md](data-model.md)「record_key」。
 
+节点上报的编码集合不区分角色。统计局预设省略规则时仍要求列表与详情各用对应编码。未登记的声明式组合、反填或借用保留编码的组合不能按历史私有适配器处理。旧节点自有的无规则配对仍按 [distributed.md](distributed.md)「渠道任务执行配置」匹配节点。
+
 ### 代码注册与同步
 
 启动时仅扫描 crawler 自身程序集的非抽象实现。[0016-adapter-registry.md](../20-adr/0016-adapter-registry.md) 约定实现用 `CrawlerAdapter` 声明 Code、Type、Name、ParserCode，可选 Description、ParameterHelp，作用于匹配角色的 ISourceAdapter 或 IDetailAdapter。解析器实现 ICrawlerParser 并标注 CrawlerParser 编码。解析器可复用。注册前验证重复编码、类型匹配、必填项及解析器存在性，按编码解析实现类型，未知编码直接失败。

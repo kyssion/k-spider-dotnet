@@ -41,6 +41,18 @@ public sealed class ExecutionContractTests
         Assert.ThrowsExactly<FormatException>((legacy with { DetailAdapter = "web.unknown.detail" }).Validate);
     }
 
+    /// <summary>统计局旧任务可省略规则，但保留编码仍须按原角色成对出现。</summary>
+    [TestMethod]
+    [DataRow("stats.zxfb.detail", "stats.zxfb.list")]
+    [DataRow("stats.zxfb.detail", "legacy.detail")]
+    [DataRow("legacy.list", "stats.zxfb.list")]
+    public void SwappedStatsRolesCannotFallBackToLegacy(string source, string detail)
+    {
+        Assert.ThrowsExactly<FormatException>(() => ChannelExecution.FromChannel(source, detail, "skip", "{}"));
+        var restored = new ChannelExecution(1, source, detail, "skip", null);
+        Assert.ThrowsExactly<FormatException>(restored.Validate);
+    }
+
     [TestMethod]
     [DataRow("csrc.news.list", "www.csrc.gov.cn")]
     [DataRow("ths.today.list", "news.10jqka.com.cn")]

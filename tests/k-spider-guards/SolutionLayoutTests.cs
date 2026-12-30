@@ -117,6 +117,49 @@ public class SolutionLayoutTests
         }
     }
 
+    /// <summary>共享输入判据按文件链接。任一服务改用副本、多编译或少编译都会让两端规则漂移。</summary>
+    [TestMethod]
+    public void SharedSourcesHaveExactlyTheirDeclaredConsumers()
+    {
+        var consumers = new Dictionary<string, string[]>
+        {
+            ["ArticleInputs.cs"] = ["k-spider-admin", "k-spider-process"],
+            ["DetailInputs.cs"] = ["k-spider-admin", "k-spider-crawler"],
+            ["InlineFlash.cs"] = ["k-spider-crawler", "k-spider-process"],
+            ["JsonArticle.cs"] = ["k-spider-crawler", "k-spider-process"],
+        };
+        var source = Path.Combine(Root, "src");
+        CollectionAssert.AreEquivalent(consumers.Keys.ToArray(),
+            Directory.GetFiles(source, "*.cs").Select(Path.GetFileName).ToArray(), "新增共享源码需登记编译方");
+
+        // 包含契约项目，防止把服务内部的判据顺带编入公共程序集。
+        foreach (var project in ExpectedProjects.Where(path => path.StartsWith("src/", StringComparison.Ordinal)))
+        {
+            var name = Path.GetFileNameWithoutExtension(project);
+            var expected = consumers.Where(pair => pair.Value.Contains(name)).Select(pair => pair.Key).ToArray();
+            var path = Path.Combine(Root, project);
+            var directory = Path.GetDirectoryName(path)!;
+            var actual = new List<string>();
+            foreach (var item in XDocument.Load(path).Descendants("Compile"))
+            {
+                if (item.Attribute("Include") is not { } include)
+                {
+                    continue;
+                }
+                var file = Path.GetFullPath(include.Value.Replace('\\', '/'), directory);
+                var link = (string?)item.Attribute("Link") ?? (string?)item.Element("Link");
+                if (link is null && Path.GetDirectoryName(file) != source)
+                {
+                    continue;
+                }
+                Assert.AreEqual(source, Path.GetDirectoryName(file), $"{project} 链接来源有误：{file}");
+                Assert.AreEqual(Path.GetFileName(file), link, $"{project} 链接名有误：{file}");
+                actual.Add(Path.GetFileName(file));
+            }
+            CollectionAssert.AreEquivalent(expected, actual, $"{project} 的共享源码与分工不符");
+        }
+    }
+
     [TestMethod]
     public void DevAndStopScriptsExist()
     {

@@ -17,6 +17,7 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 93 | 把统计局的列表和详情编码反填并省略规则，节点上报两个编码后，定时扫描仍创建了任务 | [AdapterRules.cs](../../src/k-spider-grpc/AdapterRules.cs) 在进入旧节点兼容路径前核对两端保留编码。[ExecutionContractTests.cs](../../tests/k-spider-grpc-tests/ExecutionContractTests.cs) 覆盖反填和单端冒用，[SchedulerLoopTests.cs](../../tests/k-spider-admin-tests/SchedulerLoopTests.cs) 核对手动、定时均不建单、不发送、不推进进度。 |
 | 92 | 任务、作业历史在计数与取页之间发生提交时，响应混合两个时刻的结果 | [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 合并为单语句。双连接的插入、删除复现和执行计划见 [measurements.md](../30-guides/measurements.md)「管理分页的快照与执行计划」。 |
 | 91 | 同一节点重连时确认帧写失败，注册表仍是原采集节点，数据库却保留了未接管的 process 类型和设备 | [SchedulerGrpcService.cs](../../src/k-spider-admin/Grpc/SchedulerGrpcService.cs) 在退出时按连接引用核对镜像归属。[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 的 FailedAckDoesNotPublishOrDisplaceOwner 分别核对首次登记、替换失败、后续重试及正常关闭。 |
 | 90 | 主机核对返回数值 19 时，确认解除主机等待会被当作恢复作业 19 | [queries.ts](../../web/src/features/operations/queries.ts) 按确认对象选择端点，[operations.spec.ts](../../web/tests/operations.spec.ts) 验证错误编号不写入，合法 UUID 仍按原主机许可恢复。 |

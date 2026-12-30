@@ -12,7 +12,7 @@
 | 发布切换 | [test-release.sh](../../scripts/test-release.sh) | 是 | 临时目录内验证切换、拒绝与回滚，详见本文「发布演练」 |
 | 文档四检查 | `scripts/check-doc-*.mjs` | 是 | 引用、重复、结构、状态；判据见 [docs/README.md](../README.md) |
 | 技能清单检查 | `scripts/check-skills-manifest.mjs` | 是 | 受管技能与磁盘一致 |
-| v2 架构 / 契约守卫 | `tests/k-spider-guards/` | 是 | 解决方案布局、三份 DDL 幂等及建表与守卫清单双向核对、表注释、CPM/编译门禁配置 |
+| v2 架构 / 契约守卫 | `tests/k-spider-guards/` | 是 | 解决方案布局、共享源码的链接路径与编译项目、三份 DDL 幂等及建表与守卫清单双向核对、表注释、CPM/编译门禁配置 |
 | gRPC 契约 | `tests/k-spider-grpc-tests/` | 是 | v1 双向流、oneof、字段编号与类型、消息往返、执行快照 |
 | admin 核心测试 | `tests/k-spider-admin-tests/` | 是 | 任务状态机、schedule、同渠道互斥、手动建单、任务生命周期、对账重派/放弃、DI 图；渠道启停、安全头、异常边界与匿名访问的 HTTP 行为（进程内 Kestrel + 内存仓储） |
 | crawler 服务 | `tests/k-spider-crawler-tests/` | 是，排除 Live | 适配器发现与规则、已接入渠道的真实响应、注册与连接限制、去重键与 HTTP 冷却。[HttpGatewayTests.cs](../../tests/k-spider-crawler-tests/HttpGatewayTests.cs) 对照轮次取消与请求超时的许可归还 |
@@ -104,6 +104,7 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 - [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 通过表锁分别阻塞许可申请、归属复核和冷却发布。触发器拒写时用序列核对归还次数，用 HTTP 处理器独立核对实际发送次数。
 - [DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 检查列表发现、扫描上限和重启回填。[ListWritesLiveTests.cs](../../tests/k-spider-crawler-tests/ListWritesLiveTests.cs) 与 [DetailWritesLiveTests.cs](../../tests/k-spider-crawler-tests/DetailWritesLiveTests.cs) 分别检查页提交和单条拒写。
 - [ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs) 验证历史资源沿用发现时的规则，[HtmlNewsLiveTests.cs](../../tests/k-spider-crawler-tests/HtmlNewsLiveTests.cs) 核对 HTML 来源的同篇原文和多轮写入。
+- [SourceConsistencyLiveTests.cs](../../tests/k-spider-crawler-tests/SourceConsistencyLiveTests.cs) 使用同域的要闻与快讯，跨采集、加工和管理端对照规则切换，验收见 [0033-inline-flashes.md](../40-specs/0033-inline-flashes.md)「验收结论」。
 
 [0028-running-recovery.md](../40-specs/0028-running-recovery.md) 的组合场景在原定时测试外增加一条预先持锁的真实列表待办，先接入受限节点，再接入可回填的节点。每个条件最多等待 35 秒，任一超时均失败。通过管理接口模拟操作员确认许可，重放首次提交后丢弃回执。浏览器刷新和会话存储异常另用离线 E2E 注入。
 

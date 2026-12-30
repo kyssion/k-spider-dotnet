@@ -1,3 +1,4 @@
+using System.Text.Json;
 using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Scheduler;
@@ -45,6 +46,70 @@ public sealed class SchedulerLoopTests
         // 配置错误优先于无可用节点，不应引导操作员排查节点容量。
         var broken = Channel with { ExtraJson = "[]" };
         Assert.IsInstanceOfType<RoundAdmission.InvalidRule>(admission.Evaluate(broken, [], scheduled: false));
+    }
+
+    /// <summary>即使同一节点上报了两个编码，未登记的声明式组合和错用的保留角色也不能建单。</summary>
+    [TestMethod]
+    [DataRow("unknown.list", "unknown.detail", "thsFlash")]
+    [DataRow("ths.today.list", "ths.flash.detail", "ths")]
+    [DataRow("ths.flash.detail", "ths.flash.list", null)]
+    [DataRow("stats.zxfb.detail", "stats.zxfb.list", null)]
+    public async Task InvalidSourcePairNeverReachesDispatch(string source, string detail, string? preset)
+    {
+        using var loop = CreateLoop();
+        _channels.Seed(Channel with
+        {
+            SourceAdapter = source,
+            DetailAdapter = detail,
+            ExtraJson = preset is null ? "{}" : PresetExtra(preset),
+        });
+        _nodes.Add(Node(1) with
+        {
+            AdapterCodes = new HashSet<string> { source, detail },
+            AllowedHosts = new HashSet<string> { ChannelExecution.StatsHost, "news.10jqka.com.cn" },
+        });
+
+        await loop.ScanAsync(default);
+        Assert.IsEmpty(_tasks.Tasks);
+        var manual = await loop.RunChannelAsync(Channel.Id, default);
+        Assert.IsNull(manual.TaskId);
+        Assert.AreEqual("validation", manual.Error);
+        Assert.IsEmpty(_tasks.Tasks);
+        Assert.IsEmpty(_dispatcher.Dispatches);
+        Assert.IsNull(_runtime.GetLastRun(Channel.Id));
+    }
+
+    /// <summary>同域来源不能跨节点凑齐能力。补齐同一连接后，下行与持久化使用相同的表单快照。</summary>
+    [TestMethod]
+    [DataRow("ths", "ths.today.list", "web.html.detail")]
+    [DataRow("thsFlash", "ths.flash.list", "ths.flash.detail")]
+    public async Task MatchingNodeReceivesFrozenSourcePair(string preset, string source, string detail)
+    {
+        using var loop = CreateLoop();
+        var extra = PresetExtra(preset);
+        _channels.Seed(Channel with { SourceAdapter = source, DetailAdapter = detail, ExtraJson = extra });
+        var hosts = new HashSet<string> { "news.10jqka.com.cn" };
+        _nodes.Add(Node(1) with { AdapterCodes = new HashSet<string> { source }, AllowedHosts = hosts });
+        _nodes.Add(Node(2) with { AdapterCodes = new HashSet<string> { detail }, AllowedHosts = hosts });
+        await loop.ScanAsync(default);
+        Assert.IsNull((await loop.RunChannelAsync(Channel.Id, default)).TaskId);
+        Assert.IsEmpty(_tasks.Tasks);
+        Assert.IsEmpty(_dispatcher.Dispatches);
+
+        _nodes.Add(Node(3) with { AdapterCodes = new HashSet<string> { source, detail }, AllowedHosts = hosts });
+        await loop.ScanAsync(default);
+        var task = _tasks.Tasks.Single();
+        var request = _dispatcher.Dispatches.Single();
+        Assert.AreEqual(Node(3).NodeId, task.NodeId);
+        Assert.AreEqual(task.TaskDetailJson, request.TaskDetailJson);
+        Assert.AreEqual(ChannelExecution.FromChannel(source, detail, "skip", extra), request.Execution);
+        Assert.AreEqual(request.Execution, TaskDetail.ReadForDispatch(task.TaskDetailJson)?.Execution);
+    }
+
+    private static string PresetExtra(string name)
+    {
+        using var presets = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Fixtures", "news-presets.json")));
+        return JsonSerializer.Serialize(new { crawl = presets.RootElement.GetProperty(name).GetProperty("rule") });
     }
 
     /// <summary>在定时写入尚未完成时发起手动请求，固定交错顺序，不依赖后台计时或碰运气并发。</summary>

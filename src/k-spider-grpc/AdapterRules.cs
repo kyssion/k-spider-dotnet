@@ -4,6 +4,7 @@ namespace KSpider.Grpc.Execution;
 internal static class AdapterRules
 {
     internal const string StatsList = "stats.zxfb.list";
+    private const string StatsDetail = "stats.zxfb.detail";
     private const string Live = "https://www.gelonghui.com/api/live-channels/all/lives/v4?category=all&liveId=";
     private const string Stock = "https://news.10jqka.com.cn/tapp/news/push/stock/?page=";
     private const string StockOptions = "&pagesize=50&track=website&tag=";
@@ -89,7 +90,7 @@ internal static class AdapterRules
 
     private static void ValidateGeneral(string source, string detail, CrawlRule? rule)
     {
-        if (source == StatsList && detail == "stats.zxfb.detail")
+        if (source == StatsList && detail == StatsDetail)
         {
             // 历史统计局任务允许省略规则，使用节点内置入口。
             rule?.Check(jsonList: false, jsonDetail: false, stats: true);
@@ -104,11 +105,13 @@ internal static class AdapterRules
             rule.Check(source == "web.json.list", detail == "web.json.detail", stats: false);
             return;
         }
-        // 旧节点自有的无规则配对继续由节点目录核验。
-        if (rule is not null || source.StartsWith("web.", StringComparison.Ordinal) ||
-            detail.StartsWith("web.", StringComparison.Ordinal) || source == StatsList || detail == "stats.zxfb.detail")
+        // 节点只上报编码集合，无法识别反填的角色。两端都不是保留编码才允许旧节点自有的无规则配对。
+        if (rule is not null || IsReserved(source) || IsReserved(detail))
         {
             throw new FormatException("请选择配套的列表和详情适配器");
         }
     }
+
+    private static bool IsReserved(string adapter) =>
+        adapter is StatsList or StatsDetail || adapter.StartsWith("web.", StringComparison.Ordinal);
 }
