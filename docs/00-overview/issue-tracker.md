@@ -18,6 +18,7 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 102 | 事务失败后再遇回滚失联，管理端丢失 SQLSTATE 22012，加工端抛出 ObjectDisposedException | 管理端 [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在拒写后等待写连接超时，区分提交失联与请求取消。采集端 [CommitLiveTests.cs](../../tests/k-spider-crawler-tests/CommitLiveTests.cs) 检查批次、许可及目录。加工端 [WorkloadLiveTests.cs](../../tests/k-spider-process-tests/WorkloadLiveTests.cs) 核对隔离与心跳，[ReplayLiveTests.cs](../../tests/k-spider-process-tests/ReplayLiveTests.cs) 核对保存点恢复失败。[TransactionRecoveryTests.cs](../../tests/k-spider-admin-tests/TransactionRecoveryTests.cs) 检查异常格式化。 |
 | 100 | 任务取消和渠道暂停遇到 409 后没有重读，旧确认仍可点击 | [write-conflicts.spec.ts](../../web/tests/write-conflicts.spec.ts) 在两窗口间模拟任务终结或渠道退役，核对列表、详情和恢复操作。重读失败后重试只发查询，换代后须重新打开确认。 |
 | 99 | 任务页打开失败行的重试确认，再回退到全部状态，抽屉仍可提交上一范围的重试 | [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 核对回退与前进均清除旧确认，写请求数为零。 |
 | 98 | 同一文档内从渠道 2 回退到渠道 1，已打开的暂停窗口跟着改为渠道 1 | [core.spec.ts](../../web/tests/core.spec.ts) 构造两条相邻详情历史，核对旧弹窗关闭、重新确认前零提交及最终请求路径。隔离规则见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |

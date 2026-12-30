@@ -1,9 +1,33 @@
+using LinqToDB;
+using LinqToDB.Data;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Npgsql;
 
 namespace KSpider.Process.Tests;
 
 public sealed partial class ArticleTests
 {
+    /// <summary>在没有重放保存点的独立事务内模拟恢复失败。不得把保存点错误覆盖到首个拒写上，也不能记罚。</summary>
+    [TestMethod]
+    [TestCategory("Live")]
+    public Task RollbackKeepsReplayRejectionWhenSavepointMissing() => WithQueueAsync(async (db, connection) =>
+    {
+        await QueryAsync(db, "INSERT INTO sys_article_job(kind,status,from_id,to_id) VALUES ('replay','queued',1,8)");
+        await using var writer = new DataConnection(new DataOptions().UsePostgreSQL(connection));
+        await using var transaction = await writer.BeginTransactionAsync();
+        var job = await ArticleReplay.LockAsync(writer, default);
+        Assert.IsNotNull(job);
+        var cause = await Assert.ThrowsExactlyAsync<PostgresException>(
+            () => writer.ExecuteAsync<int>("SELECT 1/0", CancellationToken.None));
+        var failure = await Assert.ThrowsExactlyAsync<RollbackFailureException>(
+            () => job.RecordFailureAsync(writer, null, cause, default));
+        Assert.AreSame(cause, failure.InnerException);
+        Assert.AreEqual(PostgresErrorCodes.DivisionByZero, cause.SqlState);
+        Assert.AreEqual(PostgresErrorCodes.InvalidSavepointSpecification, (failure.RollbackError as PostgresException)?.SqlState);
+        await transaction.RollbackAsync();
+        Assert.AreEqual(true, await QueryAsync(db, "SELECT storage_failures=0 AND last_id=0 FROM sys_article_job"));
+    });
+
     /// <summary>首批含跳过和内容失败，第二批中途拒写。重启后只重做未提交的一批，空尾批不能刷新推进时间。</summary>
     [TestMethod]
     [TestCategory("Live")]

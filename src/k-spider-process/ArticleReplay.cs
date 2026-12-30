@@ -57,7 +57,7 @@ internal sealed record ArticleReplay(long Id, long StartId, long EndId, long Las
     /// <summary>仅撤销本批文章写入，保留作业锁，在同一事务登记故障与退避位置。</summary>
     internal async Task RecordFailureAsync(DataConnection db, ArticleQueue.Input? writing, Exception error, CancellationToken ct)
     {
-        await db.ExecuteAsync("ROLLBACK TO SAVEPOINT replay_batch", ct);
+        await db.RestoreSavepointAsync("ROLLBACK TO SAVEPOINT replay_batch", error, ct);
         await db.ExecuteAsync("""
             UPDATE sys_article_job SET storage_failures=storage_failures+1, update_time=clock_timestamp(),
                 storage_detail_id=@detail::bigint,storage_input_time=@input::timestamptz,

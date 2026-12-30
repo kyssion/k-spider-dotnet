@@ -71,9 +71,9 @@ internal abstract class PostgresRepositoryBase
         {
             result = await action(db);
         }
-        catch
+        catch (Exception error)
         {
-            await transaction.RollbackAsync(CancellationToken.None);
+            await transaction.RollbackAfterFailureAsync(error);
             throw;
         }
 

@@ -36,14 +36,13 @@ internal sealed partial class RoundRepository : IHostPermits
                     changed = await db.ExecuteAsync(claim, ct,
                         new DataParameter("host", host), new DataParameter("token", token));
                 }
-                catch (Npgsql.PostgresException error) when (error.SqlState == Npgsql.PostgresErrorCodes.LockNotAvailable)
+                catch (Exception error)
                 {
-                    await transaction.RollbackAsync(CancellationToken.None);
-                    return 0;
-                }
-                catch
-                {
-                    await transaction.RollbackAsync(CancellationToken.None);
+                    await transaction.RollbackAfterFailureAsync(error);
+                    if (error is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.LockNotAvailable })
+                    {
+                        return 0;
+                    }
                     throw;
                 }
                 // 提交阶段的异常不能当成普通锁竞争，否则会在许可归属不明时继续抢占。

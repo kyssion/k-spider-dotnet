@@ -38,7 +38,7 @@ k-spider-admin/
 - `Scheduler`、`Reconciliation`、`Grpc` 通过 `Tasks/Abstractions` 访问节点与探测能力，对账还复用调度模块的选点与渠道互斥。任务仓储通过同一节点目录读取候选节点能力，供 [distributed.md](distributed.md)「采集故障与主机冷却」中的条件更新使用。
 - API 只调用 `Tasks`、`Scheduler` 与查询服务；所有数据库访问收敛在 `Repository`。
 - 后台循环和仓储按单例注册，数据库连接按操作创建。调度缓存、互斥映射和在线连接保留在进程内。跨进程建单复核见 [distributed.md](distributed.md)「调度进度」。
-- 建单、进度复核、带锁状态迁移与配置写入共用 [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 的 `InTransactionAsync`。事务体异常时显式回滚，提交异常保留原始原因，供 [KDbException.cs](../../src/k-spider-admin/Repository/Exceptions/KDbException.cs) 判断是否可能已提交，或由 [PostgresConfiguration.cs](../../src/k-spider-admin/Repository/Postgres/PostgresConfiguration.cs) 识别约束冲突。
+- 建单、进度复核、带锁状态迁移与配置写入共用 [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 的 `InTransactionAsync`。事务体异常时显式回滚，提交异常保留原始原因，供 [KDbException.cs](../../src/k-spider-admin/Repository/Exceptions/KDbException.cs) 判断是否可能已提交，或由 [PostgresConfiguration.cs](../../src/k-spider-admin/Repository/Postgres/PostgresConfiguration.cs) 识别约束冲突。回滚未确认时保守地按连接不可用处理，保留提交结果复核，见 [system-overview.md](system-overview.md)「事务故障」。
 - 任务状态迁移只允许经过 `Tasks/AdminTaskService`；端点、对账与 gRPC 不直接拼状态更新。
 
 节点连接注册表是**在线判定事实源**，`sys_node` 是镜像；`sys_task` 是任务状态事实源。节点直写 `running` /

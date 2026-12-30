@@ -70,7 +70,7 @@ P1 先解决错误通知与错误写入对象，再核对写入冲突和故障�
 | 已完成 M27.1 · P1 | [AdminTaskService.cs](../../src/k-spider-admin/Tasks/AdminTaskService.cs) 取消预读和更新之间发生重派，通知使用了旧节点和令牌 | 保持按任务编号取消，终态通知依照已提交的归属，见 [admin.md](../10-architecture/admin.md)「调度」 | 强制重派先提交、成功先提交、重复取消和复核读失败，分别核对状态、通知次数、令牌和互斥 |
 | 已完成 M27.2 · P1 | [ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 暂停确认跟随新渠道，[TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 旧选中行遮住新范围 | 按渠道编号和任务查询范围隔离确认，同一范围刷新保留交互，链接定位继续可用 | 后退与前进不复活旧确认，切换期间零写入。重新确认只提交当前编号。对照十条路由体积 |
 | 已完成 M27.3 · P1 | [issue-tracker.md](issue-tracker.md) #100，取消和渠道启停冲突后仍有旧操作入口 | [queries.ts](../../web/src/features/tasks/queries.ts) 与 [queries.ts](../../web/src/features/channels/queries.ts) 等待重读。确认范围见 [web.md](../10-architecture/web.md)「数据请求与缓存」 | 双窗口对照任务终结和渠道退役。延迟重读、换代及重读失败都不能复用旧确认，每次确认只写一次 |
-| 待办 M27.4 · P1 | [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs)、[RoundRepository.cs](../../src/k-spider-crawler/Repository/RoundRepository.cs) 和 [ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 在异常分支直接等待回滚。若回滚也抛错，首个异常可能丢失 | 先在独立事务注入业务拒写与回滚失败，分别保留原始原因、回滚是否确认及连接失效信号。沿用各服务的异常边界 | 对照回滚成功、回滚失败、提交失联及取消。回滚未确认不得标记已回滚或累计内容失败，日志不带载荷 |
+| 已完成 M27.4 · P1 | [issue-tracker.md](issue-tracker.md) #102，回滚失败掩盖原始拒写或绕过存储异常处理 | [TransactionRecovery.cs](../../src/TransactionRecovery.cs) 统一保留两次异常，分类仍在各仓储内，见 [system-overview.md](../10-architecture/system-overview.md)「事务故障」 | 对照回滚成功、回滚失联、保存点丢失、提交失联及取消。核对首因、连接信号、失败页、隔离与内容计数，异常文本不带载荷 |
 | 待办 M27.5 · P2 | [PostgresTaskRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresTaskRepository.cs) 为读取容量引用 Scheduler，任务状态集合还出现在 [TaskAssignmentLocks.cs](../../src/k-spider-admin/Repository/Postgres/TaskAssignmentLocks.cs) 与巡检 SQL | 从组合根传入已校验的容量值。按用途逐一对照在途、占槽、失败与终态集合，避免混用 | 项目内仓储不再引用调度命名空间。枚举逐状态对照，满载、同节点换代和并发建单结果一致 |
 | 待办 M27.6 · P2 | [PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 的 ReadMetricsAsync 为 145 行，任务报告、积压、到期和文章统计共用聚合。冲突及主机等待另读 | 先记录 SQL、执行计划和快照时间边界，按指标来源整理查询块与字段映射。保留单连接和共享扫描 | 对照空库、无渠道、异常快照、并发更新和大量历史。渠道数增加不增加往返次数，后台巡检不启动人工预览 |
 | 待办 M27.7 · P2 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 的 BackfillAsync 同时维护游标、推迟上限、计罚和异常优先级 | 先用表驱动用例固定判定，再分离单条处理与轮次累计。适配器实例创建留给绑定层，避免解析器依赖整轮状态 | 对照未发送、已发送失败、同版隔离、跨域回填、取消和换代。核对 32 条推迟边界、请求次数、队列次序和首个异常 |
@@ -81,6 +81,8 @@ P1 先解决错误通知与错误写入对象，再核对写入冲突和故障�
 ### M27 回归与回退
 
 首批在基线上先复现。重派先提交时 [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 捕获到旧节点编号，成功先提交的对照组通过。[core.spec.ts](../../web/tests/core.spec.ts) 和 [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 回退后各多出一个旧确认。修复后两种数据库竞争在隔离 PostgreSQL 上各通过三轮，两种历史导航在 Chromium 上各通过三轮。[AdminTaskServiceTests.cs](../../tests/k-spider-admin-tests/AdminTaskServiceTests.cs) 另行覆盖取消提交后复核读失败。
+
+第二批以 `6dc8d7e` 为基线。[write-conflicts.spec.ts](../../web/tests/write-conflicts.spec.ts) 先复现七个失败场景，再增加换代与任务重读失败，九例在 Chromium 各通过三轮。数据库故障分阶段注入，见 [issue-tracker.md](issue-tracker.md) #102。独立批次之间的错误汇报仍由 M27.8 处理。
 
 每批先固定输入和可观察结果，再执行 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」及对应专项。发现行为偏差时只撤回该批实现，保留复现用例。公共接口、调度语义、表结构及依赖调整先走 [change-protocol.md](../50-ai/change-protocol.md)。工具链审计 [issue-tracker.md](issue-tracker.md) #101 可独立处理，避免与业务调整混改锁文件。问题 #26、#73、#76 仍按各自原有验收边界跟踪，M27 不代替发版和上线验收。
 

@@ -117,7 +117,7 @@ public class SolutionLayoutTests
         }
     }
 
-    /// <summary>共享输入判据按文件链接。任一服务改用副本、多编译或少编译都会让两端规则漂移。</summary>
+    /// <summary>公共判据和事务故障处理按文件链接。须核对每个文件的编译方，防止服务间规则漂移。</summary>
     [TestMethod]
     public void SharedSourcesHaveExactlyTheirDeclaredConsumers()
     {
@@ -127,6 +127,7 @@ public class SolutionLayoutTests
             ["DetailInputs.cs"] = ["k-spider-admin", "k-spider-crawler"],
             ["InlineFlash.cs"] = ["k-spider-crawler", "k-spider-process"],
             ["JsonArticle.cs"] = ["k-spider-crawler", "k-spider-process"],
+            ["TransactionRecovery.cs"] = ["k-spider-admin", "k-spider-crawler", "k-spider-process"],
         };
         var source = Path.Combine(Root, "src");
         CollectionAssert.AreEquivalent(consumers.Keys.ToArray(),

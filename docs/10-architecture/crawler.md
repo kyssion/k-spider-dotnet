@@ -119,7 +119,7 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 - 增量消费见 [process.md](process.md)；crawler repository 只负责写入并正确刷新 `update_time`，不得依赖数据库默认值替代更新；
 - 数据访问异常包 `KDbException`，不与数据失败混用重试计数。
 
-[RoundRepository.cs](../../src/k-spider-crawler/Repository/RoundRepository.cs) 统一核对派发代次并管理批次事务。只有批内失败且显式回滚成功才标记 `RolledBack`。提交异常保留驱动错误，不能据此断言失败页。[AdapterCatalog.cs](../../src/k-spider-crawler/Repository/AdapterCatalog.cs) 的登记和 [HostCooldown.cs](../../src/k-spider-crawler/Repository/HostCooldown.cs) 的许可抢占也分开处理执行与提交，提交阶段出错不能当作锁繁忙继续抢占。
+[RoundRepository.cs](../../src/k-spider-crawler/Repository/RoundRepository.cs) 统一核对派发代次并管理批次事务。只有批内失败且显式回滚成功才标记 `RolledBack`。提交异常保留驱动错误，不能据此断言失败页。[AdapterCatalog.cs](../../src/k-spider-crawler/Repository/AdapterCatalog.cs) 的登记和 [HostCooldown.cs](../../src/k-spider-crawler/Repository/HostCooldown.cs) 的许可抢占也分开处理执行与提交，提交阶段出错不能当作锁繁忙继续抢占。回滚本身失败时按 [system-overview.md](system-overview.md)「事务故障」处理，不设失败页。
 
 按写入阶段查找实现时，列表、同页全文和页进度见 [ListWrites.cs](../../src/k-spider-crawler/Repository/ListWrites.cs)，详情领取、归还与内容失败见 [DetailQueue.cs](../../src/k-spider-crawler/Repository/DetailQueue.cs)，回填成功、单行拒写和隔离退避见 [DetailWrites.cs](../../src/k-spider-crawler/Repository/DetailWrites.cs)。
 

@@ -161,7 +161,7 @@ internal sealed partial class RoundRepository(string connectionString)
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync(CancellationToken.None);
+                await transaction.RollbackAfterFailureAsync(ex);
                 if (ex is not (DispatchLostException or OperationCanceledException))
                 {
                     throw new KDbException("渠道批次已回滚", ex) { RolledBack = true };

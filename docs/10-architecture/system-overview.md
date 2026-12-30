@@ -1,7 +1,7 @@
 # k-spider 架构
 
 > 状态：持续更新
-> 最后更新：2026-12-27
+> 最后更新：2026-12-30
 
 本文定义系统分层、模块边界与依赖方向；各机制的细节以对应主题文档为准。平台定位、模块状态与
 主要契约见本文「相关文档」。
@@ -44,6 +44,10 @@ web 通过 admin 的 HTTP API 读写业务数据。admin 负责调度和运行�
 - 用户系统暂缓期间的匿名边界与安全依赖：见 [0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md) 与 [SECURITY.md](../../SECURITY.md)；未来认证设计见 [auth.md](auth.md)「结构与约定」「安全」；
 - gRPC 契约项目与 v1 协议：见 [distributed.md](distributed.md)「gRPC 双向流」与 [0008-grpc-contract-project.md](../20-adr/0008-grpc-contract-project.md)；
 - 各服务不共享实体项目：见本文「模块」与根 [README.md](../../README.md) 项目结构。
+
+### 事务故障
+
+三个服务通过链接源码编译 [TransactionRecovery.cs](../../src/TransactionRecovery.cs)。事务体失败后，整笔回滚独立于请求取消。只有回滚返回成功，才能继续按原异常处理业务冲突、取消或锁竞争。回滚也失败时，`RollbackFailureException` 在主异常链保留首因，另以 `RollbackError` 记录回滚故障。异常格式化只展示两侧的类型，各服务通过各自的 `KDbException` 报告存储失败。提交阶段故障不进入显式回滚分支。
 
 ## 核心流程
 

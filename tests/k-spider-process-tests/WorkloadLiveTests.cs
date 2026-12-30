@@ -5,6 +5,27 @@ namespace KSpider.Process.Tests;
 
 public sealed partial class ArticleTests
 {
+    /// <summary>文章写入中途仅断开当前事务连接。不能把失联当成已提交的内容失败或行隔离。</summary>
+    [TestMethod]
+    [TestCategory("Live")]
+    public Task RollbackKeepsArticleDisconnect() => WithQueueAsync(async (db, connection) =>
+    {
+        await QueryAsync(db, """
+            CREATE FUNCTION disconnect_writer() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$;
+            CREATE TRIGGER disconnect BEFORE INSERT ON processed_article FOR EACH ROW
+              WHEN (NEW.detail_id=2) EXECUTE FUNCTION disconnect_writer()
+            """);
+        var store = new ArticleRepository(connection);
+        var error = await Assert.ThrowsExactlyAsync<KDbException>(() => store.RunCycleAsync(8, default));
+        Assert.AreEqual(PostgresErrorCodes.AdminShutdown, (error.GetBaseException() as PostgresException)?.SqlState);
+        Assert.IsInstanceOfType<RollbackFailureException>(error.InnerException);
+        Assert.AreEqual(0, error.IsolatedCount);
+        Assert.AreEqual(0L, await QueryAsync(db, "SELECT count(*) FROM processed_article"));
+        Assert.AreEqual(0L, await QueryAsync(db, "SELECT count(*) FROM sys_article_fault"));
+        Assert.AreEqual(0L, await QueryAsync(db, "SELECT count(*) FROM sys_article_job"));
+    });
+
     /// <summary>原文时间不变且两种解析器的版本相同，也必须按地址中的主机识别错配。换版与到期重试不能互相遮挡。</summary>
     [TestMethod]
     [TestCategory("Live")]

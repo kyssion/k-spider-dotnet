@@ -79,9 +79,9 @@ public sealed class PostgresAdapterCatalog(string? connectionString) : IAdapterC
                     changed += affected;
                 }
             }
-            catch
+            catch (Exception error)
             {
-                await transaction.RollbackAsync(CancellationToken.None);
+                await transaction.RollbackAfterFailureAsync(error);
                 throw;
             }
             // 提交拒写时事务可能已由服务端结束，保留原始错误供启动日志分类。

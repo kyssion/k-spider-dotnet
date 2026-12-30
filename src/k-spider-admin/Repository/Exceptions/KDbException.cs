@@ -23,7 +23,8 @@ public sealed class KDbException : Exception
     {
         Npgsql.PostgresException error => error.SqlState[..2] is "08" or "28" or "53" or "58"
             || error.SqlState is "57P01" or "57P02" or "57P03" or "42P01" or "42703" or "42501",
-        Npgsql.NpgsqlException or TimeoutException or IOException => true,
+        // 回滚无法确认时，驱动可能只给出事务已释放，不能按首个约束错误继续逐行调度。
+        RollbackFailureException or Npgsql.NpgsqlException or TimeoutException or IOException => true,
         _ => false,
     };
 

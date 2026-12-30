@@ -17,6 +17,7 @@
         <Compile Include="../DetailInputs.cs" Link="DetailInputs.cs" />
         <Compile Include="../InlineFlash.cs" Link="InlineFlash.cs" />
         <Compile Include="../JsonArticle.cs" Link="JsonArticle.cs" />
+        <Compile Include="../TransactionRecovery.cs" Link="TransactionRecovery.cs" />
         <InternalsVisibleTo Include="k-spider-crawler-tests" />
         <ProjectReference Include="..\k-spider-grpc\k-spider-grpc.csproj" />
     </ItemGroup>
