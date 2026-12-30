@@ -185,11 +185,13 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 ### 运行诊断
 
-仓储按列名读取汇总和渠道数据，组成 [OperationsModels.cs](../../src/k-spider-admin/Repository/Models/OperationsModels.cs) 中的 `OperationsMetrics`。[OperationsAlerts.cs](../../src/k-spider-admin/Reconciliation/OperationsAlerts.cs) 依此评估告警，最近任务与最近一份列表报告的归属回归见 [MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs)。
+[PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 在同一连接依次读取聚合、在途任务和主机等待。聚合查询为全部渠道、文章和作业提供同一快照与采样时间。在途查询从同一批任务识别异常与冲突，主机等待另查。后两次查询可见各自开始前的新提交，不回填聚合结果。并发验证见 [OperationsSnapshotLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsSnapshotLiveTests.cs)。
 
-[PostgresOperationsRows.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRows.cs) 按列名读取全局汇总和渠道行。没有渠道时也保留心跳和重放进度。每次巡检在同一连接上依次读取聚合、在途任务和主机等待。[PostgresOperationsRecovery.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRecovery.cs) 让详情隔离与主机许可的查询和恢复共用各自的核对条件。[PostgresMonitorHistory.cs](../../src/k-spider-admin/Repository/Postgres/PostgresMonitorHistory.cs) 负责采样、过期清理和趋势查询。
+[PostgresOperationsRows.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRows.cs) 按来源分组映射具名列。没有渠道时也保留心跳和重放进度。最近任务和最近一份报告分别定位，见 [MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs)。[OperationsAlerts.cs](../../src/k-spider-admin/Reconciliation/OperationsAlerts.cs) 使用 [OperationsModels.cs](../../src/k-spider-admin/Repository/Models/OperationsModels.cs) 的 `OperationsMetrics` 评估告警。
 
-[PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 在同一条 SQL 中按详情所属渠道与到期资源所属渠道分组。文章仅投影匹配和计数所需列，按详情编号有序读取，便于沿已有索引归并，再关联到期资源。实际执行计划由数据库选择。资源数独立统计，避免遗漏没有详情的资源或重复计算多详情资源。到期比较使用两个时间点相减得到的时长，跨夏令时仍按每天 24 小时计算。历史时间、非成功资源的重试校验、等待主机的标记分别聚合。后台巡检关闭到期预览，页面与巡检都不跨请求缓存。性能对照见 [measurements.md](../30-guides/measurements.md)「大库查询对照」和「并发检索与运行保障临时写入」。
+[PostgresOperationsRecovery.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRecovery.cs) 让详情隔离与主机许可的查询和恢复共用各自的核对条件。[PostgresMonitorHistory.cs](../../src/k-spider-admin/Repository/Postgres/PostgresMonitorHistory.cs) 负责采样、过期清理和趋势查询。
+
+[OperationsMetricsSql.cs](../../src/k-spider-admin/Repository/Postgres/OperationsMetricsSql.cs) 在同一条 SQL 中按详情所属渠道与到期资源所属渠道分组。文章仅投影匹配和计数所需列，按详情编号有序读取，便于沿已有索引归并，再关联到期资源。实际执行计划由数据库选择。资源数独立统计，避免遗漏没有详情的资源或重复计算多详情资源。到期比较使用两个时间点相减得到的时长，跨夏令时仍按每天 24 小时计算。历史时间、非成功资源的重试校验、等待主机的标记分别聚合。后台巡检关闭到期预览，页面与巡检都不跨请求缓存。查询对照见 [measurements.md](../30-guides/measurements.md)「巡检聚合与快照边界」「大库查询对照」和「并发检索与运行保障临时写入」。
 
 按 [0042-schedule-wait.md](../20-adr/0042-schedule-wait.md)，启用定时渠道到期且无在途任务，选点因无在线采集节点、执行能力不符或匹配节点满载（含库内复核）失败时，产生 warning 级 `schedule` 告警。key 为 `schedule:{channelId}`，携带 channelId 和当前原因。相同等待去重，原因变化时更新提示，建单即解除。手动失败不生成该告警。只读查询使用本进程最近一次调度观察，下一次扫描发现计划无效、未到期、渠道停用或已有任务时清除，重启后重新观察。
 
