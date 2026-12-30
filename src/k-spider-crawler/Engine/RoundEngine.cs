@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Runtime.ExceptionServices;
 using KSpider.Grpc.Execution;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Parser;
@@ -12,9 +11,6 @@ namespace KSpider.Crawler.Engine;
 /// <summary>一轮包含列表发现与有界回填。网络、解析、存储三个阶段均保留取消检查点。</summary>
 internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway, RoundRepository repository)
 {
-    // 推迟的资源不消耗详情名额，单独设限避免一次派发扫完整个历史队列。
-    private const int MaxDeferred = 32;
-
     /// <summary>以数据库剩余时间约束整轮。主动取消与派发到期必须向上层报告不同结果。</summary>
     internal async Task RunAsync(Dispatch task, CancellationToken ct)
     {
@@ -44,7 +40,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
 
     private async Task ExecuteAsync(ChannelRound round, CancellationToken ct)
     {
-        ExceptionDispatchInfo? listFailure = null;
+        Exception? listFailure = null;
         // 只在本次派发内避让不可用主机，跨轮仍由数据库许可判定等待期限。
         var blocked = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         string? listHost = null;
@@ -57,7 +53,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             }
             else
             {
-                var (list, parser) = bindings.List(round);
+                var (list, parser) = bindings.List(round.Source, round.Detail);
                 listHost = list.Address.Host;
                 await DiscoverNativeAsync(round, list, parser, ct);
             }
@@ -65,25 +61,21 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         catch (Exception ex) when (round.Mode == "skip" && listHost is not null && ex is HttpRequestException or InvalidDataException)
         {
             // 内置列表和规则列表切换后都可能遗留异域待办，成功回填不能遮蔽本次列表中断。
-            listFailure = ExceptionDispatchInfo.Capture(ex);
+            listFailure = ex;
             blocked.Add(listHost);
         }
 
         await BackfillAsync(round, blocked, listFailure, ct);
     }
 
-    /// <summary>回填本轮和历史待办。批末优先报告列表中断，其次为首个主机故障、写入隔离和内容失败。</summary>
-    private async Task BackfillAsync(ChannelRound round, HashSet<string> blocked,
-        ExceptionDispatchInfo? firstFailure, CancellationToken ct)
+    /// <summary>领取只向前推进，始终沿用首条资源携带的截止时间。本轮内刚到期的退避留给下轮。</summary>
+    private async Task BackfillAsync(ChannelRound round, HashSet<string> blocked, Exception? listFailure, CancellationToken ct)
     {
-        var task = round.Dispatch;
-        Resource? after = null;
-        var incomplete = false;
-        var isolated = false;
+        var progress = new BackfillProgress(round.Limit, listFailure);
+        var fetcher = new DetailFetcher(bindings, gateway, repository, round.Dispatch, blocked);
         var hosts = gateway.Hosts.Select(h => h.ToLowerInvariant()).ToArray();
-        var deferred = 0;
-        var attempted = 0;
-        while (attempted < round.Limit && deferred < MaxDeferred)
+        Resource? after = null;
+        while (progress.CanTake)
         {
             ct.ThrowIfCancellationRequested();
             var source = await repository.TakeAsync(round, ct, after, hosts, bindings.Codes, [.. blocked]);
@@ -91,59 +83,47 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             {
                 break;
             }
-
-            // 只向前推进，即使某条记录在长任务中到达重试时间，也留给下一轮。
             after = source;
-            if (!bindings.Codes.Contains(source.Source) || !bindings.Codes.Contains(source.Detail))
-            {
-                await repository.DeferAsync(task, source, "", ct);
-                deferred++;
-                continue;
-            }
-            try
-            {
-                var (address, raw) = await FetchDetailAsync(task, source, blocked, ct);
-                if (!await repository.SaveDetailAsync(task, source, address, raw, ct))
-                {
-                    isolated = true;
-                }
-            }
-            catch (HttpRequestException ex) when (SourceFailure.WasDeferred(ex))
+            progress.Record(await BackfillOneAsync(round.Dispatch, source, fetcher, ct));
+        }
+        progress.ThrowIfFailed();
+    }
+
+    /// <summary>仅在单条状态已落库后返回结果。取消、换代和存储故障必须立即终止整轮。</summary>
+    private async Task<DetailOutcome> BackfillOneAsync(Dispatch task, Resource source, DetailFetcher fetcher, CancellationToken ct)
+    {
+        if (!bindings.Codes.Contains(source.Source) || !bindings.Codes.Contains(source.Detail))
+        {
+            await repository.DeferAsync(task, source, "", ct);
+            return new(DetailDisposition.Deferred);
+        }
+        try
+        {
+            var (address, raw) = await fetcher.FetchAsync(source, ct);
+            var saved = await repository.SaveDetailAsync(task, source, address, raw, ct);
+            return new(saved ? DetailDisposition.Saved : DetailDisposition.Isolated);
+        }
+        catch (MissingHostException ex)
+        {
+            await repository.DeferAsync(task, source, ex.Host, ct);
+            return new(DetailDisposition.Deferred);
+        }
+        catch (HttpRequestException ex)
+        {
+            // 未发出请求时保留原排队位置。两种主机故障都要留到批末报告。
+            if (SourceFailure.WasDeferred(ex))
             {
                 await repository.ReturnPendingAsync(task, source, ct);
-                firstFailure ??= ExceptionDispatchInfo.Capture(ex);
-                deferred++;
-                continue;
+                return new(DetailDisposition.Deferred, ex);
             }
-            catch (MissingHostException ex)
-            {
-                await repository.DeferAsync(task, source, ex.Host, ct);
-                deferred++;
-                continue;
-            }
-            catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or InvalidDataException)
-            {
-                // 旧快照损坏和单篇内容异常只计罚当前资源，不能套用新配置猜测地址。
-                await repository.FailAsync(task, source, Describe(ex), ct);
-                incomplete = true;
-            }
-            catch (HttpRequestException ex)
-            {
-                // 本次请求已经发送，只计罚本条。后续仍可推进其他主机，批末保留原始失败原因。
-                await repository.FailAsync(task, source, Describe(ex), ct);
-                firstFailure ??= ExceptionDispatchInfo.Capture(ex);
-            }
-            // 只有推迟或归还待办才跳过计数。内容失败和写入隔离也消耗名额。
-            attempted++;
+            await repository.FailAsync(task, source, Describe(ex), ct);
+            return new(DetailDisposition.Failed, ex);
         }
-        firstFailure?.Throw();
-        if (isolated)
+        catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or InvalidDataException)
         {
-            throw new DetailWriteException();
-        }
-        if (incomplete)
-        {
-            throw new InvalidDataException("本轮存在未完成的详情");
+            // 旧快照损坏和单篇内容异常只计罚当前资源，不能套用新配置猜测地址。
+            await repository.FailAsync(task, source, Describe(ex), ct);
+            return new(DetailDisposition.Failed);
         }
     }
 
@@ -263,58 +243,6 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         {
             await repository.SaveListAsync(round, parser.KeyPrefix, window.Rows, ct, window.Discovered);
         }
-    }
-
-    /// <summary>健康资源已继续提交，批末回报仍有单条写入受阻。</summary>
-    internal sealed class DetailWriteException : Exception;
-
-    private sealed class MissingHostException(string host) : Exception
-    {
-        internal string Host { get; } = host;
-    }
-
-    /// <summary>SQL 避让只是队列优化，最终仍须按实际解析的地址执行许可与节点能力检查。</summary>
-    private async Task<byte[]> FetchAllowedAsync(Dispatch task, Uri address, HashSet<string> blocked, Action<byte[]> inspect,
-        CancellationToken ct, CrawlRule? rule = null)
-    {
-        if (blocked.Contains(address.Host))
-        {
-            throw SourceFailure.Defer("本轮主机不可用");
-        }
-        if (!gateway.Hosts.Contains(address.Host))
-        {
-            throw new MissingHostException(address.Host);
-        }
-        try
-        {
-            return await gateway.GetAsync(address, repository, task, ct, rule, inspect);
-        }
-        catch (HttpRequestException)
-        {
-            blocked.Add(address.Host);
-            throw;
-        }
-    }
-
-    /// <summary>重试时按发现页和资源快照解析，保留之前的详情格式及目标域名限制。</summary>
-    private async Task<(Uri Address, byte[] Raw)> FetchDetailAsync(Dispatch task, Resource source, HashSet<string> blocked, CancellationToken ct)
-    {
-        if (source.RuleJson is null)
-        {
-            var (detail, validator) = bindings.Detail(source.Detail);
-            var target = detail.GetAddress(source.Raw);
-            var body = await FetchAllowedAsync(task, target, blocked, validator.ValidateDetail, ct);
-            ct.ThrowIfCancellationRequested();
-            return (target, body);
-        }
-        var rule = JsonSerializer.Deserialize<CrawlRule>(source.RuleJson, ChannelExecution.Json)
-            ?? throw new InvalidOperationException("资源规则无效");
-        new ChannelExecution(ChannelExecution.CurrentVersion, source.Source, source.Detail, source.Mode, rule).Validate();
-        var address = bindings.Rules(source.Source).Resolve(source.Raw, rule);
-        var raw = await FetchAllowedAsync(task, address, blocked, bytes =>
-            bindings.Rules(source.Detail).ValidateAt(bytes, rule.DetailPath, address), ct, rule);
-        ct.ThrowIfCancellationRequested();
-        return (address, raw);
     }
 
     /// <summary>对外错误只包含阶段和状态码，避免响应、请求参数或数据库连接信息进入日志。</summary>

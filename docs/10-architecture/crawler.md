@@ -29,6 +29,8 @@
 
 ### 适配器契约
 
+[ChannelBindings.cs](../../src/k-spider-crawler/Channel/ChannelBindings.cs) 按列表和详情编码创建端点及解析器。轮次窗口与派发身份留在 [ChannelRound.cs](../../src/k-spider-crawler/Channel/ChannelRound.cs)，解析器只接收本次输入和规则。
+
 - source adapter（渠道列表抓取）、detail adapter（资源详情抓取）、parser（最小解析）；
 - 线程安全与无状态：游标与页状态走参数/返回值，不用可变实例字段；
 - 代码注册表按编码取用，未知编码加载即抛（fail-fast）；渠道行存 `source_adapter` / `detail_adapter` 编码；目录登记规则见 [data-model.md](data-model.md)；
@@ -150,6 +152,8 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 按 [0033-crawl-continuity.md](../20-adr/0033-crawl-continuity.md)，中间页全是重复键仍继续翻页。达到配置页数、后续页无合规条目或达到扫描上限时结束。首屏没有合规条目仍报错。读取、解析失败或明确回滚时记录失败页并保留已提交页，提交结果未知时不得猜测失败页或覆盖已提交的报告。存储异常停止本轮。
 
 内置和规则列表使用 skip 时，读取或解析受阻只允许回填其他主机的合规资源，仍报告列表失败。
+
+[DetailFetcher.cs](../../src/k-spider-crawler/Engine/DetailFetcher.cs) 从资源快照还原请求地址并复核主机能力。[BackfillProgress.cs](../../src/k-spider-crawler/Engine/BackfillProgress.cs) 按单条落库结果累计预算。内容失败与写入隔离均占详情名额。批末保留列表中断或最早的主机故障，其次报告写入隔离、内容失败。取消、派发失效或整笔存储失败立即结束。
 
 详情写入只对单条数据、约束和显式拒写错误隔离，继续处理健康资源，批末报告故障。连接、提交、任务统计失败和取消不判作单行拒写。领取排除暂停或仍在等待的当前输入。
 

@@ -1,6 +1,4 @@
 using KSpider.Grpc.Execution;
-using KSpider.Crawler.Adapter;
-using KSpider.Crawler.Parser;
 using KSpider.Crawler.Common;
 
 namespace KSpider.Crawler.Channel;
@@ -28,38 +26,5 @@ internal sealed record ChannelRound(Dispatch Dispatch, DateTime Created, long Ch
             ? FormattableString.Invariant($"{Created.ToUniversalTime():yyyy-MM-ddTHH:mm:ss.ffffffZ}:{Dispatch.Id}")
             : null;
         return RecordKey.Create(prefix, ChannelId, address, window);
-    }
-}
-
-/// <summary>按代码目录同时验证请求端点和解析器，避免错配时先写入不能回填的资源。</summary>
-internal sealed class ChannelBindings(AdapterRegistry registry)
-{
-    internal string[] Codes { get; } = registry.Entries.Select(a => a.Code).ToArray();
-
-    /// <summary>规则按列表、详情角色独立选择解析器，支持两页使用不同格式。</summary>
-    internal RuleParser Rules(string code) =>
-        Activator.CreateInstance(registry.Resolve(code).Parser) as RuleParser
-        ?? throw new InvalidOperationException("适配器不支持声明式规则");
-
-    internal (IListEndpoint Endpoint, IListParser Parser) List(ChannelRound round)
-    {
-        var binding = registry.Resolve(round.Source);
-        if (Activator.CreateInstance(binding.Implementation) is not IListEndpoint endpoint ||
-            endpoint.DetailCode != round.Detail || Activator.CreateInstance(binding.Parser) is not IListParser parser)
-        {
-            throw new InvalidOperationException("列表与详情适配器不匹配");
-        }
-        return (endpoint, parser);
-    }
-
-    internal (IDetailEndpoint Endpoint, IDetailParser Parser) Detail(string code)
-    {
-        var binding = registry.Resolve(code);
-        if (Activator.CreateInstance(binding.Implementation) is not IDetailEndpoint endpoint ||
-            Activator.CreateInstance(binding.Parser) is not IDetailParser parser)
-        {
-            throw new InvalidOperationException("缺少可执行的详情适配器");
-        }
-        return (endpoint, parser);
     }
 }

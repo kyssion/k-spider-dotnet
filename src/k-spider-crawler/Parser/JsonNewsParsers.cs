@@ -1,7 +1,6 @@
 using System.Text;
 using System.Text.Json;
 using KSpider.Crawler.Adapter;
-using KSpider.Crawler.Channel;
 using KSpider.Crawler.Kernel;
 using KSpider.Grpc.Execution;
 

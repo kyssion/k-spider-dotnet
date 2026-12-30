@@ -78,7 +78,7 @@ public sealed partial class RoundLiveTests
         using var gateway = new HttpGateway(client, TimeProvider.System);
         var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
         Assert.IsTrue(await _store.ClaimAsync(task, _ct));
-        var error = await Assert.ThrowsExactlyAsync<RoundEngine.DetailWriteException>(() => engine.RunAsync(task, _ct));
+        var error = await Assert.ThrowsExactlyAsync<DetailWriteException>(() => engine.RunAsync(task, _ct));
         Assert.AreEqual("本轮存在已隔离的详情写入故障", RoundEngine.Describe(error));
         Assert.AreEqual(2, calls.Distinct().Count());
         Assert.AreEqual(2L, await ScalarAsync<long>("SELECT source_id FROM data_detail"));

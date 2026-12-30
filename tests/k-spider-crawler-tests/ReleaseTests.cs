@@ -38,7 +38,7 @@ public sealed class ReleaseTests
     {
         var registry = AdapterRegistry.Discover(typeof(AdapterRegistry).Assembly);
         var bindings = new ChannelBindings(registry);
-        var (list, parser) = bindings.List(Round);
+        var (list, parser) = bindings.List(Round.Source, Round.Detail);
         var (detail, validator) = bindings.Detail(Round.Detail);
         Assert.AreEqual("https://www.stats.gov.cn/sj/zxfb/", list.Address.AbsoluteUri);
         var html = Fixture("list");
@@ -55,7 +55,7 @@ public sealed class ReleaseTests
         validator.ValidateDetail(Fixture("detail"));
         Assert.ThrowsExactly<InvalidDataException>(() => validator.ValidateDetail(html));
         Assert.ThrowsExactly<InvalidDataException>(() => parser.ReadList(Fixture("detail")));
-        Assert.ThrowsExactly<InvalidOperationException>(() => bindings.List(Round with { Detail = Round.Source }));
+        Assert.ThrowsExactly<InvalidOperationException>(() => bindings.List(Round.Source, Round.Source));
     }
 
     [TestMethod]
