@@ -1,7 +1,7 @@
 # 0009. 失败任务手动重试
 
 > 状态：已实现
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 
 ## 目标
 
@@ -41,6 +41,6 @@
 - [TaskRetryApiTests.cs](../../tests/k-spider-admin-tests/TaskRetryApiTests.cs) 覆盖准入、节点匹配、旧任务、下行失败和条件更新未命中时的互斥决定。节点先写执行进度时，对照原代次、另一代次和已取消任务的接口响应。
 - [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 在两个重试请求均已等锁后取消调用方令牌，核对单次换代与持有者，并对照渠道暂停、任务取消和清理后的结果。
 - [PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 检查并发竞争、渠道校验与旧代次写入。
-- [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 检查按钮范围、确认、报错后再试和筛选保留。
+- [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 检查按钮范围、确认和筛选保留，分别核对冲突后仍然失败与推送失败后手动再试，见 [web.md](../10-architecture/web.md)「数据请求与缓存」。
 
 与确认范围一致。

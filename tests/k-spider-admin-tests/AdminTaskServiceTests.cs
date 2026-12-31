@@ -46,6 +46,27 @@ public sealed class AdminTaskServiceTests
         Assert.AreEqual(TaskTransitionOutcome.Conflict, stale.Outcome);
     }
 
+    /// <summary>离线也要校验传给仓储的原因，防止序列化器把截断的半个字符悄悄改成替换字符。</summary>
+    [TestMethod]
+    public async Task PushFailurePreservesCompleteCharactersAndDispatchIdentity()
+    {
+        var (service, repository, _, _) = NewService();
+        var task = await service.CreateForDispatchAsync(NewPlan(), NodeId, CancellationToken.None);
+        var token = TokenOf(task);
+        var prefix = "节点\0离线".PadRight(1999, 'a');
+
+        var result = await service.MarkPushFailedAsync(task.Id, token, prefix + "🌐", CancellationToken.None);
+
+        Assert.IsTrue(result.Applied);
+        var stored = repository.Tasks.Single();
+        Assert.AreEqual("push_failed", stored.Status);
+        var extra = AdminJson.Deserialize<TaskExtraView>(stored.ExtraJson);
+        Assert.IsNotNull(extra);
+        Assert.AreEqual("节点\uFFFD离线".PadRight(1999, 'a'), extra.LastError);
+        Assert.AreEqual(token.Value, extra.DispatchToken);
+        Assert.AreEqual(0, extra.FailCount);
+    }
+
     [TestMethod]
     public async Task CancelUpdatesStateNotifiesObserverAndSendsFastPath()
     {

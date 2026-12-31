@@ -123,7 +123,7 @@ public sealed class AdminTaskService(
         var applied = await tasks.TryMarkPushFailedAsync(
             taskId,
             token.Value,
-            Truncate(failure),
+            FormatReason(failure),
             cancellationToken);
         if (applied)
         {
@@ -177,7 +177,8 @@ public sealed class AdminTaskService(
             return new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task);
         }
 
-        var applied = await tasks.TryCancelAsync(taskId, Truncate(reason), cancellationToken);
+        var storedReason = FormatReason(reason);
+        var applied = await tasks.TryCancelAsync(taskId, storedReason, cancellationToken);
         if (!applied)
         {
             return await ConflictAsync(taskId, cancellationToken);
@@ -190,7 +191,7 @@ public sealed class AdminTaskService(
         {
             await SendCancellationAsync(cancelled);
         }
-        AdminLog.TaskTransitionApplied(logger, taskId, channelId, "cancelled", reason);
+        AdminLog.TaskTransitionApplied(logger, taskId, channelId, "cancelled", storedReason);
         return new TaskTransitionResult(TaskTransitionOutcome.Applied, cancelled);
     }
 
@@ -282,14 +283,15 @@ public sealed class AdminTaskService(
             return new TaskTransitionResult(TaskTransitionOutcome.InvalidTransition, task);
         }
 
-        var applied = await tasks.TryAbandonAsync(task, Truncate(reason), cancellationToken);
+        var storedReason = FormatReason(reason);
+        var applied = await tasks.TryAbandonAsync(task, storedReason, cancellationToken);
         if (!applied)
         {
             return await ConflictAsync(taskId, cancellationToken);
         }
 
         var channelId = await NotifyTerminalAsync(task);
-        AdminLog.ReconciliationAbandoned(logger, taskId, channelId, reason);
+        AdminLog.ReconciliationAbandoned(logger, taskId, channelId, storedReason);
         if (current.MayBeHeldByNode())
         {
             await SendCancellationAsync(task);
@@ -415,10 +417,16 @@ public sealed class AdminTaskService(
 
     private static long ChannelIdOf(SysTaskRecord task) => TaskDetail.ChannelOf(task.TaskDetailJson);
 
-    private static string Truncate(string value)
+    /// <summary>沿用 2000 个 UTF-16 码元的上限，避免截断代理对或把 PostgreSQL 不接受的空字符传给仓储。</summary>
+    private static string FormatReason(string value)
     {
         const int maxLength = 2000;
-        return value.Length <= maxLength ? value : value[..maxLength];
+        if (value.Length > maxLength)
+        {
+            var length = char.IsHighSurrogate(value[maxLength - 1]) ? maxLength - 1 : maxLength;
+            value = value[..length];
+        }
+        return value.Replace('\0', '\uFFFD');
     }
 
     /// <summary>

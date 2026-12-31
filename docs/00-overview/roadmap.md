@@ -8,7 +8,7 @@
 
 ## 近期优先级
 
-本轮内部维护的验收记录见本文「M28 · 恢复确认与故障诊断」。发版、检索和来源扩展仍按各自优先级安排。
+本轮内部维护见本文「M29 · 任务操作与重放核对」。发版、检索和来源扩展仍按各自优先级安排。
 
 ### 候选版收尾（发版前 P0）
 
@@ -43,6 +43,46 @@
 ## M24 · 分析（P3，暂缓）
 
 待明确分析问题、数据口径与使用者后再评估立项。
+
+## M29 · 任务操作与重放核对
+
+### M28 后复查
+
+2026-12-31，以 `b6cf482` 为基线。结论是保留管理、采集、加工三个部署单元和现有 gRPC 契约项目。本轮影响操作结果的缺陷集中在两个地方。任务状态变更受诊断文本影响，浏览器的确认窗口则可能继续使用失效的操作依据。优先级按能否使操作失败、确认内容能否与实际写入对应、能否从测试中定位故障排列。复现实验及原始差异见 [issue-tracker.md](issue-tracker.md) #109–112。
+
+沿用本文「评审基线」的物理行口径。用 Roslyn 统计方法声明和文件级显式 `using`，方法跨度包含 SQL。TypeScript 语法树统计相对导入、再导出及字面量动态导入，按有向文件对去重。下面的依赖数字不包含依赖注入解析、配置、数据库和运行时请求。逐层追踪了建单、重派、取消、发现、回填、加工、重放、巡检和页面写入的代表路径。方法数和文件长度只用来定位阅读成本，归档代码仅核对隔离和过渡测试。
+
+| 范围 | 复查证据 | 判断与取舍 |
+| --- | --- | --- |
+| 可读性 | v2 生产代码 166 个 C# 文件、14,588 行、634 个方法，跨度至少 60 行的有 11 个，比 M28 起点少 1 个。[AdminServiceCollectionExtensions.cs](../../src/k-spider-admin/Hosting/AdminServiceCollectionExtensions.cs) 的注册方法 109 行，主要按顺序装配。相比之下，[ConfigurationService.cs](../../src/k-spider-admin/Scheduler/ConfigurationService.cs) 的 `SaveChannelAsync` 在 41 行里切换输入、调度、历史编码和目录角色四种判断 | 保留集中注册。配置规则若继续变化，先用 [ConfigurationApiTests.cs](../../tests/k-spider-admin-tests/ConfigurationApiTests.cs) 锁定历史编码沿用、同码详情和新选角色，再单独提取目录判断。不能把目录检查移进页面后省掉服务端复核 |
+| 管理与调度 | admin 116 个文件、9,861 行。Tasks → Repository 有 5 条显式引用，反向 4 条。另有 [PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 直接限定 `Tasks.TaskDetail`，不会计入显式引用。[PostgresTaskTransitions.cs](../../src/k-spider-admin/Repository/Postgres/PostgresTaskTransitions.cs) 在构造条件更新时还要查询节点目录、判断执行能力和历史回填 | 维护成本集中在跨层取值的时机。保留 [TaskStatusSql.cs](../../src/k-spider-admin/Repository/Postgres/TaskStatusSql.cs) 从状态机取值、[DispatchDelivery.cs](../../src/k-spider-admin/Tasks/DispatchDelivery.cs) 按原令牌回写。先划清能力快照与数据库复核的职责，不另建一套任务模型 |
+| 采集 | crawler 34 个文件、3,034 行。Adapter → Parser 显式引用从 2 降至 0，反向仍为 5。[RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 的列表中断会保留补记失败前的异常，详情失败和归还资源分支还在 `catch` 内直接等待仓储写入 | 保留解析器绑定和每次派发独立的 [DiscoveryWindow.cs](../../src/k-spider-crawler/Engine/DiscoveryWindow.cs)。检查故障处理本身失败时能否诊断。主机许可、派发权和资源状态各有检查时机，不能合并成一次预检 |
+| 加工、契约与共享源码 | process 8 个文件、927 行，gRPC 3 个文件、308 行，5 个链接文件共 458 行。[ArticleInputs.cs](../../src/ArticleInputs.cs) 已统一候选条件。[ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 在逐行写入、批次收尾和提交后报告之间共享可变进度，其中 `Writing` 的清空时机决定拒写归属 | 保留 [ArticleCycle.cs](../../src/k-spider-process/ArticleCycle.cs) 的独立事务和 [ArticleReplay.cs](../../src/k-spider-process/ArticleReplay.cs) 的作业行锁。优先让写入结果和失败归属能单独测试。来源规则仍由 [ChannelExecution.cs](../../src/k-spider-grpc/ChannelExecution.cs) 校验，链接编译方由 [SolutionLayoutTests.cs](../../tests/k-spider-guards/SolutionLayoutTests.cs) 核对 |
+| 前端 | 94 个生产 TS/TSX 文件、9,190 行。导入边从 409 增至 434，排除显式纯类型引用后从 362 增至 385，均未检出环。跨功能两条边均指向 [Reader.tsx](../../web/src/features/raw-data/Reader.tsx)。[ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 的 `ArticleResults` 仍有 221 行。[JobPanel.tsx](../../web/src/features/operations/JobPanel.tsx) 每次刷新可以看到新游标，恢复窗口却只读打开时的对象 | 保留查询缓存与页面导航分工。重放确认应当能作废，不能静默替换成新的确认对象。文章跨页请求和阅读位置一起维护，先拆展示。原文阅读器依赖方向清楚，暂不移动 |
+| 测试与交付 | v2 测试 133 个 C# 文件、18,031 行，前端测试及辅助代码 61 个文件、6,172 行。核对三份 DDL、三个服务单元、26 个脚本目录文件及两条工作流。[ci.yml](../../.github/workflows/ci.yml) 排除 Live，[release-rehearsal.yml](../../.github/workflows/release-rehearsal.yml) 单独运行 Linux 包和恢复演练 | 文本边界与操作确认要进日常校验。行锁、提交可见性、浏览器连接真实后台另做 Live。发版前 P0、检索 #73、快讯 #76、站点授权 #26 和正式部署仍按本文原有条目推进，不以本轮本机结果替代 |
+
+### M29 优先级与验收
+
+内部维护按下表分批，每两项独立验收。首批解决任务操作失败和旧确认。下一批先核对重放投递前看到的内容，再整理后端职责和前端阅读逻辑。M29.5–8 是静态复查发现的维护风险，尚无对应线上故障结论。前端每批均需对照十条路由和全包预算，必要时提前做 M29.8 的去重。
+
+| M29 进度与优先级 | 证据与切入点 | 实施边界 | 验收对照 |
+| --- | --- | --- | --- |
+| 已完成 M29.1 · P1 | #109，诊断文本使任务取消失败 | [AdminTaskService.cs](../../src/k-spider-admin/Tasks/AdminTaskService.cs) 统一处理三种状态迁移的原因，见 [admin.md](../10-architecture/admin.md)「调度」 | 边界内外的单码元、代理对和空字符。读回终态、原因和派发身份，重复取消只通知一次，互斥正确释放 |
+| 已完成 M29.2 · P1 | #110，任务重试冲突后原确认未撤下 | [taskActions.ts](../../web/src/features/tasks/taskActions.ts) 同时约束按钮与提交，见 [web.md](../10-architecture/web.md)「数据请求与缓存」 | 从列表和详情进入，覆盖原状态再次失败、转运行、取消冲突和推送失败。按实际请求方法、路径和次数验收 |
+| 待办 M29.3 · P1 | #111，重放作业轮询与确认窗口分离 | 让 [JobPanel.tsx](../../web/src/features/operations/JobPanel.tsx) 的当前查询参与核对 [ResumeDialog.tsx](../../web/src/features/operations/ResumeDialog.tsx) 的作业快照。已变化、移出当前结果或重读失败时作废原确认，保留主机核对的独立流程 | 在 [recovery-conflicts.spec.ts](../../web/tests/recovery-conflicts.spec.ts) 推进轮询时钟。无变化能提交，换游标、同游标更新再暂停、消失和读取失败均不能沿用旧确认。重新打开后只发一次，失败后仍保留提示 |
+| 待办 M29.4 · P1 | #112，[client.ts](../../web/src/api/client.ts) 校验作业主键，未覆盖确认所用的范围与游标 | 在作业读取处核对起止、最后提交位置和续读编号。无法精确计算时明确提示并阻止该行恢复，不能影响其他作业或新建重放的请求编号 | 用未经过 JS 转换的响应测试零游标、非一的起点、安全整数边界、超界值及加一溢出。核对同页正常行、增量记录、请求数和库内区间 |
+| 待办 M29.5 · P2 | 任务仓储直接依赖 [INodeDirectory.cs](../../src/k-spider-admin/Tasks/Abstractions/INodeDirectory.cs)，自动重派还需解释任务包 | 在现有内部调用链上分开节点能力取值和重派参数构造。限定需要查询目录的分支，评估能否缩小仓储对完整目录的依赖。保留锁后冷却、历史资源、容量与代次条件 | [RetryCooldownLiveTests.cs](../../tests/k-spider-admin-tests/Live/RetryCooldownLiveTests.cs) 加入能力变更对照。核对同主机、异域、缺快照、手动与自动路径，未命中时令牌、失败数及互斥不变 |
+| 待办 M29.6 · P2 | 详情请求失败后调用 [DetailQueue.cs](../../src/k-spider-crawler/Repository/DetailQueue.cs) 登记或归还，第二次异常可能遮蔽首因 | 先向 `FailAsync`、`ReturnPendingAsync`、`DeferAsync` 注入故障。仅在证实丢失时补齐异常链和脱敏日志。保留数据库故障、取消、失去派发权的分类 | 对照 HTTP、解析、主机等待及缺少能力。检查两侧类型、SQLSTATE、请求次数、队列位置和内容计数，禁止写入原文、地址参数和数据库错误正文 |
+| 待办 M29.7 · P2 | [ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 的 `WriteRowsAsync` 同时解析、持有当前行、写结果、隔离及累加 | 把单行写入与结果记账分开，批次仍管理事务、作业推进与心跳。逐行取原文，不增加正常写入往返 | 覆盖跳过、解析失败、增量拒写、重放写入失败和清理失败。比较首个拒写、隔离条数、故障详情编号及版本。提交未确认时不得报告隔离成功 |
+| 待办 M29.8 · P2 | 文章页面维护筛选、表格、跨页导航和异步失效，全包余量见 [web.md](../10-architecture/web.md)「全包体积优化」 | 提取筛选与结果展示，复用已有列。跨页请求、历史位置和过期响应由同一个调用方管理，保持按需加载 | [article-navigation.spec.ts](../../web/tests/article-navigation.spec.ts) 覆盖回退、迟到响应和空页，另查窄屏、键盘、原文与重放目标。以此项起点为准，全包 JS gzip 不增加，不放宽预算 |
+| 待办 M29.9 · P2 | 开发工具链审计 #101 | 只处理受影响的传递依赖与覆盖范围，不升级无关框架，具体版本见问题追踪 | 用冻结锁文件安装，复测中等级别审计、ESLint、构建和浏览器门禁，核对生产依赖差异 |
+| 待办 M29.10 · P3 | [PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 432 行，同一入口包含原文、分类、启停、任务迁移和并发重试 | 以测试行为分组，保留同一隔离库生命周期。只共享建库和必要种子，不把状态预期移入夹具 | 拆分前后按完整测试名与数据行对照 TRX，分组运行和整组运行结果相同。检查锁竞争、失败清理和残留 schema |
+
+### M29 回归与回退
+
+基线增加四条 HTTP 取消用例，两条失败，两条边界对照通过。浏览器的两个同状态冲突用例均失败。修复后，管理端任务定向 19 项、隔离库管理端 Live 148 项通过。任务重试、操作和写冲突 19 个浏览器场景重复三轮均通过。当前构建另连真实管理端，含演练文章的 9 项浏览器 Live 通过。这些集合有重叠。分层运行入口见 [testing.md](../30-guides/testing.md)。首批可分别回退原因处理和确认判断，保留回归用例，无数据迁移。
+
+M29.3 只处理页面已经观察到的变化。最后一次读取到提交之间仍可能发生换代。[PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs) 的 `ResumeAsync` 只检查编号、类型和暂停状态。若要由服务端核对预期版本，先按 [change-protocol.md](../50-ai/change-protocol.md) 确认契约。后续每项单独对照起点，出现语义差异时回退该项实现及调用点，测试与复现记录保留。
 
 ## M28 · 恢复确认与故障诊断
 

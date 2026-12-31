@@ -234,6 +234,44 @@ test('取消失败后切换重试会清除旧错误，两个确认操作不能�
   expect(writes).toEqual(['POST /api/tasks/7/cancel', 'POST /api/tasks/7/retry'])
 })
 
+for (const inList of [true, false]) {
+  test(`重试冲突后仍然失败须重新确认，入口为${inList ? '列表' : '详情链接'}`, async ({ page }) => {
+    const writes: string[] = []
+    await page.route('**/api/tasks**', (route) => {
+      const request = route.request()
+      const path = new URL(request.url()).pathname
+      if (request.method() !== 'GET') {
+        writes.push(request.method() + ' ' + path)
+        return route.fulfill(
+          writes.length === 1 ? { status: 409, json: { error: 'conflict' } } : { status: 204 },
+        )
+      }
+      // 同一编号、同一状态也可能已由另一代执行过，失败原因用于核对重读结果。
+      const row = task(7, writes.length === 2 ? 'running' : 'run_failed')
+      if (writes.length) row.extraJson = '{"fail_count":3,"last_error":"新一轮读取超时"}'
+      if (path === '/api/tasks/7') return route.fulfill({ json: row })
+      const items = inList ? [row] : []
+      return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 20 } })
+    })
+    await page.goto(inList ? '/tasks' : '/tasks?task=7')
+    const dialog = page.getByRole('dialog', { name: '任务 #7' })
+    await page.getByRole('button', { name: '重新执行', exact: true }).click()
+    const confirm = dialog.getByRole('button', { name: '确认重新执行' })
+    await expect(dialog).toContainText('连接超时')
+    await confirm.click()
+    await expect(dialog.getByRole('alert')).toContainText('状态已变化')
+    await expect(dialog).toContainText('新一轮读取超时')
+    await expect(dialog.getByRole('button', { name: /确认重新执行|确认取消/ })).toHaveCount(0)
+    await dialog.getByRole('button', { name: '重新执行', exact: true }).click()
+    await expect(dialog.getByRole('alert')).toHaveCount(0)
+    await expect(confirm).toBeEnabled()
+    expect(writes).toEqual(['POST /api/tasks/7/retry'])
+    await confirm.click()
+    await expect(page.getByRole('status')).toContainText('任务 #7 已重新派发')
+    expect(writes).toEqual(['POST /api/tasks/7/retry', 'POST /api/tasks/7/retry'])
+  })
+}
+
 test('后台已接手时刷新抽屉，过期按钮和取消确认都不能误触', async ({ page }) => {
   let status = 'run_failed'
   await page.route(/\/api\/tasks\?/, (route) =>

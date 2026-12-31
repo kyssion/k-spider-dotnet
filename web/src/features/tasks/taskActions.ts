@@ -34,15 +34,17 @@ export function useTaskActions(
   onClose: (dispatchedId?: number) => void,
 ) {
   const mutation = useTaskMutation()
-  const [retryMode, setRetryMode] = useState(initialRetry)
+  const [retryRequested, setRetryRequested] = useState(initialRetry)
   const { isPending: busy, error } = mutation
-  // 冲突后即使任务仍在运行也可能已换代。取消须重新打开抽屉，失败行仍可单独发起重试确认。
-  const canCancel = task && !retryMode && !TERMINAL.has(task.status) && !isConflict(error)
+  // 同一任务重读后仍可能是失败状态。冲突使两种确认同时失效，不能沿用旧确认或退回取消。
+  const conflict = isConflict(error)
+  const retryMode = retryRequested && !conflict
+  const canCancel = task && !retryRequested && !conflict && !TERMINAL.has(task.status)
 
-  /** 切换到重试确认时清除上次取消失败的提示。 */
+  /** 只有主动发起新确认才清除上次操作的冲突提示。 */
   function requestRetry() {
     mutation.reset()
-    setRetryMode(true)
+    setRetryRequested(true)
   }
 
   /** 提交前用最新任务复核。只有当前抽屉还在时，成功回执才能关闭它。 */
