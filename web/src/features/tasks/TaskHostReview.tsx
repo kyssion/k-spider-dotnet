@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { getOperations } from '../../api/endpoints/monitoring'
 import { TableTime } from '../../components/data/DataTable'
 import { Button } from '../../components/ui/Button'
 import { queryKeys } from '../../lib/query-keys'
@@ -38,10 +39,10 @@ function listHost(json: string) {
  */
 export function TaskHostReview({ json }: { json: string }) {
   const host = listHost(json)
-  // 需要时才加载数据页请求模块，避免每次打开任务都扫描全部渠道。
+  // 只在用户主动核对时请求快照，打开任务无需加载数据页或扫描所有渠道。
   const query = useQuery({
     queryKey: queryKeys.operations,
-    queryFn: async () => (await import('../../api/endpoints/operations')).getOperations(),
+    queryFn: getOperations,
     enabled: false,
     retry: false,
   })

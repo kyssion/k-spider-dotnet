@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import type { ChannelView } from '../../api/types'
-import { DataTable, TableTime, type DataTableColumn } from '../../components/data/DataTable'
-import { StatusBadge } from '../../components/data/StatusBadge'
+import { DataTable, type DataTableColumn } from '../../components/data/DataTable'
+import { statusColumn, updatedColumn } from '../../components/data/recordColumns'
 import { Button } from '../../components/ui/Button'
 import { Icon } from '../../components/ui/Icon'
 import type { Editor } from './configuration'
@@ -27,12 +27,7 @@ const columns: Array<DataTableColumn<ChannelView>> = [
       </Link>
     ),
   },
-  {
-    key: 'status',
-    header: '状态',
-    slot: 'status',
-    render: (channel) => <StatusBadge kind="channel" status={channel.status} />,
-  },
+  statusColumn('channel'),
   {
     key: 'adapters',
     header: '适配器（列表 / 详情）',
@@ -66,12 +61,7 @@ const columns: Array<DataTableColumn<ChannelView>> = [
       <span title={channel.scheduleJson}>{scheduleSummary(channel.scheduleJson)}</span>
     ),
   },
-  {
-    key: 'updated',
-    header: '更新时间',
-    slot: 'time',
-    render: (channel) => <TableTime value={channel.updateTime} />,
-  },
+  updatedColumn(),
 ]
 
 /** 页码和筛选由页面维护，操作目标只在当前结果范围内有效。 */

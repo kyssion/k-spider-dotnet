@@ -3,6 +3,7 @@ import { useListNavigation } from '../lib/useListParams'
 import type { AdapterCatalog, AdapterItem } from '../api/endpoints/channels'
 import { PageHeader } from '../components/layout/PageHeader'
 import { DataTable, TableTime, type DataTableColumn } from '../components/data/DataTable'
+import { updatedColumn } from '../components/data/recordColumns'
 import { Pagination } from '../components/data/Pagination'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { ErrorState } from '../components/feedback/ErrorState'
@@ -179,12 +180,7 @@ export function AdapterCatalogPage() {
       header: '节点支持',
       render: (item) => catalog && <Support catalog={catalog} item={item} />,
     },
-    {
-      key: 'updated',
-      header: '目录更新',
-      slot: 'time',
-      render: (item) => <TableTime value={item.updateTime} />,
-    },
+    updatedColumn('目录更新'),
     {
       key: 'open',
       header: '操作',

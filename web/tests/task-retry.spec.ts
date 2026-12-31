@@ -57,6 +57,57 @@ test('任务筛选回退和前进都不恢复旧行的重试确认', async ({ pa
   expect(writes).toEqual([])
 })
 
+test('窄屏键盘操作从失败行跟踪移出筛选的任务，退出确认不提交', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 })
+  const writes: string[] = []
+  const reads: string[] = []
+  await page.route('**/api/tasks**', (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() !== 'GET') {
+      writes.push(request.method() + ' ' + url.pathname)
+      return route.fulfill({ status: 204 })
+    }
+    if (url.pathname !== '/api/tasks') {
+      reads.push(url.pathname)
+      return route.fulfill({ json: task(7, 'success') })
+    }
+    // 重读后同一位置已经是另一条失败任务，跟踪入口只能按回执编号查详情。
+    const row = task(writes.length ? 8 : 7, 'run_failed')
+    return route.fulfill({ json: { items: [row], page: 1, pageSize: 20, total: 1 } })
+  })
+  await page.goto('/tasks?status=run_failed')
+  const table = page.getByRole('table', { name: '任务列表' })
+  const row = table.getByRole('row').filter({ hasText: '#7' })
+  await expect(row).toContainText('channel_round')
+  await expect(row.getByRole('cell', { name: '2', exact: true })).toBeVisible()
+  await expect(row.getByText('11111111')).toHaveAttribute('title', task(7, 'run_failed').nodeId)
+  const retry = row.getByRole('button', { name: '重新执行' })
+  await row.getByRole('button', { name: '详情' }).focus()
+  await page.keyboard.press('Tab')
+  await expect(retry).toBeFocused()
+  await page.keyboard.press('Enter')
+  const dialog = page.getByRole('dialog', { name: '任务 #7' })
+  const confirm = dialog.getByRole('button', { name: '确认重新执行' })
+  await expect(confirm).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(retry).toBeFocused()
+  expect(writes).toEqual([])
+  await page.keyboard.press('Space')
+  await confirm.press('Enter')
+  const notice = page.getByRole('status')
+  await expect(notice).toContainText('任务 #7 已重新派发')
+  await expect(table).toContainText('#8')
+  await notice.getByRole('button', { name: '查看任务' }).press('Enter')
+  await expect(dialog).toContainText('成功')
+  await expect(dialog.getByRole('button', { name: /重新执行|确认取消/ })).toHaveCount(0)
+  await expect(notice).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(/\/tasks\?status=run_failed$/)
+  expect(reads).toEqual(['/api/tasks/7'])
+  expect(writes).toEqual(['POST /api/tasks/7/retry'])
+})
+
 test('列表只为两种失败状态提供重试，确认期间不能重复提交', async ({ page }) => {
   const states = [
     'run_failed',

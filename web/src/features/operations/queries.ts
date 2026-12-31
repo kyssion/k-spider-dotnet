@@ -9,7 +9,6 @@ import {
   type DetailFault,
   resumeArticleFault,
   listArticles,
-  getOperations,
   getArticleQuality,
   getTrends,
   listArticleJobs,
@@ -19,6 +18,7 @@ import {
   type JobFilters,
   type ArticleFilters,
 } from '../../api/endpoints/operations'
+import { getOperations } from '../../api/endpoints/monitoring'
 import { invalidateQueries, queryKeys } from '../../lib/query-keys'
 
 /** 地址栏驱动，避免跨渠道展示前次搜索结果。 */

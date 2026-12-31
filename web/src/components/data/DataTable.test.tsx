@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { getTaskStatus } from '../../lib/status'
 import { DataTable, TableTime, TableToolbar, type DataTableColumn } from './DataTable'
+import { statusColumn, updatedColumn } from './recordColumns'
 
 interface Row {
   id: number
@@ -15,6 +16,26 @@ const columns: Array<DataTableColumn<Row>> = [
 ]
 
 describe('DataTable', () => {
+  it.each([
+    ['task', 'push_failed', '推送失败', undefined],
+    ['channel', 'paused', '暂停', undefined],
+    ['node', 'online', '在线', '镜像更新时间'],
+  ] as const)('%s 列保留状态域、时间表头和窄屏位置', (kind, status, label, header) => {
+    const row = { status, updateTime: '2026-11-10T23:00:00Z' }
+    render(
+      <DataTable<typeof row>
+        rows={[row]}
+        rowKey={(item) => item.status}
+        columns={[statusColumn(kind), updatedColumn(header)]}
+      />,
+    )
+    expect(screen.getByRole('columnheader', { name: header ?? '更新时间' })).toBeVisible()
+    expect(screen.getByRole('cell', { name: label })).toHaveAttribute('data-slot', 'status')
+    const time = screen.getByTitle('2026/11/11 07:00:00')
+    expect(time.closest('td')).toHaveAttribute('data-slot', 'time')
+    expect(time).toHaveAttribute('datetime', row.updateTime)
+  })
+
   it('状态筛选回传服务端编码，选择全部清除筛选', async () => {
     const onChange = vi.fn()
     const user = userEvent.setup()

@@ -3,7 +3,8 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TaskHostReview } from './TaskHostReview'
-import * as api from '../../api/endpoints/operations'
+import * as monitoring from '../../api/endpoints/monitoring'
+import type { HostWait, Operations } from '../../api/endpoints/operations'
 import { queryKeys } from '../../lib/query-keys'
 
 // 模拟未来编辑器改用另一入口。历史 v1 任务必须与当时的采集端约定一致。
@@ -26,8 +27,8 @@ function show(json: string) {
 
 it('仅主动核对冻结主机，不复用先前结论，不把超时许可当成冷却', async () => {
   const user = userEvent.setup()
-  const load = vi.spyOn(api, 'getOperations')
-  const response = (hostWaits?: Partial<api.HostWait>[]) => ({ hostWaits }) as api.Operations
+  const load = vi.spyOn(monitoring, 'getOperations')
+  const response = (hostWaits?: Partial<HostWait>[]) => ({ hostWaits }) as Operations
   load
     .mockResolvedValueOnce(
       response([

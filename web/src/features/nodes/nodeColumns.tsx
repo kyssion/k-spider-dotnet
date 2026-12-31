@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { NodeView } from '../../api/types'
 import { TableTime, type DataTableColumn } from '../../components/data/DataTable'
-import { StatusBadge } from '../../components/data/StatusBadge'
+import { statusColumn, updatedColumn } from '../../components/data/recordColumns'
 import { Icon } from '../../components/ui/Icon'
 import { nodeTasksPath } from '../../lib/diagnostics'
 import type { connectionRows } from './connections'
@@ -40,12 +40,7 @@ export const mirrorColumns: Array<DataTableColumn<NodeView>> = [
     header: '类型',
     render: (node) => <span className="font-mono">{node.nodeType}</span>,
   },
-  {
-    key: 'status',
-    header: '状态',
-    slot: 'status',
-    render: (node) => <StatusBadge kind="node" status={node.status} />,
-  },
+  statusColumn('node'),
   {
     key: 'device',
     header: '设备',
@@ -58,12 +53,7 @@ export const mirrorColumns: Array<DataTableColumn<NodeView>> = [
       </span>
     ),
   },
-  {
-    key: 'updated',
-    header: '镜像更新时间',
-    slot: 'time',
-    render: (node) => <TableTime value={node.updateTime} />,
-  },
+  updatedColumn('镜像更新时间'),
   taskColumn,
 ]
 

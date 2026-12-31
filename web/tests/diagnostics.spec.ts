@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type Request } from '@playwright/test'
 
 const node = '11111111-1111-1111-1111-111111111111'
 const second = '22222222-2222-2222-2222-222222222222'
@@ -215,8 +215,16 @@ test('节点镜像与连接能力分开，任务按节点和状态服务端查�
   const drawer = page.getByRole('dialog')
   await expect(drawer.getByText(/快照列表主机/)).toContainText('old.example.org')
   expect(reads).toBe(0)
+  // 已加载的任务页只需读取快照，核对主机不应提前下载其他页面的脚本。
+  const scripts: string[] = []
+  const trackScript = (request: Request) => {
+    if (request.resourceType() === 'script') scripts.push(request.url())
+  }
+  page.on('request', trackScript)
   await drawer.getByRole('button', { name: '核对主机等待' }).click()
   await expect(drawer.getByRole('status')).toContainText('来源限流')
+  page.off('request', trackScript)
+  expect(scripts).toEqual([])
   await expect(drawer).not.toContainText('另一主机')
   expect(reads).toBe(1)
   await page.getByRole('link', { name: '渠道 #12 运行诊断' }).click()

@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { RecentFailureView } from '../api/types'
 import { DataTable, TableTime, type DataTableColumn } from '../components/data/DataTable'
-import { StatusBadge } from '../components/data/StatusBadge'
+import { statusColumn } from '../components/data/recordColumns'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -38,12 +38,7 @@ const FAILURE_COLUMNS: Array<DataTableColumn<RecentFailureView>> = [
       </Link>
     ),
   },
-  {
-    key: 'status',
-    header: '状态',
-    slot: 'status',
-    render: (row) => <StatusBadge kind="task" status={row.status} />,
-  },
+  statusColumn('task'),
   { key: 'fail', header: '失败次数', render: (row) => row.failCount },
   {
     key: 'error',

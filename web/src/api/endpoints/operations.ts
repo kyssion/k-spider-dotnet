@@ -279,13 +279,6 @@ export async function resumeArticleJob(id: number) {
   return apiCommand('/api/article-jobs/' + targetId(id) + '/resume')
 }
 
-/** 读取保留期影响和告警，不触发任何治理写操作。
- * @returns 监控与保留期快照。
- */
-export function getOperations() {
-  return apiRequest<Operations>('/api/operations')
-}
-
 /**
  * 登记重放请求，不等待独立工作进程执行。
  * @param range 经用户确认的详情编号闭区间。

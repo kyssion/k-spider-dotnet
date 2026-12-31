@@ -75,7 +75,7 @@
 | 已完成 M28.6 · P2 | 建单、手动重试和对账重派曾分别发包并回写 | [DispatchDelivery.cs](../../src/k-spider-admin/Tasks/DispatchDelivery.cs) 统一发送和按原令牌回写。各入口保留选点、互斥与结果解释，差异见 [admin.md](../10-architecture/admin.md)「调度」 | 对照下行失败、节点抢先接手、回写失联、放弃与新代先提交。逐入口检查发送次数、状态、令牌和通知，锁顺序不变 |
 | 已完成 M28.7 · P2 | 适配器声明和解析器实现双向引用，新增来源需穿过扫描与绑定两层判断 | 将声明收集与角色校验移至 [AdapterDeclarations.cs](../../src/k-spider-crawler/Adapter/AdapterDeclarations.cs)，全部绑定成功后再发布不可变目录。适配器与解析器共用编码，详情地址和正文验证使用同一绑定，见 [crawler.md](../10-architecture/crawler.md)「代码注册与同步」 | 乱序、重码、缺实现、角色反填与保留编码冒用都按原规则处理。[AdapterBindingTests.cs](../../tests/k-spider-crawler-tests/AdapterBindingTests.cs) 逐项对照目录顺序、元数据和节点能力，失败不发布半份目录 |
 | 已完成 M28.8 · P2 | 加工队列的快速预筛、完整判定和监控统计可能随解析器升级分歧 | [ArticleInputs.cs](../../src/ArticleInputs.cs) 统一结果是否过期及失败是否到期的判断。加工预筛、完整选取和巡检仍各用原查询，对照见 [testing.md](../30-guides/testing.md)「process PostgreSQL Live」 | 覆盖同主机多格式、换版、到期、隔离与全部受锁。核对候选编号、三类待办、空队列标记、心跳及执行计划，保持重放不跳锁 |
-| 待办 M28.9 · P2 | [TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 同时组织筛选、列、选中项和重试反馈，全包 JS 余量较小 | 页面保留范围与导航，按行为拆出任务列和操作展示。先量重复代码，避免额外引入依赖或调整预算 | 对照十条路由和全包原始、gzip 字节，目标不增加全包 gzip。窄屏、键盘、冲突重读、回退与重新派发反馈均保持可用 |
+| 已完成 M28.9 · P2 | [TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 原来同时组织筛选、列、选中项和重试反馈，全包 JS 余量较小 | 页面保留查询范围、选中项与导航。任务列、操作展示和主机核对分开，复用状态与时间列。测量见 [web.md](../10-architecture/web.md)「全包体积优化」 | 对照十条路由和全包原始、gzip 字节，目标不增加全包 gzip。窄屏、键盘、冲突重读、回退与重新派发反馈均保持可用 |
 | 待办 M28.10 · P3 | [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 的 545 行混合策略、分页、探测与测试替身 | 按行为分文件，保留完整测试名称、分类、夹具寿命与独立可运行性。复查 [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 是否有相同问题，再决定是否拆分 | 对照前后测试发现清单、数据行和断言，分组、整组均可运行。保持门禁收集范围与 v1 逐例对照 |
 
 ### M28 回归与回退

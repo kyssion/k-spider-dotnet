@@ -4,23 +4,16 @@ import { Input } from '../components/ui/Input'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
 import { Button, RefreshButton } from '../components/ui/Button'
-import {
-  DataTable,
-  TableTime,
-  TableToolbar,
-  type DataTableColumn,
-} from '../components/data/DataTable'
+import { TableToolbar } from '../components/data/DataTable'
 import { Pagination } from '../components/data/Pagination'
-import { StatusBadge } from '../components/data/StatusBadge'
 import { ErrorState } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { useTasks } from '../features/tasks/queries'
-import { canRetry, failureInfo, TERMINAL } from '../features/tasks/taskActions'
 import { TaskDrawer } from '../features/tasks/TaskDrawer'
-import { truncate } from '../lib/format'
+import { TaskTable } from '../features/tasks/TaskTable'
+import { TaskDispatchNotice } from '../features/tasks/TaskControls'
 import { getTaskStatus, TASK_STATUSES } from '../lib/status'
 import { listParams, patchParams, positiveInt, UUID } from '../lib/listParams'
-import type { TaskView } from '../api/types'
 
 /** 服务端分页固定页大小。 */
 const PAGE_SIZE = 20
@@ -64,91 +57,6 @@ export function TasksPage() {
   const updateParam = (key: string, value: string | null) =>
     setSearchParams(listParams(searchParams, key, value))
 
-  /** 任务列；详情/额外字段保持截断，完整内容在对话框中查看。 */
-  const columns: Array<DataTableColumn<TaskView>> = [
-    {
-      key: 'id',
-      header: '任务',
-      slot: 'title',
-      render: (task) => (
-        <>
-          <span className="table-name font-mono">#{task.id}</span>
-          <span className="table-meta">{task.taskType}</span>
-        </>
-      ),
-    },
-    {
-      key: 'node',
-      header: '节点',
-      render: (task) => (
-        <span className="font-mono text-xs" title={task.nodeId}>
-          {task.nodeId.slice(0, 8)}
-        </span>
-      ),
-    },
-    {
-      key: 'status',
-      header: '状态',
-      slot: 'status',
-      render: (task) => <StatusBadge kind="task" status={task.status} />,
-    },
-    {
-      key: 'detail',
-      header: '任务包',
-      render: (task) => (
-        <span
-          className="block truncate font-mono text-xs text-muted-foreground sm:max-w-[22vw]"
-          title={task.taskDetailJson}
-        >
-          {truncate(task.taskDetailJson, 90)}
-        </span>
-      ),
-    },
-    {
-      key: 'failure',
-      header: '自动重试',
-      render: (task) => failureInfo(task.extraJson).count,
-    },
-    {
-      key: 'updated',
-      header: '更新时间',
-      slot: 'time',
-      render: (task) => <TableTime value={task.updateTime} />,
-    },
-    {
-      key: 'actions',
-      header: '操作',
-      slot: 'actions',
-      render: (task) => (
-        <div className="flex justify-end gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-primary"
-            onClick={() => openTask(task.id)}
-          >
-            详情
-          </Button>
-          {canRetry(task) && (
-            <Button variant="outline" size="sm" onClick={() => openTask(task.id, true)}>
-              重新执行
-            </Button>
-          )}
-          {TERMINAL.has(task.status) ? null : (
-            <Button
-              variant="outline"
-              size="sm"
-              className="text-destructive hover:border-destructive hover:text-destructive"
-              onClick={() => openTask(task.id)}
-            >
-              取消
-            </Button>
-          )}
-        </div>
-      ),
-    },
-  ]
-
   return (
     <div className="space-y-4 xl:space-y-5">
       <PageHeader
@@ -159,19 +67,7 @@ export function TasksPage() {
         }
       />
 
-      {dispatchedId !== null && (
-        <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
-          <span>任务 #{dispatchedId} 已重新派发，执行结果请查看任务状态。</span>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-primary"
-            onClick={() => openTask(dispatchedId)}
-          >
-            查看任务
-          </Button>
-        </div>
-      )}
+      {dispatchedId !== null && <TaskDispatchNotice id={dispatchedId} onOpen={openTask} />}
 
       <Card className="overflow-hidden">
         <TableToolbar
@@ -216,17 +112,10 @@ export function TasksPage() {
           <ErrorState message={tasks.error.message} onRetry={() => void tasks.refetch()} />
         ) : (
           <>
-            <DataTable
-              columns={columns}
+            <TaskTable
               rows={tasks.data?.items ?? []}
-              rowKey={(task) => task.id}
-              emptyTitle={status || nodeId ? '没有符合条件的任务' : '暂无任务'}
-              emptyDescription={
-                status || nodeId
-                  ? '请核对节点编号或切换状态'
-                  : '渠道开始调度后，任务记录会显示在这里'
-              }
-              ariaLabel="任务列表"
+              filtered={!!(status || nodeId)}
+              onOpen={openTask}
             />
             <Pagination
               page={tasks.data?.page ?? page}

@@ -92,6 +92,7 @@ app → pages → features → components
 - 用户系统暂缓期间全部页面匿名可访问（ADR 0014）；登录/账号路由已移除，未来回归时按 auth.md 重建。
 - 总览用 CSS 绘制环图，原始数据、文章和运行保障路由共用延迟加载块，包含原文阅读器、加工查询及这些页面专用的 API，分块规则见 [vite.config.ts](../../web/vite.config.ts)。
 - 失败任务可从列表或抽屉确认重新执行。交互见 [0009-task-retry.md](../40-specs/0009-task-retry.md)。
+- [TaskTable.tsx](../../web/src/features/tasks/TaskTable.tsx) 定义任务列和空态，[TaskControls.tsx](../../web/src/features/tasks/TaskControls.tsx) 展示行操作与派发回执。重派后即使原任务移出列表，回执仍按原编号打开详情。
 - `?task=` 在侧滑抽屉中展示任务，优先复用当前页记录；未命中时按 ID 请求 `GET /api/tasks/{id}`，不改变原列表的筛选和页码。
 
 重放确认后按详情区间在当前标签页会话中保留未确认的请求编号。刷新或离开后再次确认同一区间沿用原编号，收到回执后主动提交生成新编号。存储不可用时提示用户，仅保证当前面板的重试。服务端去重范围见 [admin.md](admin.md)「文章与运行保障」。
@@ -219,7 +220,7 @@ app → pages → features → components
 
 [NodesPage.tsx](../../web/src/pages/NodesPage.tsx) 独立读取节点镜像和上报目录，只有后者用于能力排查。每十五秒刷新连接负载和最近联系时间，达到或超过配置上限时标记提示。旧服务缺少负载时只显示能力。[CrawlFields.tsx](../../web/src/features/channels/CrawlFields.tsx) 逐节点列出版本、适配器和域名缺口。能力匹配不表示节点有空位。任务页传递完整 UUID 到既有 `nodeId` 筛选，可叠加状态和页码。编号无效时不查询列表，切换条件不沿用旧行。
 
-[TaskHostReview.tsx](../../web/src/features/tasks/TaskHostReview.tsx) 在操作员主动核对时读取运行保障快照，依据 v1 任务包的列表入口显示该主机最近一次查询的等待信息。仅统计局旧快照省略规则时使用 v1 固定主机，不读取新建渠道预设。无法核对地址时省略入口，未报告等待也不能据此断言重派会成功。判据见 [distributed.md](distributed.md)「采集故障与主机冷却」。
+[TaskHostReview.tsx](../../web/src/features/tasks/TaskHostReview.tsx) 与运行保障通过 [monitoring.ts](../../web/src/api/endpoints/monitoring.ts) 共用只读快照请求。任务页仅在操作员主动核对时发起请求，依据 v1 任务包的列表入口显示该主机最近一次查询的等待信息。仅统计局旧快照省略规则时使用 v1 固定主机，不读取新建渠道预设。无法核对地址时省略入口，未报告等待也不能据此断言重派会成功。判据见 [distributed.md](distributed.md)「采集故障与主机冷却」。
 
 ### 试采与持续运行
 
@@ -259,6 +260,15 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-31 M28.9 以 `22fb2fc` 为基线。原入口中四处状态列和四处更新时间列共用布局及渲染规则，提取到 [recordColumns.tsx](../../web/src/components/data/recordColumns.tsx)。只做列复用和组件拆分时，全包 JS 原始大小降至 444609 字节，gzip 却增至 140049 字节。改为单独引入主机核对所需的快照请求后，执行 `pnpm --dir web run build` 和 `pnpm --dir web run check:bundle --routes`。按实际加载的文件合计字节，未改压缩配置和预算。
+
+| 冷启动路径与统计范围 | 原 JS 字节 | 现 JS 字节 | 原 JS gzip 字节 | 现 JS gzip 字节 |
+| --- | ---: | ---: | ---: | ---: |
+| `/`、`/adapters`、`/channels`、`/channels/1`、`/tasks`、`/nodes` 各自 | 395470 | 395184 | 123983 | 124005 |
+| `/raw-data`、`/raw-data/sources/1`、`/articles`、`/operations` 各自及全包 | 444798 | 444162 | 139948 | 139895 |
+
+各路由和全包 CSS 均保持原始 35384 字节、gzip 7809 字节。入口 JS gzip 增加 22 字节，任务抽屉主动核对主机时省去原先 15965 字节的延迟脚本。全包 JS gzip 余量为 105 字节。
 
 2026-12-31 M28.3–4 在 `aad33c5` 上增加筛选和阅读保护后，JS gzip 达到 140156 字节。统一读取列表参数、提交导航及清除过期选择后，执行 `pnpm --dir web run build` 和 `pnpm --dir web run check:bundle --routes`。六条入口路由加载 123983 字节，另外四条多加载 15965 字节。全包 JS 原始大小 444798 字节，gzip 139948 字节，原预算余量 52 字节。十条路由 CSS gzip 均为 7809 字节。
 
