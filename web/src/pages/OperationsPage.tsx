@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -14,6 +13,7 @@ import { ResumeDialog } from '../features/operations/ResumeDialog'
 import { TrendPanel } from '../features/operations/TrendPanel'
 import { jobParams, operationAlerts } from '../features/operations/diagnostics'
 import { useOperations, type ResumeTarget } from '../features/operations/queries'
+import { useRecoveryTarget } from '../features/operations/useDiagnosticNavigation'
 import { queryKeys } from '../lib/query-keys'
 
 /** 监控与作业独立刷新，单侧异常仍可使用另一侧排查。 */
@@ -23,7 +23,7 @@ export default function OperationsPage() {
   const initial = params.get('detail') ?? ''
   const showJob = (id: number) => setParams(jobParams(params, { id: String(id) }))
   // 选中时冻结恢复编号，自动刷新不得把确认操作转移到新许可。
-  const [selected, setSelected] = useState<ResumeTarget>()
+  const [selected, setSelected] = useRecoveryTarget<ResumeTarget>()
   const data = query.data
   const alerts = operationAlerts(data)
   const alerted = new Set(alerts.flatMap(({ id }) => (id ? [id] : [])))
@@ -69,7 +69,7 @@ export default function OperationsPage() {
       <JobPanel onResume={setSelected} />
       {!!data?.detailFaults && <FaultPanel kind="detail" />}
       {!!data?.incrementalFaults && <FaultPanel kind="article" />}
-      {selected && <ResumeDialog target={selected} onClose={() => setSelected(undefined)} />}
+      {selected && <ResumeDialog target={selected} onClose={() => setSelected()} />}
       {data && !query.isError && <ChannelDiagnostics channels={data.channels} alerted={alerted} />}
     </div>
   )

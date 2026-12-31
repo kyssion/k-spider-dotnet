@@ -57,18 +57,18 @@ internal sealed record ArticleReplay(long Id, long StartId, long EndId, long Las
     /// <summary>仅撤销本批文章写入，保留作业锁，在同一事务登记故障与退避位置。</summary>
     internal async Task RecordFailureAsync(DataConnection db, ArticleQueue.Input? writing, Exception error, CancellationToken ct)
     {
-        await db.RestoreSavepointAsync("ROLLBACK TO SAVEPOINT replay_batch", error, ct);
-        await db.ExecuteAsync("""
-            UPDATE sys_article_job SET storage_failures=storage_failures+1, update_time=clock_timestamp(),
-                storage_detail_id=@detail::bigint,storage_input_time=@input::timestamptz,
-                last_error=@error, status=CASE WHEN storage_failures>=4 THEN 'paused' ELSE 'queued' END,
-                next_attempt_at=CASE WHEN storage_failures<4
-                    THEN clock_timestamp()+interval '5 seconds'*power(2,storage_failures) END
-            WHERE id=@id
-            """, ct, new DataParameter("id", Id),
-            new DataParameter("detail", writing?.Id),
-            new DataParameter("input", writing?.UpdatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
-            new DataParameter("error", error is Npgsql.PostgresException pg
-                ? $"重放存储失败（{pg.SqlState}）" : "重放存储失败"));
+        await db.RestoreAndRecordAsync("ROLLBACK TO SAVEPOINT replay_batch", error, () =>
+            db.ExecuteAsync("""
+                UPDATE sys_article_job SET storage_failures=storage_failures+1, update_time=clock_timestamp(),
+                    storage_detail_id=@detail::bigint,storage_input_time=@input::timestamptz,
+                    last_error=@error, status=CASE WHEN storage_failures>=4 THEN 'paused' ELSE 'queued' END,
+                    next_attempt_at=CASE WHEN storage_failures<4
+                        THEN clock_timestamp()+interval '5 seconds'*power(2,storage_failures) END
+                WHERE id=@id
+                """, ct, new DataParameter("id", Id),
+                new DataParameter("detail", writing?.Id),
+                new DataParameter("input", writing?.UpdatedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture)),
+                new DataParameter("error", error is Npgsql.PostgresException pg
+                    ? $"重放存储失败（{pg.SqlState}）" : "重放存储失败")), ct);
     }
 }

@@ -1,7 +1,7 @@
 # 0015. 故障恢复与结果核对
 
 > 状态：已实现
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 > 关联 ADR：[0027-recovery-and-observability.md](../20-adr/0027-recovery-and-observability.md)
 
 ## 目标
@@ -33,6 +33,8 @@
 整库断连和主动取消不能当作文章提取失败。旧接口继续可用，非法筛选与重复恢复须明确拒绝。
 
 ## 验收结论
+
+[recovery-conflicts.spec.ts](../../web/tests/recovery-conflicts.spec.ts) 核对作业恢复冲突、记录消失、回执中断、历史导航及增量隔离重读失败。[RecoveryFailureLiveTests.cs](../../tests/k-spider-process-tests/RecoveryFailureLiveTests.cs) 用不同的数据库错误区分文章拒写与恢复登记失败，核对重试前后的计数和游标。事务边界见 [system-overview.md](../10-architecture/system-overview.md)「事务故障」。
 
 2026-12-24 在本机回环与独立 PostgreSQL 16.11 验收。调度与加工回归对应 [issue-tracker.md](../00-overview/issue-tracker.md)「已处理」13–15。两渠道触发器都拒绝写入时各进入建单四次，没有向外站派发。默认探测参数、扫描节拍一秒、同一在线节点明确否认的 101 条任务分两页终结。本机首批约 21 秒，第二批累计约 41 秒，不作为跨机时延承诺。
 

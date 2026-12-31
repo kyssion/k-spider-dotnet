@@ -5,11 +5,62 @@ using KSpider.Crawler.Engine;
 using KSpider.Crawler.Kernel;
 using KSpider.Crawler.Repository;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Npgsql;
 
 namespace KSpider.Crawler.Tests;
 
 public sealed partial class RoundLiveTests
 {
+    /// <summary>详情拒写后归还资源或登记隔离再次失败。内容重试数和队列位置必须一起回滚。</summary>
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task DetailRejectionSurvivesFailedRecovery(bool requeue)
+    {
+        var task = await DispatchAsync("skip");
+        Assert.IsTrue(await _store.ClaimAsync(task, _ct));
+        var round = await _store.LoadAsync(task, _ct);
+        var row = First();
+        await _store.SaveListAsync(round, "stats.zxfb", [row], _ct);
+        var source = await _store.TakeAsync(round, _ct);
+        Assert.IsNotNull(source);
+        await ExecuteAsync("""
+            UPDATE data_source SET extra='{"fail_count":2}';
+            ALTER TABLE data_detail ADD CONSTRAINT reject_detail CHECK (source_id<>1);
+            CREATE FUNCTION reject_isolation() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN RAISE SQLSTATE '22012' USING MESSAGE='隔离登记内容不可输出'; END $$
+            """);
+        await ExecuteAsync(requeue
+            ? "CREATE TRIGGER reject_isolation BEFORE UPDATE ON data_source FOR EACH ROW EXECUTE FUNCTION reject_isolation()"
+            : "CREATE TRIGGER reject_isolation BEFORE INSERT ON sys_detail_fault FOR EACH ROW EXECUTE FUNCTION reject_isolation()");
+
+        var error = await Assert.ThrowsExactlyAsync<KDbException>(() =>
+            _store.SaveDetailAsync(task, source, row.Address, ReleaseTests.Fixture("detail"), _ct));
+        Assert.IsTrue(error.RolledBack);
+        Assert.AreEqual("23514", (error.GetBaseException() as PostgresException)?.SqlState);
+        var failure = Assert.IsInstanceOfType<FailureRecordingException>(error.InnerException);
+        var recording = Assert.IsInstanceOfType<PostgresException>(failure.RecordingError);
+        Assert.AreEqual("22012", recording.SqlState);
+        Assert.DoesNotContain(recording.MessageText, error.ToString());
+        Assert.DoesNotContain(error.GetBaseException().Message, error.ToString());
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT exec_status='running' AND extra->>'fail_count'='2' FROM data_source"));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM data_detail"));
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM sys_detail_fault"));
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT NOT (extra ? 'added' OR extra ? 'updated') FROM sys_task"));
+
+        await ExecuteAsync(requeue ? "DROP TRIGGER reject_isolation ON data_source" : "DROP TRIGGER reject_isolation ON sys_detail_fault");
+        // 已失去资源时只存在一个拒写错误，不能把它自身当成登记失败。
+        await ExecuteAsync("UPDATE data_source SET exec_status='pending'");
+        var missed = await Assert.ThrowsExactlyAsync<KDbException>(() =>
+            _store.SaveDetailAsync(task, source, row.Address, ReleaseTests.Fixture("detail"), _ct));
+        Assert.AreEqual("23514", Assert.IsInstanceOfType<PostgresException>(missed.InnerException).SqlState);
+        Assert.AreEqual(0L, await ScalarAsync<long>("SELECT count(*) FROM sys_detail_fault"));
+
+        await ExecuteAsync("UPDATE data_source SET exec_status='running'");
+        Assert.IsFalse(await _store.SaveDetailAsync(task, source, row.Address, ReleaseTests.Fixture("detail"), _ct));
+        Assert.IsTrue(await ScalarAsync<bool>("SELECT attempts=1 AND last_error LIKE '%23514%' FROM sys_detail_fault"));
+    }
+
     /// <summary>在同一条详情插入语句分别模拟数据异常、显式拒写与序列化失败，只有前两者允许局部回滚。</summary>
     [TestMethod]
     [DataRow("22001", true)]

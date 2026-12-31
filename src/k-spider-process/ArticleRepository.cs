@@ -145,7 +145,8 @@ internal sealed class ArticleRepository(string connection)
             }
             return (progress.Succeeded, progress.Failed, progress.LastId, progress.Scanned);
         }
-        catch (Exception ex) when (ex is RollbackFailureException or Npgsql.NpgsqlException or LinqToDBException or TimeoutException)
+        catch (Exception ex) when (ex is RollbackFailureException or FailureRecordingException
+            or Npgsql.NpgsqlException or LinqToDBException or TimeoutException)
         {
             throw new KDbException(ex);
         }
@@ -229,12 +230,14 @@ internal sealed class ArticleRepository(string connection)
                 (ex.SqlState[..2] is "22" or "23" || ex.SqlState == "P0001"))
             {
                 // 只识别结果写入明确返回的数据与约束拒绝。连接、超时、隔离表异常仍回滚整批。
-                await db.RestoreSavepointAsync("ROLLBACK TO SAVEPOINT article_write", ex, ct);
-                await db.ExecuteAsync(Isolate, ct, id, new DataParameter("code", parser.Code),
-                    new DataParameter("version", parser.Version), new DataParameter("error", $"增量存储失败（{ex.SqlState}）"));
+                await db.RestoreAndRecordAsync("ROLLBACK TO SAVEPOINT article_write", ex, async () =>
+                {
+                    await db.ExecuteAsync(Isolate, ct, id, new DataParameter("code", parser.Code),
+                        new DataParameter("version", parser.Version), new DataParameter("error", $"增量存储失败（{ex.SqlState}）"));
+                    await db.ExecuteAsync("RELEASE SAVEPOINT article_write", ct);
+                }, ct);
                 progress.FirstRejection ??= ex;
                 progress.Rejected++;
-                await db.ExecuteAsync("RELEASE SAVEPOINT article_write", ct);
                 progress.Writing = null;
                 continue;
             }

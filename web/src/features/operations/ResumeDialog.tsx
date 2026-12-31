@@ -2,7 +2,7 @@ import { Button } from '../../components/ui/Button'
 import { Dialog } from '../../components/ui/Dialog'
 import { useResumeOperation, type ResumeTarget } from './queries'
 
-/** 每次打开单独创建写请求状态。主机恢复结果未知时，必须关闭并核对新的等待信息。 */
+/** 恢复结果未知时关闭后重新核对。作业即使编号不变，也可能已在另一个游标暂停。 */
 export function ResumeDialog({ target, onClose }: { target: ResumeTarget; onClose: () => void }) {
   const review = 'host' in target
   const resume = useResumeOperation()
@@ -14,7 +14,7 @@ export function ResumeDialog({ target, onClose }: { target: ResumeTarget; onClos
       onClose={onClose}
       footer={
         <Button
-          disabled={review && resume.isError}
+          disabled={resume.isError}
           loading={resume.isPending}
           onClick={() => resume.mutate(target, { onSuccess: onClose })}
         >
@@ -32,7 +32,7 @@ export function ResumeDialog({ target, onClose }: { target: ResumeTarget; onClos
           {Math.max(target.fromId ?? 1, target.lastId + 1)} 继续。
         </p>
       )}
-      {resume.error && <p role="alert">{resume.error.message}</p>}
+      {resume.error && <p role="alert">{resume.error.message}。请关闭后重新核对。</p>}
     </Dialog>
   )
 }

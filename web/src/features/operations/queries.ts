@@ -84,19 +84,14 @@ export function useArticleJobs(filters: JobFilters) {
   })
 }
 
-/** 禁止自动重发写请求，提交成功后只刷新作业与监控。 */
-function useJobMutation<T, R>(mutationFn: (input: T) => Promise<R>) {
+/** 新建范围重放仅在成功后刷新，回执丢失时保留原幂等键供人工重试。 */
+export function useReplay() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn,
+    mutationFn: replayArticles,
     retry: false,
     onSuccess: () => invalidateQueries(client, queryKeys.articles.jobs, queryKeys.operations),
   })
-}
-
-/** 新建范围重放，保留返回的作业编号。 */
-export function useReplay() {
-  return useJobMutation(replayArticles)
 }
 
 /** 主机必须使用本次核对编号，不可与重放作业编号互换。 */
@@ -135,5 +130,11 @@ export function useFaults(kind: 'article' | 'detail', after: number) {
  * @returns 不自动重发的恢复操作。
  */
 export function useResumeFault(kind: 'article' | 'detail') {
-  return useJobMutation(kind === 'detail' ? resumeDetailFault : resumeArticleFault)
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: kind === 'detail' ? resumeDetailFault : resumeArticleFault,
+    retry: false,
+    // 等待活动列表重读，历史游标缓存一同失效，切走页面也不能漏掉这次核对。
+    onSettled: () => invalidateQueries(client, queryKeys.articles.jobs, queryKeys.operations),
+  })
 }

@@ -13,6 +13,17 @@ internal sealed class RollbackFailureException(Exception original, Exception rol
         $"{Message}（原始异常 {GetBaseException().GetType().Name}，回滚异常 {RollbackError.GetType().Name}）";
 }
 
+/// <summary>保存点已恢复，但登记隔离或退避再次失败。由外层决定整笔回滚是否成功。</summary>
+internal sealed class FailureRecordingException(Exception original, Exception recording)
+    : Exception("故障登记失败", original)
+{
+    internal Exception RecordingError { get; } = recording;
+
+    /// <summary>两次拒写都可能夹带原文或连接参数，普通日志只保留异常类型。</summary>
+    public override string ToString() =>
+        $"{Message}（原始异常 {GetBaseException().GetType().Name}，登记异常 {RecordingError.GetType().Name}）";
+}
+
 /// <summary>三个服务共用回滚的失败边界。提交异常不进入这里，回滚成功后的业务分类仍由各仓储决定。</summary>
 internal static class TransactionRecovery
 {
@@ -20,9 +31,22 @@ internal static class TransactionRecovery
     internal static Task RollbackAfterFailureAsync(this DataConnectionTransaction transaction, Exception original) =>
         AttemptAsync(original, () => transaction.RollbackAsync(CancellationToken.None));
 
-    /// <summary>保存点回滚后还要在事务内写退避或隔离记录，沿用调用方取消令牌。</summary>
-    internal static Task RestoreSavepointAsync(this DataConnection db, string sql, Exception original, CancellationToken ct) =>
-        AttemptAsync(original, () => db.ExecuteAsync(sql, ct));
+    /// <summary>保存点恢复确认后才能登记退避或隔离。两步失败的含义不同，均交给仓储回滚整笔事务。</summary>
+    internal static async Task RestoreAndRecordAsync(this DataConnection db, string rollbackSql, Exception original,
+        Func<Task> record, CancellationToken ct)
+    {
+        await AttemptAsync(original, () => db.ExecuteAsync(rollbackSql, ct));
+        try
+        {
+            await record();
+        }
+        // 资源未命中时原样重抛的首因、取消和程序错误都不属于第二次存储失败。
+        catch (Exception error) when (!ReferenceEquals(original, error) &&
+            error is Npgsql.NpgsqlException or LinqToDB.LinqToDBException or TimeoutException)
+        {
+            throw new FailureRecordingException(original, error);
+        }
+    }
 
     private static async Task AttemptAsync(Exception original, Func<Task> rollback)
     {

@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using KSpider.Crawler.Channel;
 using LinqToDB.Data;
 using Npgsql;
@@ -43,15 +44,18 @@ internal sealed partial class RoundRepository
             catch (PostgresException ex) when (!ct.IsCancellationRequested && IsRowRejection(ex.SqlState))
             {
                 // 仅撤回详情插入。任务锁仍在，隔离失败、资源不匹配均交给外层回滚。
-                await db.ExecuteAsync("ROLLBACK TO SAVEPOINT detail_write", ct);
-                if (await db.ExecuteAsync("""
-                    UPDATE data_source SET exec_status='pending',retry_queued_at=clock_timestamp(),update_time=now()
-                    WHERE id=@source AND channel_id=@channel AND exec_status='running'
-                    """, ct, new DataParameter("source", source.Id), new DataParameter("channel", source.ChannelId)) != 1)
+                await db.RestoreAndRecordAsync("ROLLBACK TO SAVEPOINT detail_write", ex, async () =>
                 {
-                    throw;
-                }
-                await IsolateAsync(db, source.Id, ex.SqlState, ct);
+                    if (await db.ExecuteAsync("""
+                        UPDATE data_source SET exec_status='pending',retry_queued_at=clock_timestamp(),update_time=now()
+                        WHERE id=@source AND channel_id=@channel AND exec_status='running'
+                        """, ct, new DataParameter("source", source.Id), new DataParameter("channel", source.ChannelId)) != 1)
+                    {
+                        // 未能归还原资源时没有可登记的隔离，保留原始拒写与调用栈。
+                        ExceptionDispatchInfo.Throw(ex);
+                    }
+                    await IsolateAsync(db, source.Id, ex.SqlState, ct);
+                }, ct);
                 return false;
             }
 

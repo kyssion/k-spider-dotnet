@@ -139,7 +139,7 @@ app → pages → features → components
 
 **交互与可访问性**：
 
-- 所有可操作元素可键盘到达，焦点环使用 `--ring`；弹窗和抽屉支持 `Esc` 关闭与焦点回收。确认写入期间锁定关闭和重复提交，失败后在原处重试。
+- 所有可操作元素可键盘到达，焦点环使用 `--ring`；弹窗和抽屉支持 `Esc` 关闭与焦点回收。确认写入期间锁定关闭和重复提交。读取失败允许原处重试，写入失败按「数据请求与缓存」核对目标。
 - 图标按钮必须有 `aria-label`；表格有 caption/aria 描述；表单错误与字段关联。
 - 动效 150–200ms，尊重 `prefers-reduced-motion`；不使用无意义动画。
 - 颜色对比度满足 WCAG AA；暗色主题单独检查。
@@ -161,6 +161,7 @@ app → pages → features → components
 - [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 维护 URL、筛选、分页与配置窗口。[CategoryPanel.tsx](../../web/src/features/channels/CategoryPanel.tsx) 负责分类树和窄屏收起后的键盘焦点。[queries.ts](../../web/src/features/channels/queries.ts) 仅在分类、状态和页大小不变时保留旧页。[ChannelTable.tsx](../../web/src/features/channels/ChannelTable.tsx) 在占位期间禁用行写操作，切换查询范围时清除暂停确认和恢复错误。配置窗口同样绑定打开时的范围，独立于列表加载状态，冲突后重读失败仍保留草稿。
 - [ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 按渠道主键隔离暂停、恢复和建单状态。[TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 的行选择只在打开时的查询范围内有效。地址变化时清除行选择，按新地址的任务参数定位。抽屉切换范围或编号就重新建立确认状态，同范围、同编号的数据更新沿用原操作意图。
 - 写操作等待相关查询刷新，不做乐观更新。[PauseChannelDialog.tsx](../../web/src/features/channels/PauseChannelDialog.tsx) 和 [taskActions.ts](../../web/src/features/tasks/taskActions.ts) 遇到 `409` 保留冲突提示并撤下原确认。重读成功后按最新状态重新发起操作。恢复渠道同样在冲突后重读。读取失败时不沿用旧数据写入，重试只发查询。
+- 运行保障页的 [ResumeDialog.tsx](../../web/src/features/operations/ResumeDialog.tsx) 与 [FaultPanel.tsx](../../web/src/features/operations/FaultPanel.tsx) 通过 [useDiagnosticNavigation.ts](../../web/src/features/operations/useDiagnosticNavigation.ts) 把恢复目标限定在打开时的历史位置。作业、主机或隔离恢复失败后禁用原确认，[queries.ts](../../web/src/features/operations/queries.ts) 等待活动查询刷新，关闭窗口后按最新列表重新核对。重放作业编号不变也要复核续读位置。新建重放仍使用独立的请求编号。
 - [query-client.ts](../../web/src/app/query-client.ts) 默认对网络异常和 5xx 最多重试两次。状态小于 500 的 `ApiError` 和写请求默认不重试，具体查询可单独关闭重试。
 - 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
 - [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 的渠道筛选只经过查询字符串，保留原文供服务端按长整数解析。先转成 JS 数字可能查询另一个渠道，静默丢弃非法条件又会扩大查询范围。
@@ -224,7 +225,7 @@ app → pages → features → components
 
 运行保障并列展示最新任务与历史产出，单列主机冷却与待核对许可。操作员核对主机及等待要求后才能二次确认，冲突时刷新。渠道详情待办按原因展示，异常计数与异常时间分别给出条数和样例资源编号，旧响应缺少字段时省略对应提示。另展示最久未推进的可执行重放、等待起点与游标，旧响应缺项时不推算进度。
 
-运行保障按 [admin.md](admin.md)「持续运行接口」展示任务产出、追新已提交页、中断位置与停止原因，兼容旧版缺失原因的报告，区分详情存储拒写与文章增量拒写。恢复时核对渠道、资源与操作编号并二次确认，冲突后重新读取当前隔离记录。
+运行保障按 [admin.md](admin.md)「持续运行接口」展示任务产出、追新已提交页、中断位置与停止原因，兼容旧版缺失原因的报告，区分详情存储拒写与文章增量拒写。恢复时核对渠道、资源与操作编号并二次确认，确认失效条件见本文「数据请求与缓存」。
 
 ### 阅读和快讯入口
 
@@ -254,6 +255,8 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-31 M28.1 沿用下述构建和十条路由的测量方法。相对 `d811177`，入口 JS gzip 保持 123954 字节，数据块增至 15792 字节。全包 JS 原始大小为 444478 字节，gzip 为 139746 字节，预算余量为 254 字节。各路由 CSS gzip 均为 7809 字节。
 
 2026-12-31 M27.9 在 `10a54bf` 和拆分后分别执行 `pnpm --dir web run build` 与 `pnpm --dir web run check:bundle --routes`。提取节点和诊断列后，[listParams.ts](../../web/src/lib/listParams.ts) 集中处理局部筛选和空值清除。六条入口路由 JS gzip 从 123872 增至 123954 字节，另四条还加载数据块，该块从 15826 降至 15724 字节。全包 JS 原始大小从 444728 降至 444211 字节，gzip 从 139698 降至 139678 字节，原预算余量 322 字节。十条路由 CSS gzip 均为 7809 字节。
 

@@ -8,6 +8,7 @@ import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
 import { Dialog } from '../../components/ui/Dialog'
 import { useFaults, useResumeFault } from './queries'
+import { useRecoveryTarget } from './useDiagnosticNavigation'
 
 /** 将存储拒写和内容解析失败分开处理，暂停操作始终指向打开对话框时的版本。
  * @param props 指定隔离阶段，列表、游标和恢复请求独立维护。
@@ -18,7 +19,7 @@ export function FaultPanel(props: { kind: 'article' | 'detail' }) {
   const label = props.kind === 'detail' ? '详情' : '增量'
   const [params] = useSearchParams()
   const [history, setHistory] = useState<number[]>([0])
-  const [selected, setSelected] = useState<ArticleFault | DetailFault>()
+  const [selected, setSelected] = useRecoveryTarget<ArticleFault | DetailFault>()
   const query = useFaults(props.kind, history.at(-1) ?? 0)
   const resume = useResumeFault(props.kind)
   const rows = query.data ?? []
@@ -74,6 +75,7 @@ export function FaultPanel(props: { kind: 'article' | 'detail' }) {
                   <Button
                     size="sm"
                     variant="outline"
+                    disabled={resume.isPending}
                     onClick={() => {
                       resume.reset()
                       setSelected(row)
@@ -104,16 +106,12 @@ export function FaultPanel(props: { kind: 'article' | 'detail' }) {
           open
           title={'恢复' + label + '写入'}
           busy={resume.isPending}
-          onClose={() => setSelected(undefined)}
+          onClose={() => setSelected()}
           footer={
             <Button
               loading={resume.isPending}
-              onClick={() =>
-                resume.mutate(selected.id, {
-                  onSuccess: () => setSelected(undefined),
-                  onError: () => void query.refetch(),
-                })
-              }
+              disabled={resume.isError}
+              onClick={() => resume.mutate(selected.id, { onSuccess: () => setSelected() })}
             >
               确认恢复{label}
             </Button>
@@ -125,7 +123,7 @@ export function FaultPanel(props: { kind: 'article' | 'detail' }) {
               ? '资源 #' + selected.sourceId + ' 将在后续采集轮次重新参与回填。'
               : '详情 #' + selected.detailId + ' 将重新进入增量选择，仍受同版本重放隔离约束。'}
           </p>
-          {resume.error && <p role="alert">{resume.error.message}</p>}
+          {resume.error && <p role="alert">{resume.error.message}。请关闭后重新核对。</p>}
         </Dialog>
       )}
     </Card>
