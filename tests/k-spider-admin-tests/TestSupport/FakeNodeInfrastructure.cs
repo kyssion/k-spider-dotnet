@@ -14,15 +14,23 @@ internal sealed class FakeNodeDispatcher : INodeDispatcher
 
     public bool DispatchResult { get; set; } = true;
 
+    /// <summary>下行已收到原包、调用方尚未回写时，可让另一连接先完成状态变化。</summary>
+    internal Func<Guid, DispatchRequest, CancellationToken, Task>? BeforeDispatchReturns { get; set; }
+
     public bool CancelResult { get; set; } = true;
 
-    public Task<bool> DispatchAsync(
+    /// <inheritdoc />
+    public async Task<bool> DispatchAsync(
         Guid nodeId,
         DispatchRequest request,
         CancellationToken cancellationToken)
     {
         Dispatches.Add(request);
-        return Task.FromResult(DispatchResult);
+        if (BeforeDispatchReturns is { } beforeReturn)
+        {
+            await beforeReturn(nodeId, request, cancellationToken);
+        }
+        return DispatchResult;
     }
 
     public Task<bool> CancelAsync(

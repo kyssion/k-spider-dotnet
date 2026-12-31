@@ -139,6 +139,32 @@ public sealed class SchedulerLoopTests
         Assert.HasCount(1, _dispatcher.Dispatches);
     }
 
+    /// <summary>定时下行中断时回执未知。宿主取消应向上传递，下一次扫描仍要尊重已经提交的在途任务。</summary>
+    [TestMethod]
+    public async Task ScheduledCancellationDuringDispatchKeepsOriginalAttempt()
+    {
+        using var loop = CreateLoop();
+        using var stop = new CancellationTokenSource();
+        _nodes.Add(Node(1));
+        _dispatcher.BeforeDispatchReturns = async (_, _, ct) =>
+        {
+            await stop.CancelAsync();
+            ct.ThrowIfCancellationRequested();
+        };
+        var error = await Assert.ThrowsAsync<OperationCanceledException>(() => loop.ScanAsync(stop.Token));
+        Assert.AreEqual(stop.Token, error.CancellationToken);
+
+        _dispatcher.BeforeDispatchReturns = null;
+        _tasks.DatabaseUtcNow = Start.AddMinutes(2);
+        await loop.ScanAsync(default);
+        var packet = _dispatcher.Dispatches.Single();
+        var stored = _tasks.Tasks.Single();
+        Assert.AreEqual("pushing", stored.Status);
+        Assert.AreEqual(packet.TaskId, stored.Id);
+        Assert.AreEqual(packet.DispatchToken.Value, TaskDetail.ReadDispatchIdentity(stored.ExtraJson)?.DispatchToken);
+        Assert.IsEmpty(_dispatcher.Cancels);
+    }
+
     /// <summary>未到期只约束定时扫描。手动成功也重置下一轮起点，仍在途时两个入口都不能再建单。</summary>
     [TestMethod]
     public async Task ManualRunBypassesIntervalButStillOwnsTheRound()

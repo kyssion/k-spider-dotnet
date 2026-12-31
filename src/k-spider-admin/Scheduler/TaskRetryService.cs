@@ -1,5 +1,4 @@
 using KSpider.Admin.Common.Json;
-using KSpider.Admin.Common.Logging;
 using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
@@ -65,6 +64,8 @@ public sealed class TaskRetryService(
     IHostApplicationLifetime lifetime,
     ILogger<TaskRetryService> logger)
 {
+    private readonly DispatchDelivery _delivery = new(dispatcher, tasks, logger);
+
     /// <summary>只允许重试失败的渠道列表轮。任务快照和执行节点均由服务端决定。</summary>
     public async Task<RetryOutcome> RetryAsync(long id, CancellationToken ct)
     {
@@ -126,29 +127,23 @@ public sealed class TaskRetryService(
         }
 
         var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token, detail.Execution);
-        return await SendAsync(target.NodeId, request, stopping);
+        var (sent, transition) = await _delivery.SendAsync(target.NodeId, request, "手动重试推送失败", stopping);
+        return InterpretDelivery(sent, transition, token);
     }
 
-    /// <summary>发送与回写共用已确认的派发代次，超时由下行通道控制。</summary>
-    private async Task<RetryOutcome> SendAsync(Guid nodeId, DispatchRequest request, CancellationToken stopping)
+    /// <summary>只有确认失败已写回才提示可以重试。下行成功后还需分辨同代接手和其他请求换代。</summary>
+    private static RetryOutcome InterpretDelivery(bool sent, TaskTransitionResult transition, DispatchToken token)
     {
-        var id = request.TaskId;
-        var token = request.DispatchToken;
-        if (!await dispatcher.DispatchAsync(nodeId, request, stopping))
+        if (!sent)
         {
-            const string reason = "手动重试推送失败";
-            AdminLog.DispatchFailed(logger, id, nodeId, reason);
-            var failure = await tasks.MarkPushFailedAsync(id, token, reason, stopping);
-            return failure.Applied ? RetryOutcome.DispatchFailed : RetryOutcome.Conflict;
+            return transition.Applied ? RetryOutcome.DispatchFailed : RetryOutcome.Conflict;
         }
 
-        var pushed = await tasks.MarkPushedAsync(id, token, stopping);
-        // 若节点先于推送回写进入运行状态，仅在仍是本次代次时承认本次派发。
-        if (pushed.Applied)
+        if (transition.Applied)
         {
             return RetryOutcome.Dispatched;
         }
-        var current = pushed.Task;
+        var current = transition.Task;
         return current is { Status: "pushed" or "running" or "success" or "run_failed" } &&
             AdminJson.Deserialize<TaskExtraView>(current.ExtraJson)?.DispatchToken == token.Value
             ? RetryOutcome.Dispatched : RetryOutcome.Conflict;

@@ -59,6 +59,7 @@ public sealed class SchedulerLoop(
     : PeriodicBackgroundService(TimeSpan.FromSeconds(options.Value.TickSeconds), logger)
 {
     private readonly RoundAdmission _admission = new(planner, nodeSelector);
+    private readonly DispatchDelivery _delivery = new(dispatcher, adminTasks, logger);
     private readonly SemaphoreSlim _initializationLock = new(1, 1);
     // 在同一把锁内判断到期、检查互斥并建单，手动和定时请求不会同时越过检查。
     private readonly SemaphoreSlim[] _channels = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
@@ -277,13 +278,8 @@ public sealed class SchedulerLoop(
         }
         var token = DispatchToken.From(extra.DispatchToken);
         var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, token, plan.Detail.Execution);
-        if (!await dispatcher.DispatchAsync(nodeId, request, ct))
-        {
-            AdminLog.DispatchFailed(logger, task.Id, nodeId, "gRPC 下行写入失败");
-            await adminTasks.MarkPushFailedAsync(task.Id, token, "gRPC 下行写入失败", ct);
-            return;
-        }
-        if (!(await adminTasks.MarkPushedAsync(task.Id, token, ct)).Applied)
+        var (sent, transition) = await _delivery.SendAsync(nodeId, request, "gRPC 下行写入失败", ct);
+        if (sent && !transition.Applied)
         {
             AdminLog.SchedulerSkipped(logger, plan.ChannelId, "mark_pushed_conflict");
         }

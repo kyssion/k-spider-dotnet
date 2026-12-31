@@ -50,6 +50,7 @@ public sealed class ReconciliationService(
     ILogger<ReconciliationService> logger) : IReconciliationService
 {
     private readonly ReconciliationOptions _options = options.Value;
+    private readonly DispatchDelivery _delivery = new(dispatcher, adminTasks, logger);
 
     // 仅由串行的 ReconciliationLoop 推进。节点判死走独立查询，不参与分页。
     private (DateTime UpdatedAt, long Id)? _after;
@@ -209,19 +210,8 @@ public sealed class ReconciliationService(
         }
 
         var request = new DispatchRequest(task.Id, task.TaskType, task.TaskDetailJson, result.Token.Value, detail.Execution);
-        var sent = await dispatcher.DispatchAsync(target.NodeId, request, cancellationToken);
-        if (sent)
-        {
-            await adminTasks.MarkPushedAsync(task.Id, result.Token.Value, cancellationToken);
-            return;
-        }
-
-        AdminLog.DispatchFailed(logger, task.Id, target.NodeId, "重派下行写入失败");
-        await adminTasks.MarkPushFailedAsync(
-            task.Id,
-            result.Token.Value,
-            "重派下行写入失败",
-            cancellationToken);
+        // 本次扫描只派发一代。回写冲突留待后续扫描按最新进度判断。
+        await _delivery.SendAsync(target.NodeId, request, "重派下行写入失败", cancellationToken);
     }
 
     /// <summary>一页共用轮间延迟。仅并发网络探测，写库和互斥仍由扫描线程负责。</summary>
