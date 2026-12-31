@@ -1,5 +1,16 @@
 namespace KSpider.Crawler.Adapter;
 
+/// <summary>采集端独有的编码根。跨服务共用的文章和快讯编码仍由 JsonArticle 与 InlineFlash 提供。</summary>
+internal static class CrawlerCodes
+{
+    internal const string Stats = "stats.zxfb";
+    internal const string StatsParser = Stats + ".html";
+    internal const string Html = "web.html";
+    internal const string Json = "web.json";
+    internal const string CsrcNews = "csrc.news";
+    internal const string ThsToday = "ths.today";
+}
+
 /// <summary>适配器角色与数据库类型一一对应。零值保留用于识别遗漏配置。</summary>
 public enum AdapterType
 {

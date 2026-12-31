@@ -44,6 +44,8 @@
 
 启动时仅扫描 crawler 自身程序集的非抽象实现。[0016-adapter-registry.md](../20-adr/0016-adapter-registry.md) 约定实现用 `CrawlerAdapter` 声明 Code、Type、Name、ParserCode，可选 Description、ParameterHelp，作用于匹配角色的 ISourceAdapter 或 IDetailAdapter。解析器实现 ICrawlerParser 并标注 CrawlerParser 编码。解析器可复用。注册前验证重复编码、类型匹配、必填项及解析器存在性，按编码解析实现类型，未知编码直接失败。
 
+[AdapterDeclarations.cs](../../src/k-spider-crawler/Adapter/AdapterDeclarations.cs) 一次收集声明，核对角色后再解析跨类型引用，扫描顺序不影响绑定。[AdapterRegistry.cs](../../src/k-spider-crawler/Adapter/AdapterRegistry.cs) 只发布全部绑定成功的不可变目录。采集端专用编码集中在 [AdapterContracts.cs](../../src/k-spider-crawler/Adapter/AdapterContracts.cs)，跨服务编码沿用共享定义，适配器无需引用解析器实现。无规则的统计局详情由 `ChannelBindings.Detail` 核对详情角色后，用同一个解析器还原地址并验证正文。
+
 验证通过后按编码排序，在单一事务内条件写入目录，规则见 [data-model.md](data-model.md)「适配器与枚举」。空清单不连接数据库。配置缺失、同步或校验失败时阻止启动。部署命令与正常启动共用此流程，命令见 [dev-workflow.md](../30-guides/dev-workflow.md)。注册消息从同一份清单生成，供执行节点开启 Connect 时作为首帧使用。仅运行目录同步的进程不占用调度名额。
 
 ## 核心流程

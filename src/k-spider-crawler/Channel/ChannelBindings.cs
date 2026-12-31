@@ -26,15 +26,14 @@ internal sealed class ChannelBindings(AdapterRegistry registry)
         return (endpoint, parser);
     }
 
-    /// <summary>按资源快照创建详情端点与验证器，不在多个并发请求之间共享解析状态。</summary>
-    internal (IDetailEndpoint Endpoint, IDetailParser Parser) Detail(string code)
+    /// <summary>无规则旧资源由同一解析器还原地址并验证正文。列表可能复用该解析器，须先核对绑定角色。</summary>
+    internal IDetailParser Detail(string code)
     {
         var binding = registry.Resolve(code);
-        if (Activator.CreateInstance(binding.Implementation) is not IDetailEndpoint endpoint ||
-            Activator.CreateInstance(binding.Parser) is not IDetailParser parser)
+        if (binding.Metadata.Type != "detail" || Activator.CreateInstance(binding.Parser) is not IDetailParser parser)
         {
             throw new InvalidOperationException("缺少可执行的详情适配器");
         }
-        return (endpoint, parser);
+        return parser;
     }
 }

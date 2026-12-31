@@ -36,10 +36,9 @@ internal abstract class RuleParser : ICrawlerParser
 }
 
 /// <summary>使用有限的后代选择器匹配原文元素，保留属性、空白和原始顺序。</summary>
-[CrawlerParser(Code)]
+[CrawlerParser(CrawlerCodes.Html)]
 internal class HtmlRuleParser : RuleParser
 {
-    internal const string Code = "web.html";
     protected static readonly UTF8Encoding Utf8 = new(false, true);
 
     // 列表与已存条目都要按原编码读取，通用 HTML 仍只接受严格 UTF-8。
@@ -140,11 +139,9 @@ internal class HtmlRuleParser : RuleParser
 }
 
 /// <summary>JSON 点分路径逐段访问属性或数组下标，不执行表达式或改写条目。</summary>
-[CrawlerParser(Code)]
+[CrawlerParser(CrawlerCodes.Json)]
 internal sealed class JsonRuleParser : RuleParser
 {
-    internal const string Code = "web.json";
-
     private static JsonDocument Parse(byte[] raw)
     {
         try

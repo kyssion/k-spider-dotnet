@@ -16,17 +16,17 @@ internal interface IListParser : ICrawlerParser
 
 internal interface IDetailParser : ICrawlerParser
 {
+    /// <summary>按列表解析时使用的同一份来源约束还原旧资源地址。</summary>
+    Uri GetAddress(byte[] item);
     void ValidateDetail(byte[] html);
 }
 
 /// <summary>只解释站点结构和链接，保留统计数据、格式与业务时间供后续消费方使用。</summary>
-[CrawlerParser(Code)]
+[CrawlerParser(CrawlerCodes.StatsParser)]
 internal sealed partial class ReleaseParser : HtmlRuleParser, IListParser, IDetailParser
 {
-    internal new const string Code = "stats.zxfb.html";
-
     /// <summary>统计局两种入口都沿用历史键，切换规则后不重复入库。</summary>
-    public override string KeyPrefix => "stats.zxfb";
+    public override string KeyPrefix => CrawlerCodes.Stats;
 
     // 站内相对路径和完整地址最终都必须是同一栏目下的静态稿件。
     [GeneratedRegex(@"\A/sj/zxfb/[0-9]{6}/t[0-9]{8}_[0-9]+\.html\z")]
@@ -53,6 +53,9 @@ internal sealed partial class ReleaseParser : HtmlRuleParser, IListParser, IDeta
         }
         return null;
     }
+
+    /// <inheritdoc />
+    public Uri GetAddress(byte[] item) => ResolveItem(item);
 
     internal static Uri ResolveItem(byte[] item) =>
         Parse(item).Elements("li").Select(Target).FirstOrDefault(url => url != null)

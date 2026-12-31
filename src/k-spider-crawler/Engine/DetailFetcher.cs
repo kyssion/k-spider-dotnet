@@ -44,9 +44,9 @@ internal sealed class DetailFetcher(ChannelBindings bindings, HttpGateway gatewa
     {
         if (source.RuleJson is null)
         {
-            var (detail, validator) = bindings.Detail(source.Detail);
+            var detail = bindings.Detail(source.Detail);
             var target = detail.GetAddress(source.Raw);
-            var body = await FetchAllowedAsync(target, validator.ValidateDetail, ct);
+            var body = await FetchAllowedAsync(target, detail.ValidateDetail, ct);
             ct.ThrowIfCancellationRequested();
             return (target, body);
         }

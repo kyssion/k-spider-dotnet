@@ -31,83 +31,11 @@ public sealed class AdapterRegistry
         return Create(assembly.GetTypes());
     }
 
-    /// <summary>先索引解析器再解析适配器，不依赖反射返回顺序和实现的构造函数。</summary>
+    /// <summary>先收集全部声明，再校验绑定。任一编码有误时禁止发布部分目录。</summary>
     public static AdapterRegistry Create(IEnumerable<Type> implementations)
     {
         ArgumentNullException.ThrowIfNull(implementations);
-        var parsers = new Dictionary<string, Type>(StringComparer.Ordinal);
-        var adapters = new List<(Type Implementation, CrawlerAdapterAttribute Declaration)>();
-        foreach (var type in implementations.Where(t => t.IsClass && !t.IsAbstract && !t.ContainsGenericParameters))
-        {
-            var parser = type.GetCustomAttribute<CrawlerParserAttribute>();
-            var adapter = type.GetCustomAttribute<CrawlerAdapterAttribute>();
-            if (parser is not null || typeof(ICrawlerParser).IsAssignableFrom(type))
-            {
-                if (parser is null || !typeof(ICrawlerParser).IsAssignableFrom(type))
-                {
-                    throw new InvalidOperationException($"{type.Name} 的解析器声明与接口不匹配");
-                }
-
-                ValidateCode(parser.Code, type);
-                if (!parsers.TryAdd(parser.Code, type))
-                {
-                    throw new InvalidOperationException($"解析器编码重复：{parser.Code}");
-                }
-            }
-
-            var source = typeof(ISourceAdapter).IsAssignableFrom(type);
-            var detail = typeof(IDetailAdapter).IsAssignableFrom(type);
-            if (adapter is null && !source && !detail)
-            {
-                continue;
-            }
-
-            if (adapter is null || source == detail || adapter.Type != (source ? AdapterType.Source : AdapterType.Detail))
-            {
-                throw new InvalidOperationException($"{type.Name} 的适配器声明与角色不匹配");
-            }
-
-            ValidateCode(adapter.Code, type);
-            ValidateCode(adapter.ParserCode, type);
-            if (string.IsNullOrWhiteSpace(adapter.Name))
-            {
-                throw new InvalidOperationException($"适配器 {adapter.Code} 缺少显示名称");
-            }
-
-            adapters.Add((type, adapter));
-        }
-
-        var bindings = new Dictionary<string, AdapterBinding>(StringComparer.Ordinal);
-        foreach (var (type, declaration) in adapters)
-        {
-            if (!parsers.TryGetValue(declaration.ParserCode, out var parser))
-            {
-                throw new InvalidOperationException($"{declaration.Code} 引用的解析器不存在：{declaration.ParserCode}");
-            }
-
-            var description = declaration.Description?.Trim();
-            if (!string.IsNullOrWhiteSpace(declaration.ParameterHelp))
-            {
-                description = $"{description}\n\n参数说明\n{declaration.ParameterHelp.Trim()}".Trim();
-            }
-
-            var metadata = new AdapterMetadata(declaration.Code,
-                declaration.Type == AdapterType.Source ? "source" : "detail",
-                declaration.Name.Trim(), declaration.ParserCode, string.IsNullOrEmpty(description) ? null : description);
-            if (!bindings.TryAdd(metadata.Code, new AdapterBinding(metadata, type, parser)))
-            {
-                throw new InvalidOperationException($"适配器编码重复：{metadata.Code}");
-            }
-        }
-
-        return new AdapterRegistry(bindings);
-    }
-
-    private static void ValidateCode(string code, Type owner)
-    {
-        if (string.IsNullOrWhiteSpace(code) || code != code.Trim() || code.Contains('\0'))
-        {
-            throw new InvalidOperationException($"{owner.Name} 的编码无效");
-        }
+        var declarations = AdapterDeclarations.Collect(implementations);
+        return new AdapterRegistry(declarations.Bind());
     }
 }

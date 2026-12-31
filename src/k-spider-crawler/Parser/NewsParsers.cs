@@ -6,11 +6,9 @@ using KSpider.Grpc.Execution;
 namespace KSpider.Crawler.Parser;
 
 /// <summary>门户页同时列出地方局、交易统计和新闻，按总会稿件的栏目及文档路径筛选。</summary>
-[CrawlerParser(Code)]
+[CrawlerParser(CrawlerCodes.CsrcNews)]
 internal sealed partial class CsrcNewsParser : HtmlRuleParser
 {
-    internal new const string Code = "csrc.news";
-
     [GeneratedRegex(@"\A/csrc/(?:c100028|c106311)/(?:c[0-9]+|c?[0-9a-fA-F]{32})/content\.shtml\z")]
     private static partial Regex ArticlePath();
 
@@ -21,10 +19,9 @@ internal sealed partial class CsrcNewsParser : HtmlRuleParser
 }
 
 /// <summary>仅同花顺财经要闻列表允许历史编码和该站的明文链接写法。网络层仍只接受 HTTPS。</summary>
-[CrawlerParser(Code)]
+[CrawlerParser(CrawlerCodes.ThsToday)]
 internal sealed partial class ThsTodayParser : HtmlRuleParser
 {
-    internal new const string Code = "ths.today";
     private const string Host = "news.10jqka.com.cn";
     private static readonly Encoding Gbk = CodePagesEncodingProvider.Instance.GetEncoding(936,
         EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)!;
