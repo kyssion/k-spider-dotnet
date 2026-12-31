@@ -74,7 +74,7 @@
 | 已完成 M28.5 · P2 | #108，列表中断后补记失败遮蔽了原始异常 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 分开保存中断原因和补记故障。独立事务复核见 [crawler.md](../10-architecture/crawler.md)「持续采集和回填」 | 对照读取、解析、明确回滚及提交未知。检查两侧诊断、已提交页、失败页、内容计罚和请求次数。等待写入时取消或换代不得污染进度 |
 | 已完成 M28.6 · P2 | 建单、手动重试和对账重派曾分别发包并回写 | [DispatchDelivery.cs](../../src/k-spider-admin/Tasks/DispatchDelivery.cs) 统一发送和按原令牌回写。各入口保留选点、互斥与结果解释，差异见 [admin.md](../10-architecture/admin.md)「调度」 | 对照下行失败、节点抢先接手、回写失联、放弃与新代先提交。逐入口检查发送次数、状态、令牌和通知，锁顺序不变 |
 | 已完成 M28.7 · P2 | 适配器声明和解析器实现双向引用，新增来源需穿过扫描与绑定两层判断 | 将声明收集与角色校验移至 [AdapterDeclarations.cs](../../src/k-spider-crawler/Adapter/AdapterDeclarations.cs)，全部绑定成功后再发布不可变目录。适配器与解析器共用编码，详情地址和正文验证使用同一绑定，见 [crawler.md](../10-architecture/crawler.md)「代码注册与同步」 | 乱序、重码、缺实现、角色反填与保留编码冒用都按原规则处理。[AdapterBindingTests.cs](../../tests/k-spider-crawler-tests/AdapterBindingTests.cs) 逐项对照目录顺序、元数据和节点能力，失败不发布半份目录 |
-| 待办 M28.8 · P2 | 加工队列的快速预筛、完整判定和监控统计可能随解析器升级分歧 | 用独立输入矩阵验证 [ArticleQueue.cs](../../src/k-spider-process/ArticleQueue.cs) 与 [OperationsMetricsSql.cs](../../src/k-spider-admin/Repository/Postgres/OperationsMetricsSql.cs)。先固定差分测试，再决定是否抽取重复 SQL | 覆盖同主机多格式、换版、到期、隔离与全部受锁。核对候选编号、三类待办、空队列标记、心跳及执行计划，保持重放不跳锁 |
+| 已完成 M28.8 · P2 | 加工队列的快速预筛、完整判定和监控统计可能随解析器升级分歧 | [ArticleInputs.cs](../../src/ArticleInputs.cs) 统一结果是否过期及失败是否到期的判断。加工预筛、完整选取和巡检仍各用原查询，对照见 [testing.md](../30-guides/testing.md)「process PostgreSQL Live」 | 覆盖同主机多格式、换版、到期、隔离与全部受锁。核对候选编号、三类待办、空队列标记、心跳及执行计划，保持重放不跳锁 |
 | 待办 M28.9 · P2 | [TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 同时组织筛选、列、选中项和重试反馈，全包 JS 余量较小 | 页面保留范围与导航，按行为拆出任务列和操作展示。先量重复代码，避免额外引入依赖或调整预算 | 对照十条路由和全包原始、gzip 字节，目标不增加全包 gzip。窄屏、键盘、冲突重读、回退与重新派发反馈均保持可用 |
 | 待办 M28.10 · P3 | [ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 的 545 行混合策略、分页、探测与测试替身 | 按行为分文件，保留完整测试名称、分类、夹具寿命与独立可运行性。复查 [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 是否有相同问题，再决定是否拆分 | 对照前后测试发现清单、数据行和断言，分组、整组均可运行。保持门禁收集范围与 v1 逐例对照 |
 
@@ -85,6 +85,8 @@
 第二批在 `aad33c5` 上运行首组 11 个浏览器场景，10 个失败，关闭后迟到成功的对照通过。补齐空值和重复键后，连同原有阅读、渠道、任务和恢复测试共 45 项，重复三轮均通过。隔离库的 112 项管理端 Live 与 9 项浏览器 Live 通过。构建对照见 [web.md](../10-architecture/web.md)「全包体积优化」。回退时将共享导航与使用方一并恢复，保留回归用例，无需改动后端。
 
 第三批在 `7c5d2e4` 上复现四种补记覆盖首因的情况，修复后连同行锁竞争、原有分页、节点收尾和详情拒写共 24 项通过。[DispatchDeliveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/DispatchDeliveryLiveTests.cs) 的 30 组对照在提取公共步骤前后均通过。两项可独立回退。采集端恢复原有补记调用，管理端将共享步骤与三个调用点一并恢复，均保留回归测试，无需迁移数据。
+
+第四批以 `3e64a1b` 为基线。适配器拆分前后 59 项定向用例均通过。先用 24 条输入核对加工和巡检，再提取共同条件，前后 5 项 Live 对照均通过。执行计划见 [measurements.md](../30-guides/measurements.md)「加工候选与巡检计划对照」。可分别回退采集端声明、目录与调用点，或将加工和管理端的共用条件还原到各条 SQL，均无需迁移数据。
 
 仍有一个跨窗口限制。[PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs) 恢复时检查作业编号、类型和暂停状态。如果首次提交前作业已在另一窗口恢复又再次暂停，现有请求无法指定预期游标。先用轮询换版场景评估提示和确认失效，修改接口前另行确认。首批两项可以分别撤回页面与事务辅助代码，保留回归用例定位问题，无数据库迁移。
 

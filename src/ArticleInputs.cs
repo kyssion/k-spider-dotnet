@@ -45,10 +45,17 @@ internal static class ArticleInputs
             AND a.parser_code=p.code AND a.parser_version=p.version)
         """;
 
+    // 先由调用方确认解析器匹配。外连接未命中文章时 Current 为 NULL，仍须视作待加工。
+    internal const string MissingOrStale = $"({Current} IS NOT TRUE)";
+
+    // 监控分别展示缺少当前结果与当前失败。选取加工候选和核对同版拒写隔离时还要考虑重试时刻。
+    private const string RetryDue = "(a.status='failed' AND a.next_retry_at<=now())";
+    internal const string NeedsAttempt = $"({MissingOrStale} OR {RetryDue})";
+
     // 只用于排除确定不必加工的行。同一主机可能有两个来源，先按已有编码找版本，再核对主机与适配器。
     // 未登记的主机留给完整匹配；不符合适配器或采集状态的行本就不参与增量。
     internal static readonly string NotDue = $"""
-        ({SameSource} AND (a.next_retry_at IS NULL OR a.next_retry_at>now())
+        ({SameSource} AND {RetryDue} IS NOT TRUE
             AND {MatchesAdapter("a.parser_code")}
             AND CASE a.parser_code
             {string.Join("\n", Enumerable.Range(1, Parsers.Length).Select(i => FormattableString.Invariant(
@@ -59,7 +66,7 @@ internal static class ArticleInputs
     // 换版后旧暂停项不再阻塞增量。独立命令成功修复的同版结果也不再告警。
     internal static readonly string ActiveFault = $"""
         f.detail_id=d.id AND f.input_time=d.update_time AND f.parser_code=p.code AND f.parser_version=p.version
-        AND ({Current} IS NOT TRUE OR a.status='failed' AND a.next_retry_at<=now())
+        AND {NeedsAttempt}
         """;
 
     internal static DataParameter[] Parameters() =>

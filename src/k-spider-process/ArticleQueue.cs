@@ -26,7 +26,7 @@ internal static class ArticleQueue
         -- 重放保留未匹配行。增量在外连接后排除它们，避免按稀疏主机匹配估算行数，逐篇回查文章。
         WHERE CASE WHEN @start::bigint IS NOT NULL THEN d.id BETWEEN @start AND @finish::bigint
             WHEN p.code IS NULL THEN false
-            ELSE a.id IS NULL OR NOT {ArticleInputs.Current} OR a.next_retry_at<=now() END
+            ELSE {ArticleInputs.NeedsAttempt} END
         """;
     // 只隔离同一条已确认拒写的输入版本。独立命令不依赖作业表，其他重放仍按显式闭区间扫描。
     private static readonly string Exclusions = $"""

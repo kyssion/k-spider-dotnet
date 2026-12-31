@@ -20,7 +20,7 @@ internal static class OperationsMetricsSql
                 max(d.update_time) FILTER (WHERE d.exec_status='success') AS written,
                 max(d.create_time) FILTER (WHERE d.exec_status='success') AS added,
                 count(*) FILTER (WHERE a.status='failed' AND {{ArticleInputs.Current}}) AS failed,
-                count(*) FILTER (WHERE p.code IS NOT NULL AND {{ArticleInputs.Current}} IS NOT TRUE) AS waiting,
+                count(*) FILTER (WHERE p.code IS NOT NULL AND {{ArticleInputs.MissingOrStale}}) AS waiting,
                 count(*) FILTER (WHERE p.code IS NULL AND d.exec_status='success') AS unsupported
             -- 先沿详情主键与文章唯一键归并，再关联到期资源。只投影匹配所需列，避免为整库文章分批建哈希。
             FROM data_detail d LEFT JOIN (

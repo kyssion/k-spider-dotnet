@@ -125,6 +125,8 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 [ContinuityLiveTests.cs](../../tests/k-spider-process-tests/ContinuityLiveTests.cs) 使用同一测试角色和独立连接，在 pg_stat_activity 中确认两个重放都在等锁才解除阻塞。只统计本用例的连接，超时视为失败。
 
+[ArticleQueueMatrix.sql](../../tests/ArticleQueueMatrix.sql) 构造数据库状态，正文为空字节，仅用于选取与统计。加工端 [ArticleQueueMatrixLiveTests.cs](../../tests/k-spider-process-tests/ArticleQueueMatrixLiveTests.cs) 直接给出期望编号，核对预筛、完整选取、三类轮转、空队列与全受锁心跳、重放等锁。管理端 [ArticleQueueMatrixLiveTests.cs](../../tests/k-spider-admin-tests/Live/ArticleQueueMatrixLiveTests.cs) 对同一批输入逐条核对巡检分类，再与预览和文章质量汇总对照。两端都可用 `FullyQualifiedName~QueueMatrix` 单独筛选。
+
 ### admin PostgreSQL Live
 
 显式运行需注入独立 PostgreSQL 测试库的 `K_SPIDER_LIVE_DB`（Npgsql 连接串）。[LiveDatabase.cs](../../tests/k-spider-admin-tests/Live/LiveDatabase.cs) 在配置缺失时直接报告失败。默认门禁排除本组，发布演练见本文「发布演练」。整组使用 `dotnet test tests/k-spider-admin-tests/k-spider-admin-tests.csproj --filter "TestCategory=Live"`，单跑将筛选条件改为 `FullyQualifiedName~类名`。场景分文件仍使用同一测试类。

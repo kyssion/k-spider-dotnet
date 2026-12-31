@@ -8,7 +8,25 @@ namespace KSpider.Process.Tests;
 public sealed partial class ArticleTests
 {
     /// <summary>只在本次独立 schema 中建立队列。错误样本用登记的异站稿件模拟正文不匹配。</summary>
-    private static async Task WithQueueAsync(Func<NpgsqlConnection, string, Task> verify)
+    private static Task WithQueueAsync(Func<NpgsqlConnection, string, Task> verify) =>
+        WithQueueDatabaseAsync(async (db, connection) =>
+        {
+            await using var seed = new NpgsqlCommand("""
+                INSERT INTO channel_category(name,path) VALUES ('回归','test');
+                INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter) VALUES (1,'新闻','s','d');
+                INSERT INTO data_source(channel_id,record_key,adapter,detail_adapter,raw) VALUES (1,'k','s','d','');
+                INSERT INTO data_detail(channel_id,source_id,record_key,fetch_url,adapter,raw,update_time)
+                SELECT 1,1,n::text,'https://www.stats.gov.cn/sj/zxfb/','stats.zxfb.detail',
+                    CASE WHEN n<=4 THEN @bad ELSE @good END,now()+n*interval '1 microsecond' FROM generate_series(1,8) n;
+                """, db);
+            seed.Parameters.AddWithValue("bad", Fixture("sina_article"));
+            seed.Parameters.AddWithValue("good", Fixture("stats_policy"));
+            await seed.ExecuteNonQueryAsync();
+            await verify(db, connection);
+        });
+
+    /// <summary>只加载基线，允许差分测试独立构造输入，保持其他用例的八篇夹具和连接寿命。</summary>
+    private static async Task WithQueueDatabaseAsync(Func<NpgsqlConnection, string, Task> verify)
     {
         var source = Environment.GetEnvironmentVariable("K_SPIDER_LIVE_DB");
         if (string.IsNullOrWhiteSpace(source))
@@ -26,17 +44,6 @@ public sealed partial class ArticleTests
             {
                 await QueryAsync(db, await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", file)));
             }
-            await using var seed = new NpgsqlCommand("""
-                INSERT INTO channel_category(name,path) VALUES ('回归','test');
-                INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter) VALUES (1,'新闻','s','d');
-                INSERT INTO data_source(channel_id,record_key,adapter,detail_adapter,raw) VALUES (1,'k','s','d','');
-                INSERT INTO data_detail(channel_id,source_id,record_key,fetch_url,adapter,raw,update_time)
-                SELECT 1,1,n::text,'https://www.stats.gov.cn/sj/zxfb/','stats.zxfb.detail',
-                    CASE WHEN n<=4 THEN @bad ELSE @good END,now()+n*interval '1 microsecond' FROM generate_series(1,8) n;
-                """, db);
-            seed.Parameters.AddWithValue("bad", Fixture("sina_article"));
-            seed.Parameters.AddWithValue("good", Fixture("stats_policy"));
-            await seed.ExecuteNonQueryAsync();
             await verify(db, options.ConnectionString);
         }
         finally

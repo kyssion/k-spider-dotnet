@@ -66,7 +66,7 @@ internal sealed partial class PostgresOperationsRepository(IAdminDbConnectionFac
             ), classified AS (
                 SELECT d.channel_id,d.id,a.update_time-d.update_time AS elapsed,
                     CASE WHEN p.code IS NULL THEN 'unsupported'
-                         WHEN {{ArticleInputs.Current}} IS NOT TRUE THEN 'waiting'
+                         WHEN {{ArticleInputs.MissingOrStale}} THEN 'waiting'
                          WHEN a.status='success' THEN 'readable' ELSE 'failed' END AS state
                 FROM data_detail d
                 LEFT JOIN processed_article a ON a.detail_id=d.id
