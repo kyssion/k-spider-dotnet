@@ -1,13 +1,9 @@
-using System.Globalization;
 using System.Net;
 using KSpider.Crawler.Channel;
 using KSpider.Crawler.Engine;
-using KSpider.Crawler.Hosting;
 using KSpider.Crawler.Kernel;
 using KSpider.Crawler.Parser;
 using KSpider.Crawler.Repository;
-using KSpider.Grpc.Scheduler;
-using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Npgsql;
 
@@ -26,42 +22,19 @@ public sealed partial class RoundLiveTests
         using var handler = new ReleaseTests.ResponseHandler(_ => throw new HttpRequestException("来源响应不可输出"));
         using var client = new HttpClient(handler);
         using var gateway = new HttpGateway(client, TimeProvider.System);
-        var log = new JobLog();
-        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
-        using var jobs = new NodeJobs(_node, _store, engine, log);
-        var queue = System.Threading.Channels.Channel.CreateUnbounded<NodeMessage>();
-        var id = task.Id.ToString(CultureInfo.InvariantCulture);
-        jobs.Start(new TaskDispatch { TaskId = id, DispatchToken = task.Token }, queue.Writer, _ct);
-        await jobs.DrainAsync().WaitAsync(TimeSpan.FromSeconds(10), _ct);
+        var (message, result) = await CaptureFailedJobAsync(task, gateway);
 
-        var message = log.Messages.Single();
         StringAssert.Contains(message, nameof(HttpRequestException));
         StringAssert.Contains(message, nameof(PostgresException));
         Assert.DoesNotContain("来源响应不可输出", message);
         Assert.DoesNotContain("private_report", message);
         Assert.AreEqual(1, handler.Calls);
-        Assert.IsTrue(queue.Reader.TryRead(out var result));
         Assert.AreEqual("run_failed", result.TaskResult.Status);
         Assert.AreEqual(task.Token, result.TaskResult.DispatchToken);
         Assert.IsTrue(await ScalarAsync<bool>("""
             SELECT status='run_failed' AND extra->>'last_error'='数据库操作失败' AND NOT extra ? 'failed_page'
             FROM sys_task
             """));
-    }
-
-    private sealed class JobLog : ILogger<NodeJobs>
-    {
-        internal List<string> Messages { get; } = [];
-
-        /// <inheritdoc />
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        /// <inheritdoc />
-        public bool IsEnabled(LogLevel logLevel) => true;
-
-        /// <inheritdoc />
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     /// <summary>让列表读取正常看到旧代，直到补记的条件更新等待行锁时才取消请求或提交换代。</summary>
@@ -80,21 +53,8 @@ public sealed partial class RoundLiveTests
         await using var block = await _db.BeginTransactionAsync(timeout.Token);
         await ExecuteAsync("SELECT id FROM sys_task FOR UPDATE");
         var run = engine.RunAsync(task, stop.Token);
-        await WaitForBlockedWriterAsync(timeout.Token);
-        if (cancel)
-        {
-            await stop.CancelAsync();
-            await Assert.ThrowsAsync<OperationCanceledException>(() => run);
-            await block.RollbackAsync(timeout.Token);
-        }
-        else
-        {
-            await ExecuteAsync("""UPDATE sys_task SET extra='{"dispatch_token":"next"}'""");
-            await block.CommitAsync(timeout.Token);
-            await Assert.ThrowsExactlyAsync<DispatchLostException>(() => run);
-        }
+        await InterruptBlockedReportAsync(run, block, stop, cancel, timeout.Token);
         Assert.AreEqual(1, handler.Calls);
-        Assert.AreEqual(cancel ? "initial" : "next", await ScalarAsync<string>("SELECT extra->>'dispatch_token' FROM sys_task"));
         Assert.IsTrue(await ScalarAsync<bool>("SELECT status='running' AND NOT extra ?| ARRAY['failed_page','list_stop_reason'] FROM sys_task"));
     }
 

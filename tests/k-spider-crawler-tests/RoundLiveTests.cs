@@ -1,8 +1,13 @@
+using System.Globalization;
 using KSpider.Crawler.Adapter;
 using KSpider.Crawler.Channel;
+using KSpider.Crawler.Engine;
 using KSpider.Crawler.Hosting;
+using KSpider.Crawler.Kernel;
 using KSpider.Crawler.Parser;
 using KSpider.Crawler.Repository;
+using KSpider.Grpc.Scheduler;
+using Microsoft.Extensions.Logging;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Npgsql;
 
@@ -89,6 +94,55 @@ public sealed partial class RoundLiveTests : IAsyncDisposable
             }
             await Task.Delay(10, ct);
         }
+    }
+
+    /// <summary>先确认补记已在本例的任务锁上等待，再取消或切换派发代次。列表与详情必须保留同样的退出分类。</summary>
+    private async Task InterruptBlockedReportAsync(Task run, NpgsqlTransaction block, CancellationTokenSource stop,
+        bool cancel, CancellationToken ct)
+    {
+        await WaitForBlockedWriterAsync(ct);
+        if (cancel)
+        {
+            await stop.CancelAsync();
+            await Assert.ThrowsAsync<OperationCanceledException>(() => run);
+            await block.RollbackAsync(ct);
+        }
+        else
+        {
+            await ExecuteAsync("""UPDATE sys_task SET extra=extra || '{"dispatch_token":"next"}'""");
+            await block.CommitAsync(ct);
+            await Assert.ThrowsExactlyAsync<DispatchLostException>(() => run);
+        }
+        Assert.AreEqual(cancel ? "initial" : "next", await ScalarAsync<string>("SELECT extra->>'dispatch_token' FROM sys_task"));
+    }
+
+    /// <summary>通过节点的真实执行与收尾路径取得日志和上行消息，具体内容由各故障场景核对。</summary>
+    private async Task<(string Log, NodeMessage Result)> CaptureFailedJobAsync(Dispatch task, HttpGateway gateway)
+    {
+        var log = new JobLog();
+        var engine = new RoundEngine(new ChannelBindings(_registry), gateway, _store);
+        using var jobs = new NodeJobs(_node, _store, engine, log);
+        var queue = System.Threading.Channels.Channel.CreateUnbounded<NodeMessage>();
+        var id = task.Id.ToString(CultureInfo.InvariantCulture);
+        jobs.Start(new TaskDispatch { TaskId = id, DispatchToken = task.Token }, queue.Writer, _ct);
+        await jobs.DrainAsync().WaitAsync(TimeSpan.FromSeconds(10), _ct);
+        Assert.IsTrue(queue.Reader.TryRead(out var result));
+        return (log.Messages.Single(), result);
+    }
+
+    private sealed class JobLog : ILogger<NodeJobs>
+    {
+        internal List<string> Messages { get; } = [];
+
+        /// <inheritdoc />
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        /// <inheritdoc />
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        /// <inheritdoc />
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Messages.Add(formatter(state, exception));
     }
 
     /// <summary>创建持久化派发快照，允许节点用例显式模拟推送确认尚未到达的状态。</summary>

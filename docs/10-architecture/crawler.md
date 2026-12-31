@@ -155,6 +155,8 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 
 [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 通过 [ListWrites.cs](../../src/k-spider-crawler/Repository/ListWrites.cs) 在新事务中复核归属和已提交页数。补记成功后按原异常处理，取消或失去派发归属直接退出。补记也遇到存储故障时，以 `KDbException` 中止回填，沿用 [system-overview.md](system-overview.md)「事务故障」的双异常记录方式。外层 `RolledBack` 只反映原页写入，补记事务的结果单独保存在 `RecordingError`。[NodeJobs.cs](../../src/k-spider-crawler/Hosting/NodeJobs.cs) 在日志中展示两侧异常类型，任务报告仍只写存储失败摘要。
 
+详情回填由 `RecordDetailFailureAsync` 处理请求、解析和缺域名异常。若 [DetailQueue.cs](../../src/k-spider-crawler/Repository/DetailQueue.cs) 计罚、原位归还或标记等待能力时也发生存储故障，沿用上述双异常记录方式，立即中止本轮。首因来自事务外，只有登记异常保存自身回滚标志。原资源保留已提交的领取状态，后续持有派发权的任务可接管。缺适配器时没有前置异常，推迟失败只报告该次存储故障。取消或失去派发权仍直接退出。
+
 内置和规则列表使用 skip 时，读取或解析受阻只允许回填其他主机的合规资源，仍报告列表失败。
 
 [DetailFetcher.cs](../../src/k-spider-crawler/Engine/DetailFetcher.cs) 从资源快照还原请求地址并复核主机能力。[BackfillProgress.cs](../../src/k-spider-crawler/Engine/BackfillProgress.cs) 按单条落库结果累计预算。内容失败与写入隔离均占详情名额。批末保留列表中断或最早的主机故障，其次报告写入隔离、内容失败。取消、派发失效或整笔存储失败立即结束。

@@ -103,27 +103,41 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
             var saved = await repository.SaveDetailAsync(task, source, address, raw, ct);
             return new(saved ? DetailDisposition.Saved : DetailDisposition.Isolated);
         }
-        catch (MissingHostException ex)
+        catch (Exception ex) when (ex is MissingHostException or HttpRequestException or
+            FormatException or JsonException or InvalidOperationException or InvalidDataException)
         {
-            await repository.DeferAsync(task, source, ex.Host, ct);
-            return new(DetailDisposition.Deferred);
+            return await RecordDetailFailureAsync(task, source, ex, ct);
         }
-        catch (HttpRequestException ex)
+    }
+
+    /// <summary>区分缺能力、尚未发送和实际失败。只有登记本身也遇到存储故障时才合并诊断。</summary>
+    private async Task<DetailOutcome> RecordDetailFailureAsync(Dispatch task, Resource source, Exception original,
+        CancellationToken ct)
+    {
+        try
         {
-            // 未发出请求时保留原排队位置。两种主机故障都要留到批末报告。
-            if (SourceFailure.WasDeferred(ex))
+            if (original is MissingHostException missing)
+            {
+                await repository.DeferAsync(task, source, missing.Host, ct);
+                return new(DetailDisposition.Deferred);
+            }
+
+            // 主机故障留到批末报告。未发送的请求保留原排队位置，不消耗内容重试次数。
+            var request = original as HttpRequestException;
+            if (request is not null && SourceFailure.WasDeferred(request))
             {
                 await repository.ReturnPendingAsync(task, source, ct);
-                return new(DetailDisposition.Deferred, ex);
+                return new(DetailDisposition.Deferred, request);
             }
-            await repository.FailAsync(task, source, Describe(ex), ct);
-            return new(DetailDisposition.Failed, ex);
-        }
-        catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or InvalidDataException)
-        {
+
             // 旧快照损坏和单篇内容异常只计罚当前资源，不能套用新配置猜测地址。
-            await repository.FailAsync(task, source, Describe(ex), ct);
-            return new(DetailDisposition.Failed);
+            await repository.FailAsync(task, source, Describe(original), ct);
+            return new(DetailDisposition.Failed, request);
+        }
+        catch (KDbException recording)
+        {
+            // 只知道登记事务的回滚结果，不能推断原请求已撤销。取消和派发失效沿用原分类。
+            throw new KDbException("详情处理与状态登记均失败", new FailureRecordingException(original, recording));
         }
     }
 
