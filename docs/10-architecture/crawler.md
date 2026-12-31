@@ -1,7 +1,7 @@
 # k-spider-crawler 技术文档
 
 > 状态：已确认
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 
 本文定义抓取服务的分层、适配器边界、抓取流程、反爬与数据访问；模块状态见根
 [README.md](../../README.md) 状态表。数据模型、调度与平台架构见本文「相关文档」。
@@ -150,6 +150,8 @@ admin 派发列表轮任务后，engine 按 [distributed.md](distributed.md)「�
 依据 [0032-crawl-recovery.md](../20-adr/0032-crawl-recovery.md)，配置规则的 skip 列表逐页提交。内置入口三种写入模式均按单页报告，同样记录首屏错误。去重、扫描字节和保存预算跨页累计，仅新写入的键消耗保存名额。除 [distributed.md](distributed.md)「快讯任务断点」约定的同任务续读外，重派和手动重试从首页重新核对，各次派发独立使用快照预算。覆盖与追加仍按原窗口整批写入。
 
 按 [0033-crawl-continuity.md](../20-adr/0033-crawl-continuity.md)，中间页全是重复键仍继续翻页。达到配置页数、后续页无合规条目或达到扫描上限时结束。首屏没有合规条目仍报错。读取、解析失败或明确回滚时记录失败页并保留已提交页，提交结果未知时不得猜测失败页或覆盖已提交的报告。存储异常停止本轮。
+
+[RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 通过 [ListWrites.cs](../../src/k-spider-crawler/Repository/ListWrites.cs) 在新事务中复核归属和已提交页数。补记成功后按原异常处理，取消或失去派发归属直接退出。补记也遇到存储故障时，以 `KDbException` 中止回填，沿用 [system-overview.md](system-overview.md)「事务故障」的双异常记录方式。外层 `RolledBack` 只反映原页写入，补记事务的结果单独保存在 `RecordingError`。[NodeJobs.cs](../../src/k-spider-crawler/Hosting/NodeJobs.cs) 在日志中展示两侧异常类型，任务报告仍只写存储失败摘要。
 
 内置和规则列表使用 skip 时，读取或解析受阻只允许回填其他主机的合规资源，仍报告列表失败。
 

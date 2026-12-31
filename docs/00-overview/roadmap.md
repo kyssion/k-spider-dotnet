@@ -48,7 +48,7 @@
 
 ### M27 后复查
 
-2026-12-31，基线 `d811177`。建议保留三个后端部署单元、gRPC 契约项目和前端按功能组织的目录。首要风险集中在两个交接处。浏览器把地址、当前结果和确认对象分开保存，某一项变化后其余项可能继续有效。仓储在处理首次故障时还会发起第二次写入，外围只保留最后一次抛出的异常。本轮复现见 [issue-tracker.md](issue-tracker.md) #104–107。其余条目是静态审查发现的维护风险，尚无线上事故结论。
+2026-12-31，基线 `d811177`。建议保留三个后端部署单元、gRPC 契约项目和前端按功能组织的目录。首要风险集中在两个交接处。浏览器把地址、当前结果和确认对象分开保存，某一项变化后其余项可能继续有效。仓储在处理首次故障时还会发起第二次写入，外围只保留最后一次抛出的异常。本轮复现见 [issue-tracker.md](issue-tracker.md) #104–108。其余条目是静态审查发现的维护风险，尚无线上事故结论。
 
 按本文「评审基线」从 Git 取数。Roslyn 统计 C# 方法声明的起止行和文件级显式 `using`，按项目内一级命名空间归组。TypeScript 语法树统计相对路径的导入、再导出和字面量动态导入，同一对文件同方向去重。检查入口到写入、恢复和查询的代表性调用链。数量不表示运行时调用频率、测试覆盖率或缺陷密度。归档仅核对项目隔离和过渡测试。
 
@@ -71,7 +71,7 @@
 | 已完成 M28.2 · P1 | #105，存储拒写后的登记异常覆盖首因 | [TransactionRecovery.cs](../../src/TransactionRecovery.cs) 分开保存点回滚与登记异常，见 [system-overview.md](../10-architecture/system-overview.md)「事务故障」 | 注入不同 SQLSTATE，核对异常链和日志、整笔回滚、未命中资源、首次有效重试次数。对照原有取消、回滚失联和提交异常用例 |
 | 已完成 M28.3 · P1 | #106，[ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 和 [RawDataPage.tsx](../../web/src/pages/RawDataPage.tsx) 曾丢失筛选条件 | 在挂载列表前通过 [listParams.ts](../../web/src/lib/listParams.ts) 校验范围，查询编号与可编辑的主键分开。保留普通页码回退 | 覆盖非数字、零、超出 JS 安全范围的合法长整数、越界值、非法布尔值和合法的 `false`。不得扩大查询范围或显示过期写入口。重置及历史往返核对实际请求 |
 | 已完成 M28.4 · P1 | #107，[ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 曾保留旧范围的选中项 | 按阅读位置管理抽屉和翻页请求，见 [web.md](../10-architecture/web.md)「阅读和快讯入口」 | 空结果回退、A→B→A、延迟成功或失败、错页和关闭抽屉后都不串稿、不改新地址。正常上下篇保留筛选，核对原文和重放的详情编号 |
-| 待办 M28.5 · P2 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 在读页、提交页异常中等待 [ListWrites.cs](../../src/k-spider-crawler/Repository/ListWrites.cs) 补写失败页，二次失败可能遮蔽中断原因 | 先注入补记故障。区分原始原因、补记失败、取消和派发换代，保留新事务复核，不套用事务内保存点 | 对照读取、解析、明确回滚及提交未知。检查两侧诊断、已提交页、失败页、内容计罚和请求次数。旧代不能改写新代 |
+| 已完成 M28.5 · P2 | #108，列表中断后补记失败遮蔽了原始异常 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 分开保存中断原因和补记故障。独立事务复核见 [crawler.md](../10-architecture/crawler.md)「持续采集和回填」 | 对照读取、解析、明确回滚及提交未知。检查两侧诊断、已提交页、失败页、内容计罚和请求次数。等待写入时取消或换代不得污染进度 |
 | 待办 M28.6 · P2 | [SchedulerLoop.cs](../../src/k-spider-admin/Scheduler/SchedulerLoop.cs)、[TaskRetryService.cs](../../src/k-spider-admin/Scheduler/TaskRetryService.cs) 和 [ReconciliationService.cs](../../src/k-spider-admin/Reconciliation/ReconciliationService.cs) 分别发包并回写 | 按三个入口列出结果差异，仅提取发送和按原令牌回写的相同步骤。各自保留选点、互斥释放、取消令牌与响应解释 | 对照发送失败、节点抢先接手、回写失联、放弃与新代先提交。逐入口检查发送次数、落库状态、令牌和通知，锁顺序不变 |
 | 待办 M28.7 · P2 | 适配器声明和解析器实现双向引用，新增来源需穿过扫描与绑定两层判断 | 先把声明收集、角色判定与不可变绑定分开。对照 [ChannelBindings.cs](../../src/k-spider-crawler/Channel/ChannelBindings.cs) 的实际执行路径，编码保持单一来源 | 乱序、重码、缺实现、角色反填与保留编码冒用都按原规则处理。逐项对照目录顺序、元数据和节点能力，失败不发布半份目录 |
 | 待办 M28.8 · P2 | 加工队列的快速预筛、完整判定和监控统计可能随解析器升级分歧 | 用独立输入矩阵验证 [ArticleQueue.cs](../../src/k-spider-process/ArticleQueue.cs) 与 [OperationsMetricsSql.cs](../../src/k-spider-admin/Repository/Postgres/OperationsMetricsSql.cs)。先固定差分测试，再决定是否抽取重复 SQL | 覆盖同主机多格式、换版、到期、隔离与全部受锁。核对候选编号、三类待办、空队列标记、心跳及执行计划，保持重放不跳锁 |

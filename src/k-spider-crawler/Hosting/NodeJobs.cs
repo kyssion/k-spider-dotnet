@@ -104,7 +104,10 @@ internal sealed partial class NodeJobs(CrawlerRegistration registration, RoundRe
             catch (Exception ex) when (ex is not (DispatchLostException or OperationCanceledException))
             {
                 error = RoundEngine.Describe(ex);
-                Failed(logger, task.Id, error, ex.GetBaseException().GetType().Name);
+                // 任务报告仍只存公开摘要，双重故障的两侧类型只留在节点日志中。
+                var types = ex.InnerException is FailureRecordingException failure
+                    ? failure.ErrorTypes : ex.GetBaseException().GetType().Name;
+                Failed(logger, task.Id, error, types);
             }
 
             if (await repository.FinishAsync(task, error, ct) == 1)

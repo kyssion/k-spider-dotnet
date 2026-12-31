@@ -77,6 +77,20 @@ public sealed partial class RoundLiveTests : IAsyncDisposable
         return (T)(await command.ExecuteScalarAsync(_ct))!;
     }
 
+    /// <summary>确认另一连接已经等在本例持有的锁上，避免靠固定延时猜测取消或换代时机。</summary>
+    private async Task WaitForBlockedWriterAsync(CancellationToken ct)
+    {
+        while (true)
+        {
+            await ExecuteAsync("SELECT pg_stat_clear_snapshot()");
+            if (await ScalarAsync<bool>("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))"))
+            {
+                return;
+            }
+            await Task.Delay(10, ct);
+        }
+    }
+
     /// <summary>创建持久化派发快照，允许节点用例显式模拟推送确认尚未到达的状态。</summary>
     private async Task<Dispatch> DispatchAsync(string mode, string state = "pushed")
     {

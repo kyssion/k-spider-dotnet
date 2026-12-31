@@ -185,15 +185,7 @@ public sealed partial class RoundLiveTests
         await using var block = await _db.BeginTransactionAsync(timeout.Token);
         await ExecuteAsync("LOCK TABLE sys_host_cooldown IN ACCESS EXCLUSIVE MODE");
         var run = engine.RunAsync(task, timeout.Token);
-        while (true)
-        {
-            await ExecuteAsync("SELECT pg_stat_clear_snapshot()");
-            if (await ScalarAsync<bool>("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))"))
-            {
-                break;
-            }
-            await Task.Delay(10, timeout.Token);
-        }
+        await WaitForBlockedWriterAsync(timeout.Token);
         await using var other = new NpgsqlConnection(_connectionString);
         await other.OpenAsync(timeout.Token);
         await using var update = new NpgsqlCommand(change switch

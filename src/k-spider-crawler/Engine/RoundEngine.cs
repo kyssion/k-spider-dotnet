@@ -141,7 +141,7 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
         catch (Exception ex) when (reportPage is int page && ex is HttpRequestException or InvalidDataException)
         {
-            await repository.RecordFailedPageAsync(round.Dispatch, page, ct, parsing ? "parse_error" : "read_error");
+            await ReportInterruptionAsync(round.Dispatch, page, parsing ? "parse_error" : "read_error", ex, ct);
             throw;
         }
     }
@@ -167,8 +167,25 @@ internal sealed class RoundEngine(ChannelBindings bindings, HttpGateway gateway,
         }
         catch (KDbException ex) when (!ct.IsCancellationRequested)
         {
-            await repository.RecordFailedPageAsync(round.Dispatch, progress.Number, ct, ex.RolledBack ? "write_error" : "unknown");
+            await ReportInterruptionAsync(round.Dispatch, progress.Number, ex.RolledBack ? "write_error" : "unknown", ex, ct);
             throw;
+        }
+    }
+
+    /// <summary>补记独立复核派发归属。取消和换代直接退出，只有补记存储失败才需要合并两次诊断。</summary>
+    private async Task ReportInterruptionAsync(Dispatch task, int page, string reason, Exception original, CancellationToken ct)
+    {
+        try
+        {
+            await repository.RecordFailedPageAsync(task, page, ct, reason);
+        }
+        catch (KDbException recording)
+        {
+            // 存储失效后追新也不能继续回填。补记事务的回滚不能证明原页提交失败。
+            throw new KDbException("列表中断且进度补记失败", new FailureRecordingException(original, recording))
+            {
+                RolledBack = original is KDbException { RolledBack: true },
+            };
         }
     }
 

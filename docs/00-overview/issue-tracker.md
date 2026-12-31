@@ -18,6 +18,7 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 108 | 列表中断时失败页也无法登记，原始原因丢失 | [PageReportingLiveTests.cs](../../tests/k-spider-crawler-tests/PageReportingLiveTests.cs) 在旧实现上仅得到补记的 PostgreSQL 异常。修复后核对 HTTP 状态、解析异常或原页的 23514 与补记的 22012，异常输出不含载荷。处理见 [crawler.md](../10-architecture/crawler.md)「持续采集和回填」。 |
 | 107 | 搜索后打开文章，回退到空列表仍能核对旧稿或进入重放 | [article-navigation.spec.ts](../../web/tests/article-navigation.spec.ts) 在旧实现上仍观察到一个抽屉。修复后对照历史往返、错页重试及响应晚于关闭或重新打开的情况，核对正文、地址、原文与重放编号。 |
 | 106 | 非数字或合法长整数导致分类和渠道条件消失，`hasDetail=maybe` 被当成否 | [list-scope.spec.ts](../../web/tests/list-scope.spec.ts) 在旧实现上以 `9007199254740993` 筛选分类却未发送该参数。修复后核对非法地址的请求数、缓存操作入口和长整数原文，见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 105 | 单条存储拒写后登记隔离或重放退避又失败，调用方只看到后一次错误 | [DetailWritesLiveTests.cs](../../tests/k-spider-crawler-tests/DetailWritesLiveTests.cs) 和 [RecoveryFailureLiveTests.cs](../../tests/k-spider-process-tests/RecoveryFailureLiveTests.cs) 在旧实现上收到 22012，原始 23514 被遮蔽。修复后分别检查两次 SQLSTATE、脱敏输出、回滚结果和首次有效登记，见 [system-overview.md](../10-architecture/system-overview.md)「事务故障」。 |

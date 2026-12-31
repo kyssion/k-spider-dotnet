@@ -13,15 +13,18 @@ internal sealed class RollbackFailureException(Exception original, Exception rol
         $"{Message}（原始异常 {GetBaseException().GetType().Name}，回滚异常 {RollbackError.GetType().Name}）";
 }
 
-/// <summary>保存点已恢复，但登记隔离或退避再次失败。由外层决定整笔回滚是否成功。</summary>
+/// <summary>故障登记也失败时保留首因和登记错误。事务是否回滚由各自的调用方判定。</summary>
 internal sealed class FailureRecordingException(Exception original, Exception recording)
     : Exception("故障登记失败", original)
 {
     internal Exception RecordingError { get; } = recording;
 
-    /// <summary>两次拒写都可能夹带原文或连接参数，普通日志只保留异常类型。</summary>
-    public override string ToString() =>
-        $"{Message}（原始异常 {GetBaseException().GetType().Name}，登记异常 {RecordingError.GetType().Name}）";
+    /// <summary>独立补记事务也可能有仓储包装。日志只保留两侧底层类型，避免泄漏原文或连接参数。</summary>
+    internal string ErrorTypes =>
+        $"原始异常 {GetBaseException().GetType().Name}，登记异常 {RecordingError.GetBaseException().GetType().Name}";
+
+    /// <inheritdoc />
+    public override string ToString() => $"{Message}（{ErrorTypes}）";
 }
 
 /// <summary>三个服务共用回滚的失败边界。提交异常不进入这里，回滚成功后的业务分类仍由各仓储决定。</summary>

@@ -102,6 +102,7 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 - [CommitLiveTests.cs](../../tests/k-spider-crawler-tests/CommitLiveTests.cs) 通过延迟触发器区分许可、目录同步的提交错误与执行错误，故障移除后复用同一入口重试。
 - [DispatchLiveTests.cs](../../tests/k-spider-crawler-tests/DispatchLiveTests.cs) 覆盖派发换代、到期与取消，[HostCooldownLiveTests.cs](../../tests/k-spider-crawler-tests/HostCooldownLiveTests.cs) 核对站点许可和共享冷却。
 - [RequestLiveTests.cs](../../tests/k-spider-crawler-tests/RequestLiveTests.cs) 通过表锁分别阻塞许可申请、归属复核和冷却发布。触发器拒写时用序列核对归还次数，用 HTTP 处理器独立核对实际发送次数。
+- [PageReportingLiveTests.cs](../../tests/k-spider-crawler-tests/PageReportingLiveTests.cs) 用即时和延迟约束控制第二页的故障阶段，只拒绝对应原因的进度补记。另持有任务行锁，在补记等待期间取消或提交新令牌。
 - [DiscoveryLiveTests.cs](../../tests/k-spider-crawler-tests/DiscoveryLiveTests.cs) 检查列表发现、扫描上限和重启回填。[ListWritesLiveTests.cs](../../tests/k-spider-crawler-tests/ListWritesLiveTests.cs) 与 [DetailWritesLiveTests.cs](../../tests/k-spider-crawler-tests/DetailWritesLiveTests.cs) 分别检查页提交和单条拒写。
 - [ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs) 验证历史资源沿用发现时的规则，[HtmlNewsLiveTests.cs](../../tests/k-spider-crawler-tests/HtmlNewsLiveTests.cs) 核对 HTML 来源的同篇原文和多轮写入。
 - [SourceConsistencyLiveTests.cs](../../tests/k-spider-crawler-tests/SourceConsistencyLiveTests.cs) 使用同域的要闻与快讯，跨采集、加工和管理端对照规则切换，验收见 [0033-inline-flashes.md](../40-specs/0033-inline-flashes.md)「验收结论」。
