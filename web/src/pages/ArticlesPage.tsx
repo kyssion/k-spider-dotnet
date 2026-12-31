@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { positiveInt } from '../lib/listParams'
+import { filterFields, patchParams, positiveInt } from '../lib/listParams'
 import { useArticlePage, useArticles } from '../features/operations/queries'
 import { ArticleDrawer, ArticleState } from '../features/operations/ArticleDrawer'
 import { PageHeader } from '../components/layout/PageHeader'
@@ -77,9 +77,7 @@ export default function ArticlesPage() {
           setMoveError('结果已变化，请刷新列表')
           return
         }
-        const next = new URLSearchParams(params)
-        next.set('page', String(target))
-        setParams(next, { replace: true })
+        setParams(patchParams(params, { page: target }), { replace: true })
         setSelected(item.id)
       } catch {
         if (current === generation.current) setMoveError('翻页失败，请重试')
@@ -108,13 +106,14 @@ export default function ArticlesPage() {
           className="flex flex-wrap items-end gap-3 border-b p-4"
           onSubmit={(e) => {
             e.preventDefault()
-            const fields = new FormData(e.currentTarget)
-            const next = new URLSearchParams()
-            for (const key of ['q', 'channelId', 'status', 'publishedFrom', 'publishedTo']) {
-              const value = String(fields.get(key) ?? '').trim()
-              if (value) next.set(key, value)
-            }
-            setParams(next)
+            const values = filterFields(e.currentTarget, [
+              'q',
+              'channelId',
+              'status',
+              'publishedFrom',
+              'publishedTo',
+            ])
+            setParams(patchParams(undefined, values))
           }}
         >
           {/* 筛选项装不下时换行，不能把搜索框挤到只剩内边距。 */}
@@ -221,11 +220,7 @@ export default function ArticlesPage() {
             {query.data && (
               <Pagination
                 {...query.data}
-                onPageChange={(page) => {
-                  const next = new URLSearchParams(params)
-                  next.set('page', String(page))
-                  setParams(next)
-                }}
+                onPageChange={(page) => setParams(patchParams(params, { page }))}
               />
             )}
           </>

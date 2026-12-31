@@ -1,3 +1,5 @@
+import { patchParams } from './listParams'
+
 /**
  * 从其他页面或当前告警定位单个渠道，清除其他渠道条件，保留同页作业筛选和预填值。
  * @param id 已核对的渠道编号。
@@ -5,10 +7,7 @@
  * @returns 可直接分享的渠道排查地址。
  */
 export function diagnosisPath(id: number, current?: URLSearchParams) {
-  const params = new URLSearchParams(current)
-  params.delete('scope')
-  params.delete('channelPage')
-  params.set('channel', '#' + id)
+  const params = patchParams(current, { channel: '#' + id }, ['scope', 'channelPage'])
   return '/operations?' + params + '#diagnostics'
 }
 

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { expect, it } from 'vitest'
@@ -104,6 +104,51 @@ it('损坏的任务包、无效类型和过大编号不产生渠道入口', () =
   ]) {
     expect(taskChannel(text)).toBeUndefined()
   }
+})
+
+it('任务有结果但没有产出报告时，不把缺失的报告显示为零产出', () => {
+  render(
+    <MemoryRouter>
+      <ChannelDiagnostics
+        channels={[sample(1, { latestTaskId: 7, latestTaskStatus: 'running' })]}
+        alerted={new Set()}
+      />
+    </MemoryRouter>,
+  )
+  expect(screen.getByRole('link', { name: '任务 #7' })).toHaveAttribute('href', '/tasks?task=7')
+  const table = within(screen.getByRole('table', { name: '保留期预览' }))
+  const index = table
+    .getAllByRole('columnheader')
+    .indexOf(table.getByRole('columnheader', { name: '最近采集产出' }))
+  expect(table.getAllByRole('cell')[index]).toHaveTextContent('—')
+  expect(screen.queryByText(/发现 0/)).not.toBeInTheDocument()
+})
+
+it('最新任务和旧报告分别定位，停止原因优先于历史完成标记', () => {
+  render(
+    <MemoryRouter>
+      <ChannelDiagnostics
+        channels={[
+          sample(1, {
+            latestTaskId: 9,
+            reportTaskId: 8,
+            completedPages: 2,
+            listComplete: true,
+            listStopReason: 'unknown',
+          }),
+        ]}
+        alerted={new Set()}
+      />
+    </MemoryRouter>,
+  )
+  for (const id of [9, 8]) {
+    expect(screen.getByRole('link', { name: '任务 #' + id })).toHaveAttribute(
+      'href',
+      '/tasks?task=' + id,
+    )
+  }
+  expect(screen.getByText(/本次已完成 2 页/)).toHaveTextContent('写入结果待核对')
+  expect(screen.queryByText(/列表完成/)).not.toBeInTheDocument()
 })
 
 it('渠道列表提供复核链接、空态和重置，未提供编号时保留异常数量', async () => {

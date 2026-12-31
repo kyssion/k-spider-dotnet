@@ -1,7 +1,7 @@
 # 路线图
 
 > 状态：持续更新
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 
 本机阶段记录见 [measurements.md](../30-guides/measurements.md)「按来源的存储与恢复」（M21.13）、「格隆汇补读预算」（M22.8）和「多客户端检索与日期预留」（M23.7）。
 模块落地状态见根 [README.md](../../README.md)。本文按优先级安排工作，里程碑编号保留历史顺序。
@@ -75,7 +75,7 @@ P1 先解决错误通知与错误写入对象，再核对写入冲突和故障�
 | 已完成 M27.6 · P2 | [PostgresOperationsRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresOperationsRepository.cs) 的 ReadMetricsAsync 原有 145 行，混合巡检聚合、参数和映射 | [OperationsMetricsSql.cs](../../src/k-spider-admin/Repository/Postgres/OperationsMetricsSql.cs) 按来源组织聚合，快照边界见 [admin.md](../10-architecture/admin.md)「运行诊断」 | [OperationsSnapshotLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsSnapshotLiveTests.cs) 核对跨连接提交、损坏报告和固定查询次数。历史数据与计划对照见 [measurements.md](../30-guides/measurements.md)「巡检聚合与快照边界」 |
 | 已完成 M27.7 · P2 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 的回填循环原本混合领取、计罚和异常优先级 | 端点和解析器按编码绑定，单条处理与轮次累计分开，见 [crawler.md](../10-architecture/crawler.md)「持续采集和回填」 | [BackfillLiveTests.cs](../../tests/k-spider-crawler-tests/BackfillLiveTests.cs) 对照推迟边界、请求与队列次序、同版隔离、跨域失败、取消和换代。[BackfillProgressTests.cs](../../tests/k-spider-crawler-tests/BackfillProgressTests.cs) 核对交错预算与异常优先级 |
 | 已完成 M27.8 · P2 | [issue-tracker.md](issue-tracker.md) #103，周期增量故障遮蔽同轮重放故障 | [ArticleCycle.cs](../../src/k-spider-process/ArticleCycle.cs) 分开执行与汇报，保留 [ArticleReplay.cs](../../src/k-spider-process/ArticleReplay.cs) 的游标事务 | [ArticleCycleTests.cs](../../tests/k-spider-process-tests/ArticleCycleTests.cs) 核对顺序、次数、取消和异常归属。[CycleLiveTests.cs](../../tests/k-spider-process-tests/CycleLiveTests.cs) 对照游标、退避、隔离、心跳及其提交失败 |
-| 待办 M27.9 · P2 | [NodesPage.tsx](../../web/src/pages/NodesPage.tsx) 与 [ChannelDiagnostics.tsx](../../web/src/features/operations/ChannelDiagnostics.tsx) 主函数各 246 行。节点镜像与在线能力的拼装、诊断跳转和表格展示互相牵连 | 先测包体，再分别提取节点能力投影、诊断列和定位逻辑。对照 [package.json](../../web/package.json) 声明与产物关系，不靠调整上限过门禁 | 镜像离线但连接在线、缺少能力、筛选回退、无报告和窄屏均可独立验证。入口与延迟块均计入预算，优先增加全包余量 |
+| 已完成 M27.9 · P2 | [NodesPage.tsx](../../web/src/pages/NodesPage.tsx) 与 [ChannelDiagnostics.tsx](../../web/src/features/operations/ChannelDiagnostics.tsx) 主函数原各 246 行，混合快照拼装、定位和表格展示 | [connections.ts](../../web/src/features/nodes/connections.ts) 按连接关联能力，[diagnosticColumns.tsx](../../web/src/features/operations/diagnosticColumns.tsx) 与 [useDiagnosticNavigation.ts](../../web/src/features/operations/useDiagnosticNavigation.ts) 分管展示与导航 | [connections.test.ts](../../web/src/features/nodes/connections.test.ts)、[ChannelDiagnostics.test.tsx](../../web/src/features/operations/ChannelDiagnostics.test.tsx) 和 [diagnostics.spec.ts](../../web/tests/diagnostics.spec.ts) 覆盖镜像离线但连接在线、缺能力、筛选回退、缺报告和窄屏。依赖与构建对照见 [web.md](../10-architecture/web.md)「全包体积优化」 |
 | 待办 M27.10 · P3 | [core.spec.ts](../../web/tests/core.spec.ts) 混合总览、渠道与任务场景。[PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 需要预置夹具，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 自建隔离表 | 按场景拆浏览器测试，仅共享静态构造。列明各 Live 入口初始化和清理责任，前置检查须明确失败 | 对照用例名、数据行和断言。单跑与整组均通过，缺夹具给出原因，结束后无遗留进程与自建 schema |
 
 ### M27 回归与回退

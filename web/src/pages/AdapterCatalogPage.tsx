@@ -13,7 +13,7 @@ import { Button, RefreshButton } from '../components/ui/Button'
 import { Input } from '../components/ui/Input'
 import { Icon } from '../components/ui/Icon'
 import { useAdapterCatalog } from '../features/channels/queries'
-import { positiveInt } from '../lib/listParams'
+import { patchParams, positiveInt } from '../lib/listParams'
 
 const PAGE_SIZE = 20
 
@@ -124,10 +124,11 @@ export function AdapterCatalogPage() {
 
   /** 修改筛选重置页码，输入查询时不让浏览器历史逐字增长。 */
   function update(key: string, value?: string) {
-    const next = new URLSearchParams(params)
-    if (value) next.set(key, value)
-    else next.delete(key)
-    if (key === 'type' || key === 'q') next.delete('page')
+    const next = patchParams(
+      params,
+      { [key]: value },
+      key === 'type' || key === 'q' ? ['page'] : [],
+    )
     setParams(next, { replace: key === 'q' || key === 'code' })
   }
   const columns: DataTableColumn<AdapterItem>[] = [

@@ -16,7 +16,7 @@ import { dataLabels, execLabels } from '../features/raw-data/labels'
 import { Metadata, Reader } from '../features/raw-data/Reader'
 import { useSources, useRefreshRaw } from '../features/raw-data/queries'
 import { cn } from '../lib/cn'
-import { positiveInt } from '../lib/listParams'
+import { patchParams, positiveInt } from '../lib/listParams'
 
 /** 允许从渠道页直接进入，URL 只保存用户实际提交的筛选。 */
 function readFilters(params: URLSearchParams): SourceFilters {
@@ -198,13 +198,7 @@ export default function RawDataPage() {
   const search = params.size ? '?' + params.toString() : ''
   /** 切换范围时同时关闭旧资源并重置页码。 */
   function apply(patch: Parameters<Apply>[0]) {
-    const next = new URLSearchParams(params)
-    next.delete('page')
-    for (const [key, value] of Object.entries(patch)) {
-      if (value) next.set(key, String(value))
-      else next.delete(key)
-    }
-    navigate('/raw-data?' + next.toString())
+    navigate('/raw-data?' + patchParams(params, patch, ['page']))
   }
   return (
     <div className="space-y-4">

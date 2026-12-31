@@ -348,6 +348,59 @@ test('文案改变仍可定位告警对象，历史趋势按需加载且可在�
   await expect(page.locator('#jobs')).toBeFocused()
 })
 
+test('同一节点镜像离线但连接在线，窄屏仍按连接上报展示负载和能力', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  await page.route('**/api/nodes', (r) =>
+    r.fulfill({
+      json: [{ nodeId: node, status: 'offline', nodeType: 'crawler', updateTime: time }],
+    }),
+  )
+  await page.route('**/api/crawler-adapters/catalog', (r) =>
+    r.fulfill({
+      json: {
+        onlineCount: 1,
+        reportedCount: 1,
+        executionNodes: [{ nodeId: node, executionVersion: 1, allowedHosts: [] }],
+        nodeLoads: [{ nodeId: node, runningTasks: 0, maxInFlight: 4, lastSeen: time }],
+        items: [{ code: 'web.json.list', supportingNodeIds: [node] }],
+      },
+    }),
+  )
+  await page.goto('/nodes')
+  const live = page.getByRole('table', { name: '采集连接能力' })
+  const mirror = page.getByRole('table', { name: '节点列表' })
+  await expect(mirror).toContainText('离线')
+  await expect(live).toContainText('v1')
+  await expect(live.getByText('无', { exact: true })).toBeVisible()
+  await expect(live.getByLabel('心跳在跑数')).toHaveAttribute('aria-valuetext', '0 / 4')
+  await expect(live.getByRole('link', { name: 'web.json.list' })).toHaveAttribute(
+    'href',
+    '/adapters?code=web.json.list',
+  )
+  for (const area of [live, mirror]) {
+    await expect(area.getByRole('link', { name: '查看任务' })).toHaveAttribute(
+      'href',
+      '/tasks?nodeId=' + node,
+    )
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+
+  // 刷新时目录可能未带适配器集合。连接仍要显示，旧编码不能继续用于跳转。
+  await page.route('**/api/crawler-adapters/catalog', (r) =>
+    r.fulfill({
+      json: {
+        onlineCount: 1,
+        reportedCount: 1,
+        executionNodes: [{ nodeId: node, executionVersion: 2, allowedHosts: [] }],
+      },
+    }),
+  )
+  await page.getByRole('button', { name: '刷新' }).click()
+  await expect(live).toContainText('v2')
+  await expect(live).toContainText('未提供')
+  await expect(live.getByRole('link', { name: 'web.json.list' })).toHaveCount(0)
+})
+
 test('实时负载覆盖未上报能力的连接，刷新不保留已离线连接', async ({ page }) => {
   await page.route('**/api/nodes', (r) => r.fulfill({ json: [] }))
   let full = true

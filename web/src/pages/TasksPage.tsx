@@ -19,7 +19,7 @@ import { canRetry, failureInfo, TERMINAL } from '../features/tasks/taskActions'
 import { TaskDrawer } from '../features/tasks/TaskDrawer'
 import { truncate } from '../lib/format'
 import { getTaskStatus, TASK_STATUSES } from '../lib/status'
-import { listParams, positiveInt, UUID } from '../lib/listParams'
+import { listParams, patchParams, positiveInt, UUID } from '../lib/listParams'
 import type { TaskView } from '../api/types'
 
 /** 服务端分页固定页大小。 */
@@ -57,10 +57,8 @@ export function TasksPage() {
     setSelected(undefined)
     if (dispatched) setDispatchedId(dispatched)
     if (searchParams.has('task')) {
-      const next = new URLSearchParams(searchParams)
-      next.delete('task')
       // 关闭后退回总览时，不应再经过刚关闭的抽屉。
-      setSearchParams(next, { replace: true })
+      setSearchParams(patchParams(searchParams, { task: null }), { replace: true })
     }
   }
 

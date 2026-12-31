@@ -1,7 +1,7 @@
 # k-spider web 技术文档
 
 > 状态：持续更新
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 
 本文定义 web 前端的技术选型、目录结构、页面路由、API 对接、UI 设计系统与测试边界；当前已落地核心控制台页面与
 组件测试。模块状态以根 [README.md](../../README.md) 状态表为准；认证接口、admin API 与
@@ -27,7 +27,7 @@
 - React Router 7；
 - TanStack Query 5（服务端状态）；
 - Zustand 5（仅客户端 UI 状态）；
-- Recharts 3（图表）；
+- Recharts 3（图表选型，当前构建用量见本文「全包体积优化」）；
 - Vitest + Testing Library + jsdom（组件测试，仅 devDependencies）；
 - Playwright（页面 E2E）。
 
@@ -254,6 +254,10 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-31 M27.9 在 `10a54bf` 和拆分后分别执行 `pnpm --dir web run build` 与 `pnpm --dir web run check:bundle --routes`。提取节点和诊断列后，[listParams.ts](../../web/src/lib/listParams.ts) 集中处理局部筛选和空值清除。六条入口路由 JS gzip 从 123872 增至 123954 字节，另四条还加载数据块，该块从 15826 降至 15724 字节。全包 JS 原始大小从 444728 降至 444211 字节，gzip 从 139698 降至 139678 字节，原预算余量 322 字节。十条路由 CSS gzip 均为 7809 字节。
+
+以 Vite `build({ build: { write: false } })` 的各 JS 块 `modules` 对照 [package.json](../../web/package.json) 的直接运行依赖。入口包含 React、React DOM、TanStack Query、Zustand、clsx 和 tailwind-merge，数据块也使用查询库。react-router-dom 的重导出最终落在 react-router。Recharts 已声明，两个块均未包含该库，[TrendPanel.tsx](../../web/src/features/operations/TrendPanel.tsx) 自行绘制趋势。此次保留选型和锁文件。
 
 2026-12-30 M27.3 用 `pnpm --dir web run check:bundle --routes` 复测十条路由，六条入口路由 JS gzip 为 123872 字节，另四条为 139698 字节。全包 JS 原始大小为 444728 字节，gzip 余量 302 字节，CSS gzip 仍为 7809 字节。
 

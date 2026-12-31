@@ -23,6 +23,38 @@ export function positiveInt(value: string | null | undefined) {
 }
 
 /**
+ * 仅从本次提交的表单读取指定文本条件，保留空串供局部更新清除旧筛选。
+ * @param form 当前列表的筛选表单。
+ * @param keys 属于该列表的输入框或单选字段名。
+ * @returns 去除首尾空白的筛选值。
+ */
+export function filterFields(form: HTMLFormElement, keys: string[]) {
+  const fields = new FormData(form)
+  return Object.fromEntries(keys.map((key) => [key, String(fields.get(key) ?? '').trim()]))
+}
+
+/**
+ * 只改动当前区域负责的字段，避免分页或清空条件时覆盖同页其他筛选。
+ * @param current 本次导航的参数快照。
+ * @param changes 新的筛选值，仅空串、null 和 undefined 清除条件，保留零值和 false。
+ * @param reset 写入前要移除的旧条件，允许随后指定新页码。
+ * @returns 新的参数，保留未修改字段的顺序和多值。
+ */
+export function patchParams(
+  current: URLSearchParams | undefined,
+  changes: Record<string, string | number | boolean | null | undefined>,
+  reset: string[] = [],
+) {
+  const next = new URLSearchParams(current)
+  for (const key of reset) next.delete(key)
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null || value === undefined || value === '') next.delete(key)
+    else next.set(key, String(value))
+  }
+  return next
+}
+
+/**
  * 渠道和任务列表共用单项筛选规则。保留当前地址快照，便于回退恢复原列表。
  * @param current 当前查询参数。
  * @param key 要修改的筛选字段或页码。
@@ -30,9 +62,5 @@ export function positiveInt(value: string | null | undefined) {
  * @returns 新的查询参数。筛选变化时回到第一页，翻页时保留其他条件。
  */
 export function listParams(current: URLSearchParams, key: string, value: string | null) {
-  const next = new URLSearchParams(current)
-  if (value) next.set(key, value)
-  else next.delete(key)
-  if (key !== 'page') next.delete('page')
-  return next
+  return patchParams(current, { [key]: value }, key === 'page' ? [] : ['page'])
 }

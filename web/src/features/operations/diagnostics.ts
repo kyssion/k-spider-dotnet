@@ -1,5 +1,5 @@
 import type { ChannelHealth, MonitorAlert, Operations } from '../../api/endpoints/operations'
-import { isPositiveInt, positiveInt } from '../../lib/listParams'
+import { isPositiveInt, patchParams, positiveInt } from '../../lib/listParams'
 
 /**
  * 只把监控器明确给出的前缀与当前渠道快照关联。冲突列表须完整匹配，其他文本原样展示。
@@ -107,8 +107,5 @@ export function operationAlerts(data?: Operations) {
 
 /** 仅替换作业条件，保留诊断范围和重放预填编号。筛选变化时回到第一页。 */
 export function jobParams(params: URLSearchParams, values: Record<string, string>) {
-  const next = new URLSearchParams(params)
-  for (const key of ['id', 'kind', 'status', 'page']) next.delete(key)
-  for (const [key, value] of Object.entries(values)) next.set(key, value)
-  return next
+  return patchParams(params, values, ['id', 'kind', 'status', 'page'])
 }

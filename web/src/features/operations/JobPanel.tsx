@@ -1,6 +1,6 @@
-import { useEffect } from 'react'
-import { useLocation, useSearchParams } from 'react-router-dom'
-import { positiveInt } from '../../lib/listParams'
+import { useSearchParams } from 'react-router-dom'
+import { useSectionFocus } from './useDiagnosticNavigation'
+import { filterFields, patchParams, positiveInt } from '../../lib/listParams'
 import type { ArticleJob } from '../../api/endpoints/operations'
 import { DataTable, TableTime, TableToolbar } from '../../components/data/DataTable'
 import { Pagination } from '../../components/data/Pagination'
@@ -30,11 +30,7 @@ export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) 
     page: positiveInt(params.get('page')) ?? 1,
   }
   const jobs = useArticleJobs(filters)
-  const location = useLocation()
-  // 页内过滤通过路由完成，需要主动把键盘焦点移到对应作业列表。
-  useEffect(() => {
-    if (location.hash === '#jobs') document.getElementById('jobs')?.focus()
-  }, [location])
+  useSectionFocus('jobs')
   const filter = (values: Record<string, string>) => setParams(jobParams(params, values))
   return (
     <Card id="jobs" tabIndex={-1}>
@@ -44,12 +40,7 @@ export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) 
         className="flex flex-wrap items-end gap-3 border-b p-4"
         onSubmit={(e) => {
           e.preventDefault()
-          const fields = new FormData(e.currentTarget)
-          filter(
-            Object.fromEntries(
-              ['id', 'kind', 'status'].map((k) => [k, String(fields.get(k))]).filter(([, v]) => v),
-            ),
-          )
+          filter(filterFields(e.currentTarget, ['id', 'kind', 'status']))
         }}
       >
         <Input name="id" label="作业编号" type="number" min={1} defaultValue={filters.id} />
@@ -154,11 +145,7 @@ export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) 
       {!jobs.isError && jobs.data && (jobs.data.total > jobs.data.pageSize || filters.page > 1) && (
         <Pagination
           {...jobs.data}
-          onPageChange={(page) => {
-            const next = new URLSearchParams(params)
-            next.set('page', String(page))
-            setParams(next)
-          }}
+          onPageChange={(page) => setParams(patchParams(params, { page }))}
         />
       )}
     </Card>
