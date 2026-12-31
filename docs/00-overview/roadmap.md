@@ -69,8 +69,8 @@
 | --- | --- | --- | --- |
 | 已完成 M28.1 · P1 | #104，运行保障页沿用过期的恢复确认 | [web.md](../10-architecture/web.md)「数据请求与缓存」。只处理恢复，不改新建重放的幂等重试 | 409、404、回执中断和重读失败后旧按钮不可提交。核对新游标或编号后只写一次。历史往返不复活确认 |
 | 已完成 M28.2 · P1 | #105，存储拒写后的登记异常覆盖首因 | [TransactionRecovery.cs](../../src/TransactionRecovery.cs) 分开保存点回滚与登记异常，见 [system-overview.md](../10-architecture/system-overview.md)「事务故障」 | 注入不同 SQLSTATE，核对异常链和日志、整笔回滚、未命中资源、首次有效重试次数。对照原有取消、回滚失联和提交异常用例 |
-| 待办 M28.3 · P1 | #106，[ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 和 [RawDataPage.tsx](../../web/src/pages/RawDataPage.tsx) 把部分筛选当成未指定 | 区分缺省、合法长整数和非法值。参照 [article-identifiers.spec.ts](../../web/tests/article-identifiers.spec.ts) 原样传递合法查询编号，写入主键仍严格校验。保留普通页码回退 | 覆盖非数字、零、超出 JS 安全范围的合法长整数、越界值、非法布尔值和合法的 `false`。不得扩大查询范围或显示过期写入口。重置及历史往返核对实际请求 |
-| 待办 M28.4 · P1 | #107，[ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 的选中项独立于搜索范围，跨页失败分支只检查请求序号 | 把阅读位置与筛选、历史和在途请求一起管理。区分主动连续阅读与外部导航，核对目标页再更新正文 | 空结果回退、A→B→A、延迟成功或失败、错页和关闭抽屉后都不串稿、不改新地址。正常上下篇保留筛选，核对原文和重放的详情编号 |
+| 已完成 M28.3 · P1 | #106，[ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 和 [RawDataPage.tsx](../../web/src/pages/RawDataPage.tsx) 曾丢失筛选条件 | 在挂载列表前通过 [listParams.ts](../../web/src/lib/listParams.ts) 校验范围，查询编号与可编辑的主键分开。保留普通页码回退 | 覆盖非数字、零、超出 JS 安全范围的合法长整数、越界值、非法布尔值和合法的 `false`。不得扩大查询范围或显示过期写入口。重置及历史往返核对实际请求 |
+| 已完成 M28.4 · P1 | #107，[ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 曾保留旧范围的选中项 | 按阅读位置管理抽屉和翻页请求，见 [web.md](../10-architecture/web.md)「阅读和快讯入口」 | 空结果回退、A→B→A、延迟成功或失败、错页和关闭抽屉后都不串稿、不改新地址。正常上下篇保留筛选，核对原文和重放的详情编号 |
 | 待办 M28.5 · P2 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 在读页、提交页异常中等待 [ListWrites.cs](../../src/k-spider-crawler/Repository/ListWrites.cs) 补写失败页，二次失败可能遮蔽中断原因 | 先注入补记故障。区分原始原因、补记失败、取消和派发换代，保留新事务复核，不套用事务内保存点 | 对照读取、解析、明确回滚及提交未知。检查两侧诊断、已提交页、失败页、内容计罚和请求次数。旧代不能改写新代 |
 | 待办 M28.6 · P2 | [SchedulerLoop.cs](../../src/k-spider-admin/Scheduler/SchedulerLoop.cs)、[TaskRetryService.cs](../../src/k-spider-admin/Scheduler/TaskRetryService.cs) 和 [ReconciliationService.cs](../../src/k-spider-admin/Reconciliation/ReconciliationService.cs) 分别发包并回写 | 按三个入口列出结果差异，仅提取发送和按原令牌回写的相同步骤。各自保留选点、互斥释放、取消令牌与响应解释 | 对照发送失败、节点抢先接手、回写失联、放弃与新代先提交。逐入口检查发送次数、落库状态、令牌和通知，锁顺序不变 |
 | 待办 M28.7 · P2 | 适配器声明和解析器实现双向引用，新增来源需穿过扫描与绑定两层判断 | 先把声明收集、角色判定与不可变绑定分开。对照 [ChannelBindings.cs](../../src/k-spider-crawler/Channel/ChannelBindings.cs) 的实际执行路径，编码保持单一来源 | 乱序、重码、缺实现、角色反填与保留编码冒用都按原规则处理。逐项对照目录顺序、元数据和节点能力，失败不发布半份目录 |
@@ -81,6 +81,8 @@
 ### M28 回归与回退
 
 首批先在基线上运行新增用例。[recovery-conflicts.spec.ts](../../web/tests/recovery-conflicts.spec.ts) 六例失败，详情、增量和重放三条路径均丢失首因。修复后增加资源归还失败的对照，四项 PostgreSQL 定向用例均通过。Chromium 对恢复冲突、原有恢复和新建重放三组测试各跑三轮，48 项通过。另用当前构建连接隔离管理端，含演练文章的八项浏览器 Live 通过。浏览器与数据库的验收入口分别见 [0015-recovery.md](../40-specs/0015-recovery.md) 和 [0019-crawl-recovery.md](../40-specs/0019-crawl-recovery.md)。每批执行 [testing.md](../30-guides/testing.md) 的当前门禁，受影响的事务和浏览器另跑对应 Live。
+
+第二批在 `aad33c5` 上运行首组 11 个浏览器场景，10 个失败，关闭后迟到成功的对照通过。补齐空值和重复键后，连同原有阅读、渠道、任务和恢复测试共 45 项，重复三轮均通过。隔离库的 112 项管理端 Live 与 9 项浏览器 Live 通过。构建对照见 [web.md](../10-architecture/web.md)「全包体积优化」。回退时将共享导航与使用方一并恢复，保留回归用例，无需改动后端。
 
 仍有一个跨窗口限制。[PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs) 恢复时检查作业编号、类型和暂停状态。如果首次提交前作业已在另一窗口恢复又再次暂停，现有请求无法指定预期游标。先用轮询换版场景评估提示和确认失效，修改接口前另行确认。首批两项可以分别撤回页面与事务辅助代码，保留回归用例定位问题，无数据库迁移。
 

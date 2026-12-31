@@ -1,7 +1,7 @@
 # 文章时间与连续阅读
 
 > 状态：已实现
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 > 关联 ADR：[0047-publication-time.md](../20-adr/0047-publication-time.md)
 
 ## 目标
@@ -28,9 +28,13 @@
 
 ## 边界与异常
 
+主动跨页连续阅读时先核对目标页再切换文章。离开当前结果、历史往返或关闭窗口后，先前的请求不得改变地址、正文或错误提示。
+
 结果随存量变化，连续阅读不提供跨请求数据库快照。
 
 ## 验收结论
+
+[article-navigation.spec.ts](../../web/tests/article-navigation.spec.ts) 验证空结果回退、历史往返、迟到成功和失败、错页后的重新查询与原文定位。[identifiers.test.ts](../../web/src/api/identifiers.test.ts) 单独核对分页元数据与记录位置。
 
 2026-12-26 在本机使用已登记原文及隔离 PostgreSQL 验收。
 

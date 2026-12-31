@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useListParams } from '../lib/useListParams'
 import type { SourceFilters } from '../api/endpoints/raw-data'
 import { Pagination } from '../components/data/Pagination'
 import { EmptyState } from '../components/feedback/EmptyState'
-import { ErrorState } from '../components/feedback/ErrorState'
+import { ErrorState, InvalidFilters } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Button, RefreshButton } from '../components/ui/Button'
@@ -16,23 +17,34 @@ import { dataLabels, execLabels } from '../features/raw-data/labels'
 import { Metadata, Reader } from '../features/raw-data/Reader'
 import { useSources, useRefreshRaw } from '../features/raw-data/queries'
 import { cn } from '../lib/cn'
-import { patchParams, positiveInt } from '../lib/listParams'
+import { filterId, patchParams, positiveInt } from '../lib/listParams'
 
 /** 允许从渠道页直接进入，URL 只保存用户实际提交的筛选。 */
-function readFilters(params: URLSearchParams): SourceFilters {
+function readFilters(params: URLSearchParams): SourceFilters | undefined {
+  const categoryId = filterId(params, 'categoryId')
+  const channelId = filterId(params, 'channelId')
+  const [detail, duplicate] = params.getAll('hasDetail')
+  // 未指定时不限，只有明确的 false 才能过滤掉有详情的资源。
+  if (
+    categoryId === null ||
+    channelId === null ||
+    duplicate !== undefined ||
+    (detail !== undefined && detail !== 'true' && detail !== 'false')
+  )
+    return
   const get = (name: string) => params.get(name) || undefined
   return {
     page: positiveInt(get('page')) ?? 1,
     pageSize: 20,
-    categoryId: positiveInt(get('categoryId')),
-    channelId: positiveInt(get('channelId')),
+    categoryId,
+    channelId,
     from: get('from'),
     to: get('to'),
     execStatus: get('execStatus'),
     dataStatus: get('dataStatus'),
     adapter: get('adapter'),
     recordKey: get('recordKey'),
-    hasDetail: get('hasDetail') === undefined ? undefined : get('hasDetail') === 'true',
+    hasDetail: detail === undefined ? undefined : detail === 'true',
   }
 }
 
@@ -187,10 +199,15 @@ function FilterBar({ filters, apply }: { filters: SourceFilters; apply: Apply })
 
 /** 宽屏三栏联动，窄屏阅读时保留能返回原筛选与页码的链接。 */
 export default function RawDataPage() {
-  const [params] = useSearchParams()
+  const params = useListParams()
+  const filters = readFilters(params)
+  return filters ? <Browser filters={filters} params={params} /> : <InvalidFilters to="/raw-data" />
+}
+
+/** 分类导航、列表和阅读器必须使用同一个已校验的地址。 */
+function Browser({ filters, params }: { filters: SourceFilters; params: URLSearchParams }) {
   const { id } = useParams()
   const sourceId = positiveInt(id)
-  const filters = readFilters(params)
   const navigate = useNavigate()
   const sources = useSources(filters)
   const { busy, refresh } = useRefreshRaw()

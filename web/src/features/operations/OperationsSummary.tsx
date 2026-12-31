@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
+import { useListParams } from '../../lib/useListParams'
 import { TableTime } from '../../components/data/DataTable'
 import { ErrorState } from '../../components/feedback/ErrorState'
 import { LoadingState } from '../../components/feedback/LoadingState'
@@ -27,7 +28,7 @@ function absoluteTime(value: string) {
 
 /** 保留筛选意图，监控失败时不把过期的快照显示为正常。 */
 export function OperationsSummary({ query, alerts, onJob }: Props) {
-  const [params] = useSearchParams()
+  const params = useListParams()
   const [level, setLevel] = useState('')
   if (query.isError)
     return <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />

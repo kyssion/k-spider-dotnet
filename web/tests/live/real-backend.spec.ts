@@ -54,6 +54,26 @@ test.describe('真实后端', () => {
 
   // 仅自包含包演练固定装载这三份真实原文。普通联调库没有固定文章集。
   if (process.env.K_SPIDER_REHEARSAL_ARTICLES === '1') {
+    test('演练库按完整长整数筛选，不误列全部渠道和资源', async ({ page }) => {
+      // 这两个编号在固定演练数据中不存在，筛选遗漏时会命中测试渠道与原文。
+      const category = '9007199254740993'
+      const channel = '9223372036854775807'
+      const channels = page.waitForResponse('**/api/channels?*')
+      await page.goto('/channels?category=' + category)
+      const list = await channels
+      expect(list.ok()).toBe(true)
+      expect(new URL(list.url()).searchParams.get('categoryId')).toBe(category)
+      await expect(page.getByText('没有符合条件的渠道')).toBeVisible()
+      const sources = page.waitForResponse('**/api/raw-data/sources?*')
+      await page.goto('/raw-data?channelId=' + channel + '&hasDetail=true')
+      const resources = await sources
+      expect(resources.ok()).toBe(true)
+      expect(new URL(resources.url()).searchParams.get('channelId')).toBe(channel)
+      await expect(page.getByText('暂无资源')).toBeVisible()
+      await page.getByRole('link', { name: '重置', exact: true }).click()
+      await expect(page.getByRole('link', { name: /1 条详情/ }).first()).toBeVisible()
+    })
+
     test('演练库分渠道统计保留未适配原文并可直接核对', async ({ page }) => {
       await page.goto('/operations')
       await page.getByText('分渠道文章质量', { exact: true }).click()
@@ -102,6 +122,13 @@ test.describe('真实后端', () => {
       await expect(dialog.locator('pre')).toContainText('吴清主席会见沙特投资部助理大臣穆巴拉克')
       await dialog.getByRole('button', { name: '返回文章' }).click()
       await expect(dialog.locator('article')).toContainText('双方就加强中沙资本市场合作')
+      await expect(dialog.getByRole('button', { name: '下一篇' })).toBeDisabled()
+      await page.goBack()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByLabel('关键词')).toHaveValue('')
+      await page.goForward()
+      await expect(page.getByLabel('关键词')).toHaveValue('吴清')
+      await expect(dialog).toHaveCount(0)
     })
   }
 

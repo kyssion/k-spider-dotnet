@@ -239,7 +239,11 @@ export interface Operations {
  * @returns 不含正文的结果页。
  */
 export function listArticles(filters: ArticleFilters, signal?: AbortSignal) {
-  return apiPage<Article>('/api/articles' + buildQuery({ ...filters, pageSize: 20 }), { signal })
+  return apiPage<Article>(
+    '/api/articles' + buildQuery({ ...filters, pageSize: 20 }),
+    { signal },
+    filters.page,
+  )
 }
 
 /**

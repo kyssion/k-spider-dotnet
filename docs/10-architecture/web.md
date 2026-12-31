@@ -163,7 +163,9 @@ app → pages → features → components
 - 写操作等待相关查询刷新，不做乐观更新。[PauseChannelDialog.tsx](../../web/src/features/channels/PauseChannelDialog.tsx) 和 [taskActions.ts](../../web/src/features/tasks/taskActions.ts) 遇到 `409` 保留冲突提示并撤下原确认。重读成功后按最新状态重新发起操作。恢复渠道同样在冲突后重读。读取失败时不沿用旧数据写入，重试只发查询。
 - 运行保障页的 [ResumeDialog.tsx](../../web/src/features/operations/ResumeDialog.tsx) 与 [FaultPanel.tsx](../../web/src/features/operations/FaultPanel.tsx) 通过 [useDiagnosticNavigation.ts](../../web/src/features/operations/useDiagnosticNavigation.ts) 把恢复目标限定在打开时的历史位置。作业、主机或隔离恢复失败后禁用原确认，[queries.ts](../../web/src/features/operations/queries.ts) 等待活动查询刷新，关闭窗口后按最新列表重新核对。重放作业编号不变也要复核续读位置。新建重放仍使用独立的请求编号。
 - [query-client.ts](../../web/src/app/query-client.ts) 默认对网络异常和 5xx 最多重试两次。状态小于 500 的 `ApiError` 和写请求默认不重试，具体查询可单独关闭重试。
+- [useListParams.ts](../../web/src/lib/useListParams.ts) 按当前查询串建立快照。页面提交完整的 `URLSearchParams`，历史写入与替换仍交给 React Router。渠道编辑、任务行选择按查询串决定是否清除，运行保障的确认则绑定完整历史位置。
 - 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
+- [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 的 `category` 与 [RawDataPage.tsx](../../web/src/pages/RawDataPage.tsx) 的 `categoryId`、`channelId` 用 `filterId` 区分缺省、正长整数和非法值。超过 JS 安全范围的有效编号按十进制文本查询，不能预填数字关联主键。资源的 `hasDetail` 只接受 `true` 和 `false`。这些单值条件为空、重复或非法时不挂载列表、行操作和阅读器，保留原地址，提供重置链接。
 - [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 的渠道筛选只经过查询字符串，保留原文供服务端按长整数解析。先转成 JS 数字可能查询另一个渠道，静默丢弃非法条件又会扩大查询范围。
 - [client.ts](../../web/src/api/client.ts) 的 `apiPage`、`apiRows` 和 `apiDetail` 校验需要按数字主键定位的响应。列表内任一主键无法表示为正安全整数，或详情编号与请求不符，整次查询按异常响应处理。发起写入前再次校验目标及分类关联编号。主机核对和暂停作业按用户确认的对象选择端点，主机使用 UUID。
 - [format.ts](../../web/src/lib/format.ts) 对任务快照、渠道配置和原文预览只调整 JSON 的结构空白，避免重新序列化改变数字、重复键和转义。原文复制和下载仍使用未格式化内容。
@@ -231,6 +233,8 @@ app → pages → features → components
 
 文章页按 [admin.md](admin.md)「文章阅读筛选」保留日期、渠道、状态、关键词和页码。可在抽屉连续翻阅并核对当前原文，源站发布时间与最近加工分开显示。快讯预设按 [crawler.md](crawler.md)「列表全文快讯」锁定分页与写入方式，不主动开启调度。
 
+[ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 只在抽屉主动跨页时替换当前历史条目并沿用阅读位置。普通导航重新建立列表，卸载或关闭时使旧翻页回调失效。文章查询在进入缓存前由 [client.ts](../../web/src/api/client.ts) 核对请求页码、页大小、总数与末行位置。结果收缩允许返回空页。跨页失败、空页、页大小改变或相邻条目重复时保留当前稿件与地址。
+
 ## 配置
 
 - 开发期 Vite 将 `/api` 代理到 admin REST 端口，端口分配见 [dev-workflow.md](../30-guides/dev-workflow.md)「端口」。
@@ -255,6 +259,8 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-31 M28.3–4 在 `aad33c5` 上增加筛选和阅读保护后，JS gzip 达到 140156 字节。统一读取列表参数、提交导航及清除过期选择后，执行 `pnpm --dir web run build` 和 `pnpm --dir web run check:bundle --routes`。六条入口路由加载 123983 字节，另外四条多加载 15965 字节。全包 JS 原始大小 444798 字节，gzip 139948 字节，原预算余量 52 字节。十条路由 CSS gzip 均为 7809 字节。
 
 2026-12-31 M28.1 沿用下述构建和十条路由的测量方法。相对 `d811177`，入口 JS gzip 保持 123954 字节，数据块增至 15792 字节。全包 JS 原始大小为 444478 字节，gzip 为 139746 字节，预算余量为 254 字节。各路由 CSS gzip 均为 7809 字节。
 

@@ -1,15 +1,11 @@
-import { useEffect, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useEffect } from 'react'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { useListParams, useScopedSelection } from '../../lib/useListParams'
 import { patchParams } from '../../lib/listParams'
 
 /** 确认只属于打开时的历史位置。切换后立即丢弃，前进回原地址也要重新核对。 */
 export function useRecoveryTarget<T>() {
-  const location = useLocation()
-  const [selection, setSelection] = useState<{ target: T; location: typeof location }>()
-  if (selection && selection.location !== location) setSelection(undefined)
-  const select = (target?: T) =>
-    setSelection(target === undefined ? undefined : { target, location })
-  return [selection?.target, select] as const
+  return useScopedSelection<T>(useLocation())
 }
 
 /** 等待对应区域挂载后再移动焦点。渠道诊断需将表头滚动到视口起点。 */
@@ -25,7 +21,7 @@ export function useSectionFocus(id: 'jobs' | 'diagnostics') {
 
 /** 渠道筛选及锚点都跟随历史记录，快照刷新不会改写地址或重新抢焦点。 */
 export function useDiagnosticNavigation() {
-  const [params] = useSearchParams()
+  const params = useListParams()
   const navigate = useNavigate()
   useSectionFocus('diagnostics')
   const name = params.get('channel') ?? ''

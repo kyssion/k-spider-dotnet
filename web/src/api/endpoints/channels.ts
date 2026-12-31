@@ -14,7 +14,8 @@ import type { ChannelCategoryView, ChannelView, PageResponse } from '../types'
 export interface ChannelListFilters {
   page: number
   pageSize: number
-  categoryId?: number
+  /** 长整数只在查询时按原文传递，不能作为写入的关联主键。 */
+  categoryId?: number | string
   status?: string
 }
 

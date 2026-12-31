@@ -6,7 +6,7 @@ import { Icon } from '../../components/ui/Icon'
 /** 分类树属性；selectedId 为 null 表示不限分类。 */
 export interface CategoryTreeProps {
   categories: ChannelCategoryView[]
-  selectedId: number | null
+  selectedId: number | string | null
   onSelect: (id: number | null) => void
 }
 
@@ -77,7 +77,7 @@ function TreeBranch({
 }: {
   node: TreeNode
   depth: number
-  selectedId: number | null
+  selectedId: CategoryTreeProps['selectedId']
   onSelect: (id: number | null) => void
 }) {
   return (

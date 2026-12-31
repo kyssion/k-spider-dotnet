@@ -1,12 +1,12 @@
-import { useState } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
+import { useListNavigation, useScopedSelection } from '../lib/useListParams'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
 import { Button, RefreshButton } from '../components/ui/Button'
 import { Icon } from '../components/ui/Icon'
 import { TableToolbar } from '../components/data/DataTable'
 import { Pagination } from '../components/data/Pagination'
-import { ErrorState } from '../components/feedback/ErrorState'
+import { ErrorState, InvalidFilters } from '../components/feedback/ErrorState'
 import { LoadingState } from '../components/feedback/LoadingState'
 import { ConfigurationDialog } from '../features/channels/ConfigurationDialog'
 import type { Editor } from '../features/channels/configuration'
@@ -14,7 +14,7 @@ import { CategoryPanel } from '../features/channels/CategoryPanel'
 import { ChannelTable } from '../features/channels/ChannelTable'
 import { useChannelCategories, useChannels } from '../features/channels/queries'
 import { getChannelStatus } from '../lib/status'
-import { listParams, positiveInt } from '../lib/listParams'
+import { filterId, listParams, positiveInt } from '../lib/listParams'
 
 /** 服务端分页固定页大小；admin 对 pageSize 有上限保护。 */
 const PAGE_SIZE = 20
@@ -26,23 +26,34 @@ const PAGE_SIZE = 20
  * 恢复直接执行；成功后失效渠道查询。
  */
 export function ChannelsPage() {
+  const list = useListNavigation()
+  const [params] = list
+  const categoryId = filterId(params, 'category')
+  // 先隔离无效地址，避免停用查询后仍展示缓存中的未筛选行和操作。
+  return categoryId === null ? (
+    <InvalidFilters to="/channels" />
+  ) : (
+    <ChannelList list={list} categoryId={categoryId} />
+  )
+}
+
+/** 查询允许长整数，只有可精确定位的分类才能预填到写入表单。 */
+function ChannelList({
+  list,
+  categoryId,
+}: {
+  list: ReturnType<typeof useListNavigation>
+  categoryId?: number | string
+}) {
   const navigate = useNavigate()
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = list
   const page = positiveInt(searchParams.get('page')) ?? 1
   const status = searchParams.get('status') ?? undefined
-  const categoryId = positiveInt(searchParams.get('category')) ?? null
-  const channels = useChannels({
-    page,
-    pageSize: PAGE_SIZE,
-    status,
-    categoryId: categoryId ?? undefined,
-  })
+  const channels = useChannels({ page, pageSize: PAGE_SIZE, status, categoryId })
   const categories = useChannelCategories()
   // 编辑目标绑定打开时的查询范围。换页或回退时立即清除，同范围刷新失败也保留表单与微秒版本。
   const scope = searchParams.toString()
-  const [editor, setEditor] = useState<(Editor & { scope: string }) | null>(null)
-  if (editor && editor.scope !== scope) setEditor(null)
-  const edit = (value: Editor) => setEditor({ ...value, scope })
+  const [editor, edit] = useScopedSelection<Editor>(scope)
   const updateParam = (key: string, value: string | null) =>
     setSearchParams(listParams(searchParams, key, value))
 
@@ -81,7 +92,7 @@ export function ChannelsPage() {
       <div className="grid items-start gap-4 lg:grid-cols-[184px_minmax(0,1fr)] xl:grid-cols-[208px_minmax(0,1fr)] xl:gap-5">
         <CategoryPanel
           categories={categories}
-          categoryId={categoryId}
+          categoryId={categoryId ?? null}
           onSelect={(id) => updateParam('category', id === null ? null : String(id))}
           onEdit={edit}
         />
@@ -125,9 +136,9 @@ export function ChannelsPage() {
       {editor && (
         <ConfigurationDialog
           editor={editor}
-          selected={categoryId}
+          selected={typeof categoryId === 'number' ? categoryId : null}
           categories={categories.data ?? []}
-          onClose={() => setEditor(null)}
+          onClose={() => edit()}
           onSaved={(createdId) => {
             if (editor.kind === 'category' && (editor.remove || createdId))
               updateParam('category', createdId ? String(createdId) : null)
@@ -142,7 +153,7 @@ export function ChannelsPage() {
               )
                 updateParam('page', String(page - 1))
             }
-            setEditor(null)
+            edit()
           }}
         />
       )}

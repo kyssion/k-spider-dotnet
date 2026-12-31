@@ -4,8 +4,9 @@ import { apiDetail, apiPage, buildQuery, targetId } from '../client'
 export interface SourceFilters {
   page: number
   pageSize: number
-  categoryId?: number
-  channelId?: number
+  /** 查询编号允许保留 Int64 十进制原文。 */
+  categoryId?: number | string
+  channelId?: number | string
   from?: string
   to?: string
   execStatus?: string

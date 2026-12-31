@@ -108,11 +108,29 @@ export async function apiRows<T extends Identified>(path: string) {
  * 分页响应必须包含列表，错发的数组不能当成空页。
  * @param path 已含筛选条件的查询路径。
  * @param init 请求取消等选项。
+ * @param expectedPage 连续阅读时核对页码与分页边界，禁止错误页进入目标缓存。
  * @returns 核对行主键后的原始分页结果。
  */
-export async function apiPage<T extends Identified>(path: string, init?: RequestInit) {
+export async function apiPage<T extends Identified>(
+  path: string,
+  init?: RequestInit,
+  expectedPage?: number,
+) {
   const page = await apiRequest<PageResponse<T>>(path, init)
   checkRows(page.items)
+  if (expectedPage !== undefined) {
+    // 结果收缩时允许越界空页，有记录时其末行必须落在本次响应的总数内。
+    const count = page.items.length
+    if (
+      page.page !== expectedPage ||
+      !isPositiveInt(page.pageSize) ||
+      !Number.isSafeInteger(page.total) ||
+      page.total < 0 ||
+      count > page.pageSize ||
+      (count && (expectedPage - 1) * page.pageSize + count > page.total)
+    )
+      throw invalidResponse(200)
+  }
   return page
 }
 

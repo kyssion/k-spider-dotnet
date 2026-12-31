@@ -1,4 +1,5 @@
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
+import { useListParams } from '../../lib/useListParams'
 import { diagnosisPath } from '../../lib/diagnostics'
 import { useState } from 'react'
 import type { ArticleFault, DetailFault } from '../../api/endpoints/operations'
@@ -17,7 +18,7 @@ import { useRecoveryTarget } from './useDiagnosticNavigation'
  */
 export function FaultPanel(props: { kind: 'article' | 'detail' }) {
   const label = props.kind === 'detail' ? '详情' : '增量'
-  const [params] = useSearchParams()
+  const params = useListParams()
   const [history, setHistory] = useState<number[]>([0])
   const [selected, setSelected] = useRecoveryTarget<ArticleFault | DetailFault>()
   const query = useFaults(props.kind, history.at(-1) ?? 0)

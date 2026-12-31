@@ -12,8 +12,8 @@ import type { useChannelCategories } from './queries'
 interface Props {
   /** 查询失败时保留重试入口，窄屏也要让错误可见。 */
   categories: ReturnType<typeof useChannelCategories>
-  /** URL 指定的分类，空值表示全部渠道。 */
-  categoryId: number | null
+  /** 仅 null 表示全部。超出安全范围的文本筛选不能匹配编辑目标。 */
+  categoryId: number | string | null
   /** 由页面合并其余筛选并重置页码。 */
   onSelect: (id: number | null) => void
   /** 把本次选中的分类快照交给页面，避免刷新时换成其他编辑对象。 */

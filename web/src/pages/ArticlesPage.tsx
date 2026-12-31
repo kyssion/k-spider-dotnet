@@ -1,5 +1,6 @@
-import { useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useLayoutEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { useListNavigation } from '../lib/useListParams'
 import { filterFields, patchParams, positiveInt } from '../lib/listParams'
 import { useArticlePage, useArticles } from '../features/operations/queries'
 import { ArticleDrawer, ArticleState } from '../features/operations/ArticleDrawer'
@@ -32,7 +33,15 @@ function MatchContext({ text, term }: { text: string; term: string }) {
 
 /** 可复制筛选地址，从详情返回时保留原来的页码。 */
 export default function ArticlesPage() {
-  const [params, setParams] = useSearchParams()
+  const location = useLocation()
+  // 只有抽屉主动跨页时沿用原位置。普通导航重建阅读状态，前进也不会复活旧选择。
+  const reading = location.state?.reading ?? location.key
+  return <ArticleResults key={reading} reading={reading} />
+}
+
+/** 同一轮连续阅读可替换地址中的页码，选中项和在途请求只属于本次挂载。 */
+function ArticleResults({ reading }: { reading: string }) {
+  const [params, setParams] = useListNavigation()
   const [selected, setSelected] = useState<number>()
   const filters = {
     q: params.get('q') ?? '',
@@ -49,6 +58,13 @@ export default function ArticlesPage() {
   const [moveError, setMoveError] = useState<string>()
   // 关闭或浏览器回退之后，迟到的翻页请求不得重新打开抽屉或覆盖地址栏。
   const generation = useRef(0)
+  useLayoutEffect(
+    () => () => {
+      // 离开再回来时地址可能完全相同，不能只比较 URL。保留其他订阅者仍在读取的请求。
+      generation.current++
+    },
+    [],
+  )
   const page = query.data
   const index = page?.items.findIndex((row) => row.id === selected) ?? -1
   /** 只在当前页没有相邻稿件时才请求另一页。
@@ -73,11 +89,11 @@ export default function ArticlesPage() {
         const other = await getPage({ ...filters, page: target })
         if (current !== generation.current || location !== window.location.href) return
         const item = other.items.at(step === 1 ? 0 : -1)
-        if (!item || item.id === selected) {
+        if (!item || item.id === selected || other.pageSize !== page.pageSize) {
           setMoveError('结果已变化，请刷新列表')
           return
         }
-        setParams(patchParams(params, { page: target }), { replace: true })
+        setParams(patchParams(params, { page: target }), { replace: true, state: { reading } })
         setSelected(item.id)
       } catch {
         if (current === generation.current) setMoveError('翻页失败，请重试')
@@ -152,7 +168,7 @@ export default function ArticlesPage() {
             defaultValue={filters.publishedTo}
           />
           <Button type="submit">搜索</Button>
-          <Button variant="outline" type="reset" onClick={() => setParams({})}>
+          <Button variant="outline" type="reset" onClick={() => setParams(new URLSearchParams())}>
             重置
           </Button>
         </form>

@@ -23,6 +23,25 @@ export function positiveInt(value: string | null | undefined) {
 }
 
 /**
+ * 分类和渠道筛选可查询正 Int64，只有安全整数才能参与本地选中与编辑。
+ * @param params 当前地址，显式空值或重复值不能当成未指定。
+ * @param key 单值编号字段。
+ * @returns 缺省为 undefined，非法为 null，超出安全范围的合法编号保留原文。
+ */
+export function filterId(params: URLSearchParams, key: string) {
+  const values = params.getAll(key)
+  if (!values.length) return
+  const value = values[0]
+  if (
+    values.length !== 1 ||
+    !/^0*[1-9]\d{0,18}$/.test(value) ||
+    BigInt(value) > 9223372036854775807n
+  )
+    return null
+  return positiveInt(value) ?? value
+}
+
+/**
  * 仅从本次提交的表单读取指定文本条件，保留空串供局部更新清除旧筛选。
  * @param form 当前列表的筛选表单。
  * @param keys 属于该列表的输入框或单选字段名。

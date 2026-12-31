@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { Icon } from '../ui/Icon'
 import { Button } from '../ui/Button'
 
@@ -6,6 +7,18 @@ export interface ErrorStateProps {
   title?: string
   message?: string
   onRetry?: () => void
+}
+
+/** 非法地址没有可安全重试的请求，只有用户主动重置后才能解除筛选。 */
+export function InvalidFilters({ to }: { to: string }) {
+  return (
+    <p role="alert" className="p-4 text-center">
+      筛选条件无效，请检查地址或{' '}
+      <Link className="panel-link" to={to}>
+        重置筛选
+      </Link>
+    </p>
+  )
 }
 
 /** 统一错误态；不展示堆栈，只展示可操作信息。 */

@@ -1,7 +1,7 @@
 # 0002. 原始数据只读浏览
 
 > 状态：已实现
-> 最后更新：2026-12-16
+> 最后更新：2026-12-31
 > 关联 ADR：[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)（数据契约见 [data-model.md](../10-architecture/data-model.md)，页面与接口边界见 [web.md](../10-architecture/web.md) 与 [admin.md](../10-architecture/admin.md)）
 
 ## 目标
@@ -97,6 +97,8 @@
 
 ## 边界与异常
 
+资源查询须保留地址中的渠道、直属分类和详情条件。无法识别筛选值时应允许重置，禁止静默切换到更大的查询范围或把无效值解释为无详情。
+
 - 空数据：显示空态，不报错。
 - 超大 raw：详情返回 base64；前端默认截断展示并提供下载，避免一次性渲染超大文本。
 - 二进制或非 UTF-8 raw：按 UTF-8 解码失败时显示十六进制/下载入口，不静默丢弃。
@@ -104,6 +106,8 @@
 - 网络失败：统一错误态，可重试；不得乐观显示不存在的数据。
 
 ## 验收结论
+
+[list-scope.spec.ts](../../web/tests/list-scope.spec.ts) 核对原始数据和渠道导航使用同一分类条件、详情否定筛选和异常地址的历史往返。[real-backend.spec.ts](../../web/tests/live/real-backend.spec.ts) 在演练库核对长整数渠道查询为空，重置后恢复可见资源。
 
 2026-12-16 补齐 [RawDataPage.tsx](../../web/src/pages/RawDataPage.tsx) 与 [Reader.tsx](../../web/src/features/raw-data/Reader.tsx)。时间按 UTC 输入，详情目录与资源列表独立翻页。长文本支持逐段查看，二进制保留限长预览。单条读取仍传输完整载荷。
 

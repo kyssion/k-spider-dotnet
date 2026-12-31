@@ -9,8 +9,6 @@
 
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
-| 107 | 文章页切换历史范围后仍展示已离开的稿件 | 抽屉内仍能按旧稿件核对原文或进入重放 | 在 Chromium 用 [operations.ts](../../web/tests/fixtures/operations.ts) 的文章夹具，让带关键词的查询返回一条、无关键词时返回空列表。搜索「产业」并打开正文，回退至 `/articles` 后仍有一个抽屉且旧正文可见 | [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 按阅读范围管理选中项和跨页回调，验收见 [roadmap.md](roadmap.md) M28.4 |
-| 106 | 非法值和合法长整数都可能丢失筛选，非法详情标记被解释为否 | 可能在预期范围外显示可操作的渠道，或排除有详情的资源 | Chromium 离线拦截生产构建。`/channels?category=abc` 与 `/raw-data?channelId=abc` 均发出无对应条件的查询。分别把编号换为 `9007199254740993` 也会丢失条件。`hasDetail=maybe` 和 `hasDetail=false` 都发出 `false`。合法分类 2、渠道 7 和 `true` 正常传递 | 保留合法长整数的十进制原值，区分未指定与不合法，见 [roadmap.md](roadmap.md) M28.3 |
 | 101 | 前端开发依赖审计有 3 条中等级别提示，涉及 2 个公告 | ESLint 工具链使用 [pnpm-lock.yaml](../../web/pnpm-lock.yaml) 中的 minimatch 11.0.22 及其依赖 @isaacs/nonrecursive-glob-match 1.1.10 | 2026-12-31 执行 `pnpm --dir web audit --audit-level moderate --registry https://registry.npmjs.org/ --json`，返回 GHSA-p9q2-3w37-w9wr 和 GHSA-69rp-mmxg-f33g，后者同时列出两个包。高危和严重均为 0 | 单独核对 [pnpm-workspace.yaml](../../web/pnpm-workspace.yaml) 的覆盖范围与锁文件。按审计修复范围分别验证 11.0.25、1.1.11 或更高兼容版本，复测冻结安装、检查规则和中等级别审计 |
 | 26 | 证监会要闻实站试采尚未通过 | 现站详情入库和加工缺少实证 | [testing.md](../30-guides/testing.md)「四站小批量实测」 | 核实官方公开直达入口与访问条件，取得授权后再小批量复测，保留跳转限制 |
 | 73 | 大库全文检索并发超时 | 偏载时共享名额可能拖慢轻载客户端。隔离测试按日期预留能缩短单日等待，仍有宽日期超期 | [measurements.md](../30-guides/measurements.md)「多客户端检索与日期预留」「检索排队和请求期限」及「隔离库文章检索索引对照」 | 对照固定预留和临时借用，核对后到请求的等待与取消，保留字面匹配和精确总数 |
@@ -20,6 +18,8 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 107 | 搜索后打开文章，回退到空列表仍能核对旧稿或进入重放 | [article-navigation.spec.ts](../../web/tests/article-navigation.spec.ts) 在旧实现上仍观察到一个抽屉。修复后对照历史往返、错页重试及响应晚于关闭或重新打开的情况，核对正文、地址、原文与重放编号。 |
+| 106 | 非数字或合法长整数导致分类和渠道条件消失，`hasDetail=maybe` 被当成否 | [list-scope.spec.ts](../../web/tests/list-scope.spec.ts) 在旧实现上以 `9007199254740993` 筛选分类却未发送该参数。修复后核对非法地址的请求数、缓存操作入口和长整数原文，见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 105 | 单条存储拒写后登记隔离或重放退避又失败，调用方只看到后一次错误 | [DetailWritesLiveTests.cs](../../tests/k-spider-crawler-tests/DetailWritesLiveTests.cs) 和 [RecoveryFailureLiveTests.cs](../../tests/k-spider-process-tests/RecoveryFailureLiveTests.cs) 在旧实现上收到 22012，原始 23514 被遮蔽。修复后分别检查两次 SQLSTATE、脱敏输出、回滚结果和首次有效登记，见 [system-overview.md](../10-architecture/system-overview.md)「事务故障」。 |
 | 104 | 重放或隔离恢复失败后仍能原地再提交，作业筛选回退后旧确认仍在 | [recovery-conflicts.spec.ts](../../web/tests/recovery-conflicts.spec.ts) 构造同一作业在另一游标再次暂停、记录消失、回执中断、两类隔离记录换号和历史往返。逐次核对恢复路径与写入次数，处理见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 103 | 重放拒写后增量也报错，调用方只能看到后者 | [CycleLiveTests.cs](../../tests/k-spider-process-tests/CycleLiveTests.cs) 在修复前分别收到 P0001 与 22012，遮蔽了重放的 23514。修复后验证两条异常链和实际提交结果，汇报边界见 [process.md](../10-architecture/process.md)「周期与重放作业」。 |

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useListNavigation, useScopedSelection } from '../lib/useListParams'
 import { Input } from '../components/ui/Input'
 import { PageHeader } from '../components/layout/PageHeader'
 import { Card } from '../components/ui/Card'
@@ -32,7 +32,7 @@ const PAGE_SIZE = 20
  * `?task=` 用于从总览直接定位最近失败的任务。
  */
 export function TasksPage() {
-  const [searchParams, setSearchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useListNavigation()
   const page = positiveInt(searchParams.get('page')) ?? 1
   const status = searchParams.get('status') ?? undefined
   const nodeId = searchParams.get('nodeId') || undefined
@@ -40,21 +40,20 @@ export function TasksPage() {
   const tasks = useTasks({ page, pageSize: PAGE_SIZE, status, nodeId }, valid)
   // 行操作只属于打开时的列表。回退时立即丢弃，前进到同一筛选也不能重新激活旧的确认。
   const scope = searchParams.toString()
-  const [selected, setSelected] = useState<{ id: number; retry: boolean; scope: string }>()
-  if (selected && selected.scope !== scope) setSelected(undefined)
+  const [selected, setSelected] = useScopedSelection<{ id: number; retry: boolean }>(scope)
   const [dispatchedId, setDispatchedId] = useState<number | null>(null)
   const taskId = selected?.id ?? positiveInt(searchParams.get('task')) ?? 0
   const onPage = tasks.isError ? undefined : tasks.data?.items.find((item) => item.id === taskId)
 
   /** 列表与重新派发后的跟踪链接共用入口。 */
   function openTask(id: number, retry = false) {
-    setSelected({ id, retry, scope })
+    setSelected({ id, retry })
     setDispatchedId(null)
   }
 
   /** 只清除任务定位参数，保持节点、状态和页码。重试成功后仍可按编号跟踪已移出列表的任务。 */
   function closeDialog(dispatched?: number) {
-    setSelected(undefined)
+    setSelected()
     if (dispatched) setDispatchedId(dispatched)
     if (searchParams.has('task')) {
       // 关闭后退回总览时，不应再经过刚关闭的抽屉。

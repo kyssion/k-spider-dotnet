@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router-dom'
+import { useListNavigation } from '../../lib/useListParams'
 import { useSectionFocus } from './useDiagnosticNavigation'
 import { filterFields, patchParams, positiveInt } from '../../lib/listParams'
 import type { ArticleJob } from '../../api/endpoints/operations'
@@ -22,7 +22,7 @@ function completedLabel(job: ArticleJob) {
 
 /** 作业按地址栏独立轮询，监控失败时仍可查询。恢复前把用户看到的作业游标交给确认框。 */
 export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) {
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useListNavigation()
   const filters = {
     id: params.get('id') ?? '',
     kind: params.get('kind') ?? '',

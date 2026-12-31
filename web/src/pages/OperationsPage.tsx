@@ -1,5 +1,6 @@
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
+import { useListNavigation } from '../lib/useListParams'
 import { PageHeader } from '../components/layout/PageHeader'
 import { RefreshButton } from '../components/ui/Button'
 import { ArticleQualityPanel } from '../features/operations/ArticleQualityPanel'
@@ -19,7 +20,7 @@ import { queryKeys } from '../lib/query-keys'
 /** 监控与作业独立刷新，单侧异常仍可使用另一侧排查。 */
 export default function OperationsPage() {
   const query = useOperations()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useListNavigation()
   const initial = params.get('detail') ?? ''
   const showJob = (id: number) => setParams(jobParams(params, { id: String(id) }))
   // 选中时冻结恢复编号，自动刷新不得把确认操作转移到新许可。

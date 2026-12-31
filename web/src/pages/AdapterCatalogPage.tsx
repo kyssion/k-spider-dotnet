@@ -1,4 +1,5 @@
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
+import { useListNavigation } from '../lib/useListParams'
 import type { AdapterCatalog, AdapterItem } from '../api/endpoints/channels'
 import { PageHeader } from '../components/layout/PageHeader'
 import { DataTable, TableTime, type DataTableColumn } from '../components/data/DataTable'
@@ -105,7 +106,7 @@ function AdapterDetails({
 export function AdapterCatalogPage() {
   const query = useAdapterCatalog()
   const catalog = query.data
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useListNavigation()
   const search = params.get('q') ?? ''
   const role = params.get('type')
   const code = params.get('code')

@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { listParams, patchParams, positiveInt } from './listParams'
+import { filterId, listParams, patchParams, positiveInt } from './listParams'
 
 describe('列表地址', () => {
+  it('查询编号区分缺省、可选中的编号和只允许原文转发的长整数', () => {
+    const read = (search: string) => filterId(new URLSearchParams(search), 'id')
+    expect(read('')).toBeUndefined()
+    expect(read('id=002')).toBe(2)
+    expect(read('id=9007199254740991')).toBe(Number.MAX_SAFE_INTEGER)
+    expect(read('id=9007199254740993')).toBe('9007199254740993')
+    expect(read('id=9223372036854775807')).toBe('9223372036854775807')
+    for (const value of [
+      '',
+      '0',
+      '00',
+      '-1',
+      '2.00',
+      '2e3',
+      '0x1',
+      '1&id=2',
+      '9223372036854775808',
+    ])
+      expect(read('id=' + value)).toBeNull()
+  })
+
   it('清空诊断条件保留作业页、多值与预填编号，重置作业不影响诊断页', () => {
     const current = new URLSearchParams(
       'page=4&kind=replay&channel=a&channelPage=2&detail=5&tag=A&tag=B',

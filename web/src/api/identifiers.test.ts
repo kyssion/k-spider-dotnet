@@ -31,6 +31,20 @@ const reviewId = '32cac01c-daeb-43f9-9c89-549132099751'
 afterEach(() => vi.unstubAllGlobals())
 
 describe('查询主键与操作对象', () => {
+  it.each([
+    { page: 1 },
+    { pageSize: 0 },
+    { pageSize: 1.5 },
+    { total: -1 },
+    { total: 1 },
+    { total: '2' },
+    { items: [{ id: 4 }, { id: 5 }] },
+  ])('错误分页不能写入连续阅读的目标缓存 %j', async (patch) => {
+    const page = { page: 2, pageSize: 1, total: 2, items: [{ id: 5 }], ...patch }
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(page)))
+    await expect(listArticles({ q: '', status: '', page: 2 })).rejects.toMatchObject(invalid)
+  })
+
   // 直接模拟网络原文。构造 JS 对象再序列化会在测试开始前合并这两个编号。
   const rows = '[{"id":9007199254740992},{"id":9007199254740993}]'
   const paged = '{"items":' + rows + '}'
