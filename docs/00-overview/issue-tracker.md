@@ -9,8 +9,6 @@
 
 | # | 问题 | 影响 | 复现/证据 | 处理方向 |
 | --- | --- | --- | --- | --- |
-| 112 | 超过 JS 安全范围的重放区间被舍入，仍可确认恢复 | 页面显示的续读编号与实际区间不符 | 2026-12-31 在隔离 PostgreSQL 中写入暂停作业，起止均为 `9007199254740993`，游标为零。通过真实管理端打开 [ResumeDialog.tsx](../../web/src/features/operations/ResumeDialog.tsx)，显示从 9007199254740992 继续。确认返回 204，库内区间保持原值 | [operations.ts](../../web/src/api/endpoints/operations.ts) 除作业主键外还要核对区间、游标及下一编号是否能精确表示。无法核对时禁止确认，保留其他作业可查 |
-| 111 | 作业列表已轮询到新游标，恢复窗口仍能按旧提示提交 | 另一窗口恢复后又暂停，原确认与本次实际恢复的位置不符 | 2026-12-31 在隔离库打开区间 5–18、游标 8 的暂停作业。另发恢复请求，在库中模拟推进至 12 再次暂停。[JobPanel.tsx](../../web/src/features/operations/JobPanel.tsx) 轮询显示 12 后，旧窗口仍提示从 9 继续。点击返回 204，库内为 queued、游标 12 | 已观察到变更时撤下旧确认，要求重新核对。最终查询后发生的并发变化受现有接口限制，见 [roadmap.md](roadmap.md) M29.3 |
 | 101 | 前端开发依赖审计有 3 条中等级别提示，涉及 2 个公告 | ESLint 工具链使用 [pnpm-lock.yaml](../../web/pnpm-lock.yaml) 中的 minimatch 11.0.22 及其依赖 @isaacs/nonrecursive-glob-match 1.1.10 | 2026-12-31 执行 `pnpm --dir web audit --audit-level moderate --registry https://registry.npmjs.org/ --json`，返回 GHSA-p9q2-3w37-w9wr 和 GHSA-69rp-mmxg-f33g，后者同时列出两个包。高危和严重均为 0 | 单独核对 [pnpm-workspace.yaml](../../web/pnpm-workspace.yaml) 的覆盖范围与锁文件。按审计修复范围分别验证 11.0.25、1.1.11 或更高兼容版本，复测冻结安装、检查规则和中等级别审计 |
 | 26 | 证监会要闻实站试采尚未通过 | 现站详情入库和加工缺少实证 | [testing.md](../30-guides/testing.md)「四站小批量实测」 | 核实官方公开直达入口与访问条件，取得授权后再小批量复测，保留跳转限制 |
 | 73 | 大库全文检索并发超时 | 偏载时共享名额可能拖慢轻载客户端。隔离测试按日期预留能缩短单日等待，仍有宽日期超期 | [measurements.md](../30-guides/measurements.md)「多客户端检索与日期预留」「检索排队和请求期限」及「隔离库文章检索索引对照」 | 对照固定预留和临时借用，核对后到请求的等待与取消，保留字面匹配和精确总数 |
@@ -20,6 +18,8 @@
 
 | # | 问题 | 结论 |
 | --- | --- | --- |
+| 112 | 超出安全整数的重放区间被舍入后仍可确认 | 隔离库中起止均为 `9007199254740993`，旧窗口提示从 `9007199254740992` 继续且提交返回 204。修复后通过真实管理端重测，该行提示无法核对，无恢复按钮、无新增 POST。库内仍为 paused，起止原值、游标 0。混合列表回归见 [recovery-conflicts.spec.ts](../../web/tests/recovery-conflicts.spec.ts)。 |
+| 111 | 已读到新的暂停游标，旧窗口仍按原提示提交 | 隔离库区间 5–18，打开确认后另发恢复请求，模拟游标从 8 推进到 12 再次暂停。旧实现提示从 9 继续仍返回 204。修复后轮询使旧窗口失效，发出 0 次 POST。重新打开提示从 13 继续，提交 1 次返回 204，库内 queued、游标 12。最后一次读取后的并发边界见 [roadmap.md](roadmap.md)「M29 回归与回退」。 |
 | 110 | 任务重试冲突后仍是失败状态，旧的确认按钮继续生效 | [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 在旧构建的列表和详情链接两条路径均观察到一个未撤下的确认按钮。修复后重读新原因，须主动发起新确认才会发出第二次 POST，规则见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 109 | 截断长取消原因时切断代理对，或原因含空字符，取消返回 500 | [TaskReasonLiveTests.cs](../../tests/k-spider-admin-tests/Live/TaskReasonLiveTests.cs) 在原实现上复现两次 500。修复后读取实际持久化原因并检查重复取消，推送失败和放弃沿用同一处理，见 [admin.md](../10-architecture/admin.md)「调度」。 |
 | 108 | 列表中断时失败页也无法登记，原始原因丢失 | [PageReportingLiveTests.cs](../../tests/k-spider-crawler-tests/PageReportingLiveTests.cs) 在旧实现上仅得到补记的 PostgreSQL 异常。修复后核对 HTTP 状态、解析异常或原页的 23514 与补记的 22012，异常输出不含载荷。处理见 [crawler.md](../10-architecture/crawler.md)「持续采集和回填」。 |

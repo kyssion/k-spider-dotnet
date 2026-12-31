@@ -4,7 +4,6 @@ import {
   listArticleFaults,
   listDetailFaults,
   resumeDetailFault,
-  type ArticleJob,
   type ArticleFault,
   type DetailFault,
   resumeArticleFault,
@@ -95,7 +94,7 @@ export function useReplay() {
 }
 
 /** 主机必须使用本次核对编号，不可与重放作业编号互换。 */
-export type ResumeTarget = ArticleJob | { host: string; id: string }
+export type ResumeTarget = { id: number; nextId: number } | { host: string; id: string }
 
 /** 作业用数值编号，主机核对用独立 UUID。冲突或回执丢失时重新读取状态，不重发写请求。 */
 export function useResumeOperation() {

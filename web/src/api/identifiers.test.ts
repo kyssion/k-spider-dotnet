@@ -63,6 +63,61 @@ describe('查询主键与操作对象', () => {
     await expect(read()).rejects.toMatchObject(invalid)
   })
 
+  it.each([
+    ['9007199254740993', '9007199254740994', '0'],
+    ['5', '9007199254740993', '8'],
+    ['5', '18', '9007199254740993'],
+    ['5', '9007199254740991', '9007199254740991'],
+    ['0', '18', '0'],
+    ['5', '4', '0'],
+    ['5', '18', '4'],
+    ['5', '18', '19'],
+    ['5', '18', '-1'],
+    ['5', '18', 'null'],
+    ['5', '18', '"8"'],
+    ['5', '18', '8.5'],
+  ])('重放 [%s, %s] 的游标 %s 不可续读时只屏蔽本行位置', async (from, to, last) => {
+    // 保留线上 JSON 数字的十进制原文，确保被测路径真正经历解码和精度损失。
+    const body = `{"items":[
+      {"id":1,"kind":"replay","status":"paused","fromId":${from},"toId":${to},"lastId":${last}},
+      {"id":2,"kind":"replay","status":"paused","fromId":5,"toId":18,"lastId":0,"updatedAt":"2026-12-23T09:00:00Z"}
+    ]}`
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body)))
+    const { items } = await listArticleJobs({ id: '', kind: '', status: '', page: 1 })
+    expect(items).toMatchObject([
+      { id: 1, fromId: null, toId: null, lastId: null, resume: null },
+      { id: 2, fromId: 5, toId: 18, lastId: 0, resume: { id: 2, nextId: 5 } },
+    ])
+  })
+
+  it('仅暂停重放可从安全边界继续，完成末条、排队和增量记录保留原游标', async () => {
+    const limit = Number.MAX_SAFE_INTEGER
+    const job = {
+      kind: 'replay',
+      fromId: 5,
+      toId: limit,
+      lastId: limit - 1,
+      updatedAt: '2026-12-23T09:00:00Z',
+    }
+    const items = [
+      { ...job, id: 1, status: 'paused' },
+      { ...job, id: 2, status: 'paused', fromId: limit, lastId: 0 },
+      { ...job, id: 3, status: 'completed', lastId: limit },
+      { ...job, id: 4, status: 'queued' },
+      { id: 5, kind: 'incremental', status: 'completed', lastId: 8 },
+    ]
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ items })))
+    const page = await listArticleJobs({ id: '', kind: '', status: '', page: 1 })
+    expect(page.items).toMatchObject(items)
+    expect(page.items.map((row) => row.resume)).toMatchObject([
+      { id: 1, nextId: limit },
+      { id: 2, nextId: limit },
+      null,
+      null,
+      null,
+    ])
+  })
+
   it('分页与数组响应不能互换', async () => {
     vi.stubGlobal(
       'fetch',

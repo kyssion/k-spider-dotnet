@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useReplay } from './queries'
-import { positiveInt } from '../../lib/listParams'
+import { isPositiveInt, positiveInt } from '../../lib/listParams'
 import { TableToolbar } from '../../components/data/DataTable'
 import { Button } from '../../components/ui/Button'
 import { Card } from '../../components/ui/Card'
@@ -15,14 +15,13 @@ function restorePending() {
   const items: Replay[] = []
   try {
     const saved = JSON.parse(sessionStorage.getItem(receiptKey) ?? '[]')
-    if (!Array.isArray(saved)) throw new Error('重放记录格式错误')
+    if (!Array.isArray(saved)) return { items, unavailable: true }
     for (const entry of saved) {
       if (!entry || typeof entry !== 'object') continue
       const { fromId, toId, requestId } = entry
       if (
-        Number.isSafeInteger(fromId) &&
-        Number.isSafeInteger(toId) &&
-        fromId > 0 &&
+        isPositiveInt(fromId) &&
+        isPositiveInt(toId) &&
         fromId <= toId &&
         typeof requestId === 'string' &&
         /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(requestId)
@@ -101,11 +100,9 @@ export function ReplayPanel({
           />
           <Button type="submit">提交重放</Button>
         </form>
-        <p className="text-muted-foreground">
-          按详情编号重读已有原文，包含两个端点。周期加工进程会分批处理。
-        </p>
+        <p className="text-muted-foreground">周期加工按详情编号分批重读原文，含首尾。</p>
         {pending.unavailable && (
-          <p role="alert">会话存储不可用，请在离开前核对作业记录，刷新可能丢失重试编号。</p>
+          <p role="alert">会话存储不可用，刷新可能丢失重试编号。离开前请核对作业。</p>
         )}
         {pending.items.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
@@ -174,10 +171,10 @@ export function ReplayPanel({
           }
         >
           <p>
-            将重新加工详情 #{range.fromId} 至 #{range.toId}，覆盖对应文章结果，保留采集原文。
+            将重新加工详情 #{range.fromId} 至 #{range.toId}，覆盖文章结果，保留原文。
           </p>
           {pending.items.includes(range) && (
-            <p>将用原请求编号重试。原作业仍保留时返回原编号，已清理时会新建作业。</p>
+            <p>用原请求编号重试。原作业还在时返回原编号，已清理则新建作业。</p>
           )}
           {replay.error && (
             <p role="alert" className="text-destructive">

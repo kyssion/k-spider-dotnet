@@ -31,7 +31,7 @@
 - Vitest + Testing Library + jsdom（组件测试，仅 devDependencies）；
 - Playwright（页面 E2E）。
 
-不引入运行时 UI 组件库、表格库或表单库：基础组件用原生 HTML + Tailwind + `clsx` / `tailwind-merge`
+不引入运行时 UI 组件库、表格库或表单库：基础组件用原生 HTML + Tailwind + `tailwind-merge`
 与自建 Icon 组件；表格用自定义 DataTable，大列表和作业历史均由服务端分页；表单用受控组件 + 轻量校验。决策见
 [0012-web-minimal-stack-and-component-tests.md](../20-adr/0012-web-minimal-stack-and-component-tests.md)。
 
@@ -162,7 +162,9 @@ app → pages → features → components
 - [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 维护 URL、筛选、分页与配置窗口。[CategoryPanel.tsx](../../web/src/features/channels/CategoryPanel.tsx) 负责分类树和窄屏收起后的键盘焦点。[queries.ts](../../web/src/features/channels/queries.ts) 仅在分类、状态和页大小不变时保留旧页。[ChannelTable.tsx](../../web/src/features/channels/ChannelTable.tsx) 在占位期间禁用行写操作，切换查询范围时清除暂停确认和恢复错误。配置窗口同样绑定打开时的范围，独立于列表加载状态，冲突后重读失败仍保留草稿。
 - [ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 按渠道主键隔离暂停、恢复和建单状态。[TasksPage.tsx](../../web/src/pages/TasksPage.tsx) 的行选择只在打开时的查询范围内有效。地址变化时清除行选择，按新地址的任务参数定位。抽屉切换范围或编号就重新建立确认状态，同范围、同编号的数据更新沿用原操作意图。
 - 写操作等待相关查询刷新，不做乐观更新。[PauseChannelDialog.tsx](../../web/src/features/channels/PauseChannelDialog.tsx) 和 [taskActions.ts](../../web/src/features/tasks/taskActions.ts) 遇到 `409` 保留冲突提示并撤下原确认。任务重读后即使仍为同一种失败，也要重新点「重新执行」再确认，不能切换成取消。`503` 明确返回推送失败时仍可手动再试。恢复渠道同样在冲突后重读。读取失败时不沿用旧数据写入，重试只发查询。
-- 运行保障页的 [ResumeDialog.tsx](../../web/src/features/operations/ResumeDialog.tsx) 与 [FaultPanel.tsx](../../web/src/features/operations/FaultPanel.tsx) 通过 [useDiagnosticNavigation.ts](../../web/src/features/operations/useDiagnosticNavigation.ts) 把恢复目标限定在打开时的历史位置。作业、主机或隔离恢复失败后禁用原确认，[queries.ts](../../web/src/features/operations/queries.ts) 等待活动查询刷新，关闭窗口后按最新列表重新核对。重放作业编号不变也要复核续读位置。新建重放仍使用独立的请求编号。
+- 运行保障页的 [ResumeDialog.tsx](../../web/src/features/operations/ResumeDialog.tsx) 与 [FaultPanel.tsx](../../web/src/features/operations/FaultPanel.tsx) 通过 [useDiagnosticNavigation.ts](../../web/src/features/operations/useDiagnosticNavigation.ts) 把恢复目标限定在打开时的历史位置。作业、主机或隔离恢复失败后禁用原确认，[queries.ts](../../web/src/features/operations/queries.ts) 等待活动查询刷新，关闭窗口后按最新列表重新核对。新建重放仍使用独立的请求编号。
+- [JobPanel.tsx](../../web/src/features/operations/JobPanel.tsx) 对照当前页的暂停重放与打开时的快照，按编号、区间、游标和更新时间原文核对，忽略行序。对象变化、移出列表或轮询首次失败就作废确认，即使自动重试读回原值也须重新打开。历史位置改变则直接关窗。已发起的写请求仍显示自己的回执。服务端的并发边界见 [roadmap.md](../00-overview/roadmap.md)「M29 回归与回退」。
+- [operations.ts](../../web/src/api/endpoints/operations.ts) 按行核对重放范围。起止必须是有序的正安全整数，游标为零时从起点继续，否则游标须在区间内。暂停时还须严格小于终点，核对后才加一。异常行显示“编号无法核对”，不展示失真的区间和游标，也不提供恢复按钮。其他作业仍可查询和操作。
 - [query-client.ts](../../web/src/app/query-client.ts) 默认对网络异常和 5xx 最多重试两次。状态小于 500 的 `ApiError` 和写请求默认不重试，具体查询可单独关闭重试。
 - [useListParams.ts](../../web/src/lib/useListParams.ts) 按当前查询串建立快照。页面提交完整的 `URLSearchParams`，历史写入与替换仍交给 React Router。渠道编辑、任务行选择按查询串决定是否清除，运行保障的确认则绑定完整历史位置。
 - 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
@@ -260,6 +262,8 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-31 M29.3–4 初版全包 JS gzip 为 140182 字节。[cn.ts](../../web/src/lib/cn.ts) 的调用方只传字符串、条件空值和兼容的数组，直接用合并器拼接即可，已声明的 `clsx` 不再进入产物。重放回执复用编号校验。构建后执行 `pnpm --dir web run check:bundle --routes`，六条入口路由 JS gzip 为 123868 字节，另四条为 139985 字节。全包 JS 原始 444298 字节，gzip 余量 15 字节。CSS gzip 仍为 7809 字节。
 
 2026-12-31 M29 首批修复后，按下文相同构建和路由测量方式复测。六条入口路径各加载 124015 字节 JS gzip，另四条各加载 139906 字节。全包 JS 原始 444174 字节，gzip 距原预算还剩 94 字节。十条路径的 CSS gzip 都是 7809 字节。
 

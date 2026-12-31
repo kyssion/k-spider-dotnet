@@ -13,7 +13,7 @@ import { ReplayPanel } from '../features/operations/ReplayPanel'
 import { ResumeDialog } from '../features/operations/ResumeDialog'
 import { TrendPanel } from '../features/operations/TrendPanel'
 import { jobParams, operationAlerts } from '../features/operations/diagnostics'
-import { useOperations, type ResumeTarget } from '../features/operations/queries'
+import { useOperations } from '../features/operations/queries'
 import { useRecoveryTarget } from '../features/operations/useDiagnosticNavigation'
 import { queryKeys } from '../lib/query-keys'
 
@@ -24,7 +24,7 @@ export default function OperationsPage() {
   const initial = params.get('detail') ?? ''
   const showJob = (id: number) => setParams(jobParams(params, { id: String(id) }))
   // 选中时冻结恢复编号，自动刷新不得把确认操作转移到新许可。
-  const [selected, setSelected] = useRecoveryTarget<ResumeTarget>()
+  const [selected, setSelected] = useRecoveryTarget<{ host: string; id: string }>()
   const data = query.data
   const alerts = operationAlerts(data)
   const alerted = new Set(alerts.flatMap(({ id }) => (id ? [id] : [])))
@@ -67,7 +67,7 @@ export default function OperationsPage() {
       <ArticleQualityPanel />
       <TrendPanel />
       <ReplayPanel key={initial} initial={initial} onQueued={showJob} />
-      <JobPanel onResume={setSelected} />
+      <JobPanel />
       {!!data?.detailFaults && <FaultPanel kind="detail" />}
       {!!data?.incrementalFaults && <FaultPanel kind="article" />}
       {selected && <ResumeDialog target={selected} onClose={() => setSelected()} />}

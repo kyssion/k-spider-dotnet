@@ -12,6 +12,12 @@ describe('cn', () => {
     expect(cn('px-2', undefined, false, 'text-sm')).toBe('px-2 text-sm')
   })
 
+  it('条件类名与嵌套数组按传入顺序参与覆盖', () => {
+    expect(cn('px-2', [false, 'text-sm', [null, 'px-4']], undefined, 'md:px-6')).toBe(
+      'text-sm px-4 md:px-6',
+    )
+  })
+
   it.each([
     'text-primary text-[13px] text-[color:var(--accent)]',
     'text-2xl text-[1.5rem] text-[clamp(1rem,3vw,2rem)]',

@@ -1,5 +1,6 @@
 import { useListNavigation } from '../../lib/useListParams'
-import { useSectionFocus } from './useDiagnosticNavigation'
+import { ResumeDialog } from './ResumeDialog'
+import { useRecoveryTarget, useSectionFocus } from './useDiagnosticNavigation'
 import { filterFields, patchParams, positiveInt } from '../../lib/listParams'
 import type { ArticleJob } from '../../api/endpoints/operations'
 import { DataTable, TableTime, TableToolbar } from '../../components/data/DataTable'
@@ -20,8 +21,8 @@ function completedLabel(job: ArticleJob) {
   return job.skipped ? '完成含跳过' : '已完成'
 }
 
-/** 作业按地址栏独立轮询，监控失败时仍可查询。恢复前把用户看到的作业游标交给确认框。 */
-export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) {
+/** 作业按地址栏独立轮询，监控失败时仍可查询。 */
+export function JobPanel() {
   const [params, setParams] = useListNavigation()
   const filters = {
     id: params.get('id') ?? '',
@@ -31,6 +32,16 @@ export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) 
   }
   const jobs = useArticleJobs(filters)
   useSectionFocus('jobs')
+  // undefined 表示关闭，null 表示原确认已失效。后续读回相同数据也不能恢复原授权。
+  const [selected, select] = useRecoveryTarget<ArticleJob['resume']>()
+  // 自动重试期间缓存仍有上次的作业，第一次读失败就撤销原确认。
+  if (
+    selected &&
+    (jobs.failureCount > 0 ||
+      !jobs.data?.items.some((job) => job.resume?.version === selected.version))
+  ) {
+    select(null)
+  }
   const filter = (values: Record<string, string>) => setParams(jobParams(params, values))
   return (
     <Card id="jobs" tabIndex={-1}>
@@ -76,7 +87,10 @@ export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) 
               slot: 'title',
               render: (job) =>
                 job.kind === 'replay'
-                  ? '重放 #' + job.id + ' · ' + job.fromId + ' – ' + job.toId
+                  ? '重放 #' +
+                    job.id +
+                    ' · ' +
+                    (job.fromId ? job.fromId + ' – ' + job.toId : '编号无法核对')
                   : '增量 #' + job.id,
             },
             {
@@ -84,10 +98,12 @@ export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) 
               header: '状态',
               slot: 'status',
               render: (job) =>
-                job.status === 'paused' ? (
-                  <Button variant="outline" size="sm" onClick={() => onResume(job)}>
+                job.resume ? (
+                  <Button variant="outline" size="sm" onClick={() => select(job.resume)}>
                     恢复暂停作业
                   </Button>
+                ) : job.status === 'paused' ? (
+                  '已暂停'
                 ) : job.status === 'queued' ? (
                   <Badge tone="running">{job.nextAttemptAt ? '等待重试' : '等待处理'}</Badge>
                 ) : (
@@ -148,6 +164,7 @@ export function JobPanel({ onResume }: { onResume: (job: ArticleJob) => void }) 
           onPageChange={(page) => setParams(patchParams(params, { page }))}
         />
       )}
+      {selected !== undefined && <ResumeDialog target={selected} onClose={() => select()} />}
     </Card>
   )
 }

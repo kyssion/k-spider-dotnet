@@ -9,7 +9,7 @@ import {
   targetId,
 } from '../client'
 import { ApiError } from '../errors'
-import { UUID } from '../../lib/listParams'
+import { isPositiveInt, UUID } from '../../lib/listParams'
 
 /** 列表省略正文，失败记录使用原始详情编号定位。 */
 export interface Article {
@@ -45,7 +45,7 @@ export interface ArticleFilters {
 }
 
 /** 重放任务按详情编号续做，完成的范围仍可能包含解析失败。 */
-export interface ArticleJob {
+interface JobResponse {
   id: number
   kind: 'incremental' | 'replay'
   status: 'queued' | 'paused' | 'completed'
@@ -263,12 +263,48 @@ export interface JobFilters {
   page: number
 }
 
+/** 作业列表只向页面交付已核对的位置和可用的恢复目标。 */
+export type ArticleJob = ReturnType<typeof readJob>
+
+/**
+ * 零游标表示尚未开始。已完成时允许停在末条，暂停时必须还有下一条。
+ * @param job 已通过主键校验的原始作业。
+ * @returns 带恢复快照的展示行，区间无法核对时清空位置。
+ */
+function readJob(job: JobResponse) {
+  const { id, fromId, toId, lastId, status, updatedAt } = job
+  if (job.kind !== 'replay') return { ...job, resume: null }
+  if (
+    !isPositiveInt(fromId) ||
+    !isPositiveInt(toId) ||
+    fromId > toId ||
+    (lastId !== 0 && (!isPositiveInt(lastId) || lastId < fromId || lastId > toId)) ||
+    (status === 'paused' && lastId === toId)
+  ) {
+    // 仅屏蔽这一行的失真位置。不能用舍入后的区间展示或确认，也不能丢掉同页其他作业。
+    return { ...job, fromId: null, toId: null, lastId: null, resume: null }
+  }
+  // 暂停时 lastId 严格小于安全上界，先核对再加一。保留更新时间原文，避免丢失微秒。
+  const resume =
+    status === 'paused'
+      ? {
+          id,
+          nextId: lastId === 0 ? fromId : lastId + 1,
+          version: JSON.stringify([id, fromId, toId, lastId, updatedAt]),
+        }
+      : null
+  return { ...job, resume }
+}
+
 /** 服务端先筛选再分页，避免增量记录挤出重放。
  * @param filters 当前作业筛选条件。
  * @returns 保留范围内的作业页。
  */
-export function listArticleJobs(filters: JobFilters) {
-  return apiPage<ArticleJob>('/api/article-jobs/history' + buildQuery({ ...filters, pageSize: 10 }))
+export async function listArticleJobs(filters: JobFilters) {
+  const page = await apiPage<JobResponse>(
+    '/api/article-jobs/history' + buildQuery({ ...filters, pageSize: 10 }),
+  )
+  return { ...page, items: page.items.map(readJob) }
 }
 
 /** 从已提交游标恢复暂停作业。

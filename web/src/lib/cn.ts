@@ -1,4 +1,3 @@
-import { clsx, type ClassValue } from 'clsx'
 import { createTailwindMerge } from 'tailwind-merge'
 
 // 仅匹配控制台用到的数值、字号和长度，避免将整套图像、阴影和渐变校验器打入入口。
@@ -10,10 +9,11 @@ const lengthValue = (value: string) =>
   /^\[(?:length:.+|(?:\d*\.)?\d+(?:px|r?em|%|vw|vh)|0|(?:clamp|min|max|calc)\(.+\))\]$/.test(value)
 
 /**
+ * 组件直接传入字符串、嵌套类名数组或条件空值，合并器自己拼接，避免打包两套拼接逻辑。
  * 只为本项目组件允许覆盖的样式建立冲突组。修饰符、类名拆分和缓存仍交给 tailwind-merge。
  * 新增同前缀不同属性时需拆组，并在 cn.test.ts 中与完整规则对照。
  */
-const merge = createTailwindMerge(() => ({
+export const cn = createTailwindMerge(() => ({
   cacheSize: 500,
   theme: {},
   classGroups: {
@@ -93,12 +93,3 @@ const merge = createTailwindMerge(() => ({
     '**',
   ],
 }))
-
-/**
- * 合并组件默认样式和调用方传入的条件类名。
- * @param inputs 按优先级从低到高排列的类名和条件值。
- * @returns 消除相同修饰符下冲突样式后的 className。
- */
-export function cn(...inputs: ClassValue[]): string {
-  return merge(clsx(inputs))
-}

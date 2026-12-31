@@ -27,7 +27,9 @@ export function useListNavigation() {
  */
 export function useScopedSelection<T>(scope: string | Location) {
   const [selection, setSelection] = useState<{ target: T; scope: typeof scope }>()
-  if (selection && selection.scope !== scope) setSelection(undefined)
+  // 导航优先于轮询失效。清理状态的这一轮也不能交出旧目标，否则调用方可能把它写回新位置。
+  const expired = selection && selection.scope !== scope
+  if (expired) setSelection(undefined)
   const select = (target?: T) => setSelection(target === undefined ? undefined : { target, scope })
-  return [selection?.target, select] as const
+  return [expired ? undefined : selection?.target, select] as const
 }
