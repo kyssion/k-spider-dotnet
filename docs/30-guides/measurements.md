@@ -188,7 +188,7 @@
 - [admin.md](../10-architecture/admin.md)「运行诊断」原先单独执行文章汇总（含后台共 30 次，中位 100.4 毫秒）与渠道预览（20 次，92.7 毫秒），两份代表计划分别访问 25,392 和 53,340 块。合并后预览 20 次，中位 178.2 毫秒，访问 45,555 块。详情与文章各扫描一次，待办和主机等待命中原有部分索引。后台关闭预览的合并查询 10 次，中位 128.6 毫秒。
 - 哈希仍分 8 批，代表计划临时写入从 8,656 增至 9,184 个 8 KiB 块。诊断轮运行保障接口 P95 从 235 升至 325 毫秒，心跳复核 P95 从 231 升至 383 毫秒。与常规测量分列，尚未证明高分位耗时能稳定改善。
 
-加工回归见 [WorkloadLiveTests.cs](../../tests/k-spider-process-tests/WorkloadLiveTests.cs)，运行保障回归见 [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs)，覆盖晚提交、输入与解析器变更、空渠道、无详情及多详情资源、跨到期分组、单连接池下的预览与巡检。
+加工回归见 [WorkloadLiveTests.cs](../../tests/k-spider-process-tests/WorkloadLiveTests.cs)，运行保障回归见 [OperationsScanLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsScanLiveTests.cs)，覆盖晚提交、输入与解析器变更、空渠道、无详情及多详情资源、跨到期分组、单连接池下的预览与巡检。
 
 ### 加工候选与巡检计划对照
 
@@ -386,7 +386,7 @@
 
 原版将全库文章分八批建哈希，关闭预览仍有相近开销。优化版用现有索引归并，32 份计划均未写临时块。并行归并可能重复读文章索引，独立查询耗时增加约 8 至 24 毫秒。此结果依赖数据分布、统计信息和执行计划，不能保证其他环境也没有临时写入。实现与预览边界见 [admin.md](../10-architecture/admin.md)「运行诊断」。
 
-另在纽约时区取两次夏令时切换日，交叉测试空期限、1 天、2 天、7 天、最大正整数天与七种经过时长，覆盖到期边界前后一微秒。新旧表达式的 70 组结果一致。[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 覆盖跨渠道预览、过期版本、来源地址错配和并发检索。
+另在纽约时区取两次夏令时切换日，交叉测试空期限、1 天、2 天、7 天、最大正整数天与七种经过时长，覆盖到期边界前后一微秒。新旧表达式的 70 组结果一致。[OperationsScanLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsScanLiveTests.cs) 覆盖跨渠道预览、过期版本和来源地址错配，[ArticleSearchLiveTests.cs](../../tests/k-spider-admin-tests/Live/ArticleSearchLiveTests.cs) 核对并发检索。
 
 **长窗口混跑**。恢复三来源并发投递和单加工进程。固定 30 万篇、批量 150、轮间等待一秒，使用「大库混跑与心跳延迟」的停库复制和逐秒核对方式。同档从空库重新测量可用 `bash scripts/measure-capacity.sh 300000 95 150 120 0 mixed-concurrent`，停机档参数为 `300000 75 150 120 5 mixed-concurrent`。压力试验中的高并发突发不叠加到这里，每秒各发一次检索和运行保障。
 

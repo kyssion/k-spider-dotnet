@@ -127,6 +127,10 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 [ArticleQueueMatrix.sql](../../tests/ArticleQueueMatrix.sql) 构造数据库状态，正文为空字节，仅用于选取与统计。加工端 [ArticleQueueMatrixLiveTests.cs](../../tests/k-spider-process-tests/ArticleQueueMatrixLiveTests.cs) 直接给出期望编号，核对预筛、完整选取、三类轮转、空队列与全受锁心跳、重放等锁。管理端 [ArticleQueueMatrixLiveTests.cs](../../tests/k-spider-admin-tests/Live/ArticleQueueMatrixLiveTests.cs) 对同一批输入逐条核对巡检分类，再与预览和文章质量汇总对照。两端都可用 `FullyQualifiedName~QueueMatrix` 单独筛选。
 
+### 管理端对账离线测试
+
+以 `FullyQualifiedName~ReconciliationServiceTests` 运行整个类。[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 检查重派与放弃策略，[ReconciliationServiceTests.Paging.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.Paging.cs) 检查扫描回绕与异常行隔离，[ReconciliationServiceTests.Ownership.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.Ownership.cs) 核对派发身份与到期释放，[ReconciliationServiceTests.Probes.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.Probes.cs) 通过受控应答检查并发和连续否认。[ReconciliationServiceTests.Harness.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.Harness.cs) 每次构建独立依赖，不在用例之间保留服务状态。
+
 ### admin PostgreSQL Live
 
 显式运行需注入独立 PostgreSQL 测试库的 `K_SPIDER_LIVE_DB`（Npgsql 连接串）。[LiveDatabase.cs](../../tests/k-spider-admin-tests/Live/LiveDatabase.cs) 在配置缺失时直接报告失败。默认门禁排除本组，发布演练见本文「发布演练」。整组使用 `dotnet test tests/k-spider-admin-tests/k-spider-admin-tests.csproj --filter "TestCategory=Live"`，单跑将筛选条件改为 `FullyQualifiedName~类名`。场景分文件仍使用同一测试类。
@@ -139,8 +143,9 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 直连仓储时，总览与原始数据用例还需指定渠道的资源和一条详情，用原始字节核对内容。暂停恢复和取消任务只需联调渠道。配置维护和手动重试自建分类、渠道和任务。重派、放弃仅使用 `sys_task`。[RepositoryFixtureLiveTests.cs](../../tests/k-spider-admin-tests/Live/RepositoryFixtureLiveTests.cs) 在隔离表中核对缺分类、其他分类同名和跨页查找。
 
-控制台场景按下列文件定位。
+控制台场景共用 `ConsoleLiveTests` 类名。单跑时使用方法名筛选，例如 `FullyQualifiedName~ConsoleLiveTests.CapacityIsShared` 会包含该方法的全部数据行。
 
+- [ArticleSearchLiveTests.cs](../../tests/k-spider-admin-tests/Live/ArticleSearchLiveTests.cs) 检查检索取消、分页与短词匹配，[OperationsScanLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsScanLiveTests.cs) 核对分组、连接池与告警，[WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs) 保留调度容量与等待原因。
 - [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在本例 schema 中设置延迟触发器和唯一约束，分别从任务仓储、渠道仓储检查提交结果。
 - [PageSnapshotLiveTests.cs](../../tests/k-spider-admin-tests/Live/PageSnapshotLiveTests.cs) 用表锁控制分页读取与并发提交的先后，另测原始资源和详情的排序。对照见 [measurements.md](measurements.md)「管理分页的快照与执行计划」。
 - [OverviewLiveTests.cs](../../tests/k-spider-admin-tests/Live/OverviewLiveTests.cs) 核对只读总览、异常历史和大页码。[OperationsLiveTests.cs](../../tests/k-spider-admin-tests/Live/OperationsLiveTests.cs) 检查文章版本与保留期预览，[ReplayLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReplayLiveTests.cs) 负责重放去重、分页和并发恢复。

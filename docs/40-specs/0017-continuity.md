@@ -1,7 +1,7 @@
 # 0017. 持续采集与故障处置
 
 > 状态：已实现
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 > 关联 ADR：[0029-continuity.md](../20-adr/0029-continuity.md)
 
 ## 目标
@@ -35,4 +35,4 @@
 
 2026-12-24 在 PostgreSQL 隔离库用 [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 验证拒写隔离和版本切换，[ResourceSnapshotLiveTests.cs](../../tests/k-spider-crawler-tests/ResourceSnapshotLiveTests.cs)、[HtmlNewsLiveTests.cs](../../tests/k-spider-crawler-tests/HtmlNewsLiveTests.cs) 验证跨来源待办、单条批量和重复轮次，[RuleTests.cs](../../tests/k-spider-crawler-tests/RuleTests.cs) 验证异常响应拦截。
 
-[ReconciliationServiceTests.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.cs) 核对残缺代次和到期边界，[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs)、[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对结构漂移、选点、告警和恢复冲突。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 与 [recovery.spec.ts](../../web/tests/recovery.spec.ts) 分别覆盖表单及操作路径。来源可达性和平台覆盖按 [roadmap.md](../00-overview/roadmap.md) 单独跟踪。
+[ReconciliationServiceTests.Ownership.cs](../../tests/k-spider-admin-tests/ReconciliationServiceTests.Ownership.cs) 核对残缺代次和到期边界，[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs)、[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对结构漂移、选点、告警和恢复冲突。[ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) 与 [recovery.spec.ts](../../web/tests/recovery.spec.ts) 分别覆盖表单及操作路径。来源可达性和平台覆盖按 [roadmap.md](../00-overview/roadmap.md) 单独跟踪。

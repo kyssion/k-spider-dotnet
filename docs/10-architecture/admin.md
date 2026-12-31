@@ -189,7 +189,7 @@ REST 分组和实现状态见本文「REST 端点状态」。
 
 [PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs) 保留数据库区域设置下的大小写折叠，转义通配符，仅物化匹配的文章编号与时间，单条语句内共享总数与当页快照。[ArticleSearchQueue.cs](../../src/k-spider-admin/Repository/Postgres/ArticleSearchQueue.cs) 在每个仓储实例中按关键词原值、页码、页大小、渠道与状态分组。首个读者直接执行，执行期间到达的相同请求合并到下一组，等本次查询结束再取新快照。没有关键词或条件不同的请求独立执行。
 
-等候时不持有数据库连接。某个读者取消不会中断同组其他读者，全部取消才撤销该组。查询失败只传给本组，后续组重新执行。完成后不缓存页面。回归见 [ArticleSearchQueueTests.cs](../../tests/k-spider-admin-tests/ArticleSearchQueueTests.cs) 和 [WorkloadLiveTests.cs](../../tests/k-spider-admin-tests/Live/WorkloadLiveTests.cs)。
+等候时不持有数据库连接。某个读者取消不会中断同组其他读者，全部取消才撤销该组。查询失败只传给本组，后续组重新执行。完成后不缓存页面。回归见 [ArticleSearchQueueTests.cs](../../tests/k-spider-admin-tests/ArticleSearchQueueTests.cs) 和 [ArticleSearchLiveTests.cs](../../tests/k-spider-admin-tests/Live/ArticleSearchLiveTests.cs)。
 
 ### 运行诊断
 
