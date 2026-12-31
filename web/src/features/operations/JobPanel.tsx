@@ -4,6 +4,7 @@ import { useRecoveryTarget, useSectionFocus } from './useDiagnosticNavigation'
 import { filterFields, patchParams, positiveInt } from '../../lib/listParams'
 import type { ArticleJob } from '../../api/endpoints/operations'
 import { DataTable, TableTime, TableToolbar } from '../../components/data/DataTable'
+import { updatedColumn } from '../../components/data/recordColumns'
 import { Pagination } from '../../components/data/Pagination'
 import { ErrorState } from '../../components/feedback/ErrorState'
 import { Badge } from '../../components/ui/Badge'
@@ -149,12 +150,7 @@ export function JobPanel() {
                   '—'
                 ),
             },
-            {
-              key: 'time',
-              header: '最近更新',
-              slot: 'time',
-              render: (job) => <TableTime value={job.updatedAt} />,
-            },
+            updatedColumn('最近更新'),
           ]}
         />
       )}

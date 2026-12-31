@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import type { Article } from '../../api/endpoints/operations'
-import { Badge } from '../../components/ui/Badge'
+import { articleState, publicationTime } from './articleMetadata'
 import { useArticle } from './queries'
 import { PayloadPanel } from '../raw-data/Reader'
 import { Button } from '../../components/ui/Button'
@@ -10,31 +9,18 @@ import { TableTime } from '../../components/data/DataTable'
 import { LoadingState } from '../../components/feedback/LoadingState'
 import { ErrorState } from '../../components/feedback/ErrorState'
 
-/** 以输入状态优先标记历史结果，避免把旧的成功或重试计划误当作当前结果。 */
-export function ArticleState({ row }: { row: Article }) {
-  if (row.inputState !== 'current')
-    return (
-      <Badge tone="warning">
-        {row.inputState === 'unsupported' ? '当前原文暂不支持' : '原文待加工'} · 历史结果
-      </Badge>
-    )
-  return row.status === 'success' ? (
-    <Badge tone="success">成功</Badge>
-  ) : (
-    <Badge tone="danger">失败 {row.failCount} 次</Badge>
-  )
-}
-
 interface ReaderProps {
   /** 当前文章编号，切换时重建抽屉并退出原文模式。 */
   id: number
   /** 当前筛选结果中没有相邻记录时禁用对应方向。 */
   previous?: () => void
+  /** 末页最后一篇不允许继续前进。 */
   next?: () => void
   /** 跨页等待期间禁止重复翻页。 */
-  moving: boolean
+  moving?: boolean
   /** 遇到空页或查询错误时保留当前文章。 */
   moveError?: string
+  /** 退出后由阅读页面使在途翻页失效。 */
   onClose: () => void
 }
 
@@ -71,16 +57,13 @@ export function ArticleDrawer({ id, onClose, previous, next, moving, moveError }
         <LoadingState />
       ) : (
         <div className="space-y-4 text-sm">
-          <ArticleState row={article} />
+          {articleState(article)}
           <h2 className="text-xl font-semibold break-words">{article.title || '解析失败'}</h2>
           <div className="flex flex-wrap items-center gap-3 text-muted-foreground">
             <Link to={'/channels/' + article.channelId} className="panel-link">
               {article.channelName}
             </Link>
-            <span>
-              发布时间 ·{' '}
-              {article.publishedAt ? <TableTime value={article.publishedAt} absolute /> : '未知'}
-            </span>
+            <span>发布时间 · {publicationTime(article)}</span>
             <span>
               最近加工 · <TableTime value={article.updatedAt} absolute />
             </span>

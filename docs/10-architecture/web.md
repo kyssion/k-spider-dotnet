@@ -169,7 +169,7 @@ app → pages → features → components
 - [useListParams.ts](../../web/src/lib/useListParams.ts) 按当前查询串建立快照。页面提交完整的 `URLSearchParams`，历史写入与替换仍交给 React Router。渠道编辑、任务行选择按查询串决定是否清除，运行保障的确认则绑定完整历史位置。
 - 渠道和任务列表用 [listParams.ts](../../web/src/lib/listParams.ts) 更新单个筛选参数并重置页码，翻页保留筛选。列表页码、渠道详情路由与 [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 的重放区间按十进制原文校验后才转换为正安全整数。非法页码回到首页，非法详情地址不查询，非法重放区间不进入确认。
 - [ChannelsPage.tsx](../../web/src/pages/ChannelsPage.tsx) 的 `category` 与 [RawDataPage.tsx](../../web/src/pages/RawDataPage.tsx) 的 `categoryId`、`channelId` 用 `filterId` 区分缺省、正长整数和非法值。超过 JS 安全范围的有效编号按十进制文本查询，不能预填数字关联主键。资源的 `hasDetail` 只接受 `true` 和 `false`。这些单值条件为空、重复或非法时不挂载列表、行操作和阅读器，保留原地址，提供重置链接。
-- [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 的渠道筛选只经过查询字符串，保留原文供服务端按长整数解析。先转成 JS 数字可能查询另一个渠道，静默丢弃非法条件又会扩大查询范围。
+- [articleFilters.tsx](../../web/src/features/operations/articleFilters.tsx) 提交关键词、渠道、状态和发布日期。渠道编号只经过查询字符串，保留原文供服务端按长整数解析。先转成 JS 数字可能查询另一个渠道，静默丢弃非法条件又会扩大查询范围。
 - [client.ts](../../web/src/api/client.ts) 的 `apiPage`、`apiRows` 和 `apiDetail` 校验需要按数字主键定位的响应。列表内任一主键无法表示为正安全整数，或详情编号与请求不符，整次查询按异常响应处理。发起写入前再次校验目标及分类关联编号。主机核对和暂停作业按用户确认的对象选择端点，主机使用 UUID。
 - [format.ts](../../web/src/lib/format.ts) 对任务快照、渠道配置和原文预览只调整 JSON 的结构空白，避免重新序列化改变数字、重复键和转义。原文复制和下载仍使用未格式化内容。
 
@@ -236,7 +236,9 @@ app → pages → features → components
 
 文章页按 [admin.md](admin.md)「文章阅读筛选」保留日期、渠道、状态、关键词和页码。可在抽屉连续翻阅并核对当前原文，源站发布时间与最近加工分开显示。快讯预设按 [crawler.md](crawler.md)「列表全文快讯」锁定分页与写入方式，不主动开启调度。
 
-[ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 只在抽屉主动跨页时替换当前历史条目并沿用阅读位置。普通导航重新建立列表，卸载或关闭时使旧翻页回调失效。文章查询在进入缓存前由 [client.ts](../../web/src/api/client.ts) 核对请求页码、页大小、总数与末行位置。结果收缩允许返回空页。跨页失败、空页、页大小改变或相邻条目重复时保留当前稿件与地址。
+[articleTable.tsx](../../web/src/features/operations/articleTable.tsx) 展示查询结果、纯文本命中片段和分页入口，与 [ArticleDrawer.tsx](../../web/src/features/operations/ArticleDrawer.tsx) 共用 [articleMetadata.tsx](../../web/src/features/operations/articleMetadata.tsx) 的加工状态和发布时间。文章和作业复用 [recordColumns.tsx](../../web/src/components/data/recordColumns.tsx) 的更新时间列。
+
+[ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 统一管理列表导航、选中项和在途翻页。只在抽屉主动跨页时替换当前历史条目并沿用阅读位置。普通导航重新建立列表，卸载或关闭时使旧翻页回调失效。成功和失败响应均需核对阅读轮次与当前地址。文章查询在进入缓存前由 [client.ts](../../web/src/api/client.ts) 核对请求页码、页大小、总数与末行位置。结果收缩允许返回空页。跨页失败、空页、页大小改变或相邻条目重复时保留当前稿件与地址。
 
 ## 配置
 
@@ -262,6 +264,8 @@ app → pages → features → components
 - 测试分层与当前门禁见 [testing.md](../30-guides/testing.md)「当前门禁与目标门禁」。
 
 ### 全包体积优化
+
+2026-12-31 M29.8 以 `c932dab` 为起点。首次拆分全包 JS gzip 达到 140037 字节。筛选和表格改用独立渲染函数，翻页等待与错误共用一个状态。重新构建并执行 `pnpm --dir web run check:bundle --routes`，六条入口路由各从 123868 增至 123885 字节，数据页面仍按需加载，延迟脚本从 16117 降至 16097 字节。另四条路由各自及全包 JS 原始大小从 444298 降至 444164 字节，gzip 从 139985 降至 139982 字节，距预算还剩 18 字节。十条路由的 CSS gzip 均为 7809 字节。
 
 2026-12-31 M29.3–4 初版全包 JS gzip 为 140182 字节。[cn.ts](../../web/src/lib/cn.ts) 的调用方只传字符串、条件空值和兼容的数组，直接用合并器拼接即可，已声明的 `clsx` 不再进入产物。重放回执复用编号校验。构建后执行 `pnpm --dir web run check:bundle --routes`，六条入口路由 JS gzip 为 123868 字节，另四条为 139985 字节。全包 JS 原始 444298 字节，gzip 余量 15 字节。CSS gzip 仍为 7809 字节。
 

@@ -11,12 +11,14 @@ export function statusColumn(kind: StatusKind): DataTableColumn<{ status: string
   }
 }
 
-/** 目录同步和节点镜像可指定时间含义，展示格式与任务、渠道保持一致。 */
-export function updatedColumn(header = '更新时间'): DataTableColumn<{ updateTime: string }> {
+/** 文章与作业使用 updatedAt，其余列表使用 updateTime。保留各自表头，共用相对时间与窄屏位置。 */
+export function updatedColumn(
+  header = '更新时间',
+): DataTableColumn<{ updateTime: string } | { updatedAt: string }> {
   return {
     key: 'updated',
     header,
     slot: 'time',
-    render: (row) => <TableTime value={row.updateTime} />,
+    render: (row) => <TableTime value={'updatedAt' in row ? row.updatedAt : row.updateTime} />,
   }
 }

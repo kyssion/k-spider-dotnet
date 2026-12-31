@@ -36,6 +36,24 @@ describe('DataTable', () => {
     expect(time).toHaveAttribute('datetime', row.updateTime)
   })
 
+  it.each(['最近加工', '最近更新'])(
+    '%s 从文章与作业的 updatedAt 取值，保留窄屏时间位置',
+    (header) => {
+      const row = { id: 4, updatedAt: '2026-11-10T23:00:00Z' }
+      render(
+        <DataTable<typeof row>
+          rows={[row]}
+          rowKey={(item) => item.id}
+          columns={[updatedColumn(header)]}
+        />,
+      )
+      expect(screen.getByRole('columnheader', { name: header })).toBeVisible()
+      const time = screen.getByTitle('2026/11/11 07:00:00')
+      expect(time.closest('td')).toHaveAttribute('data-slot', 'time')
+      expect(time).toHaveAttribute('datetime', row.updatedAt)
+    },
+  )
+
   it('状态筛选回传服务端编码，选择全部清除筛选', async () => {
     const onChange = vi.fn()
     const user = userEvent.setup()

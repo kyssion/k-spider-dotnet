@@ -1,35 +1,14 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, type NavigateOptions } from 'react-router-dom'
 import { useListNavigation } from '../lib/useListParams'
-import { filterFields, patchParams, positiveInt } from '../lib/listParams'
+import { patchParams, positiveInt } from '../lib/listParams'
 import { useArticlePage, useArticles } from '../features/operations/queries'
-import { ArticleDrawer, ArticleState } from '../features/operations/ArticleDrawer'
+import { ArticleDrawer } from '../features/operations/ArticleDrawer'
 import { PageHeader } from '../components/layout/PageHeader'
-import { DataTable, TableTime, TableToolbar } from '../components/data/DataTable'
-import { Pagination } from '../components/data/Pagination'
-import { Button, RefreshButton } from '../components/ui/Button'
+import { RefreshButton } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
-import { Input } from '../components/ui/Input'
-import { Select } from '../components/ui/Select'
-import { ErrorState } from '../components/feedback/ErrorState'
-
-/** 片段只能作为文本展示，关键词中的正则符号或标签均为普通字符。 */
-function MatchContext({ text, term }: { text: string; term: string }) {
-  const index = text.toLowerCase().indexOf(term.toLowerCase())
-  return (
-    <p className="mt-1 max-w-xl text-xs break-words whitespace-normal text-muted-foreground">
-      {index < 0 || !term ? (
-        text
-      ) : (
-        <>
-          {text.slice(0, index)}
-          <mark>{text.slice(index, index + term.length)}</mark>
-          {text.slice(index + term.length)}
-        </>
-      )}
-    </p>
-  )
-}
+import { renderArticleFilters } from '../features/operations/articleFilters'
+import { renderArticleTable } from '../features/operations/articleTable'
 
 /** 可复制筛选地址，从详情返回时保留原来的页码。 */
 export default function ArticlesPage() {
@@ -54,8 +33,8 @@ function ArticleResults({ reading }: { reading: string }) {
   }
   const query = useArticles(filters)
   const getPage = useArticlePage()
-  const [moving, setMoving] = useState(false)
-  const [moveError, setMoveError] = useState<string>()
+  // 每次换篇、关闭都清空跨页状态。等待和失败不同时出现。
+  const [move, setMove] = useState<{ moving: true } | { moveError: string }>()
   // 关闭或浏览器回退之后，迟到的翻页请求不得重新打开抽屉或覆盖地址栏。
   const generation = useRef(0)
   useLayoutEffect(
@@ -65,6 +44,9 @@ function ArticleResults({ reading }: { reading: string }) {
     },
     [],
   )
+  // 列表按钮追加历史条目，连续阅读只替换当前页，两者均保留筛选。
+  const goToPage = (page: number, options?: NavigateOptions) =>
+    setParams(patchParams(params, { page }), options)
   const page = query.data
   const index = page?.items.findIndex((row) => row.id === selected) ?? -1
   /** 只在当前页没有相邻稿件时才请求另一页。
@@ -78,35 +60,34 @@ function ArticleResults({ reading }: { reading: string }) {
     if (!local && (target < 1 || (target - 1) * page.pageSize >= page.total)) return
     return async () => {
       const current = ++generation.current
-      const location = window.location.href
-      setMoveError(undefined)
-      if (local) {
-        setSelected(local.id)
-        return
+      if (local) return select(local.id)
+      const url = location.href
+      setMove({ moving: true })
+      // 成功和失败都先核对当前阅读位置，晚到的错误同样不能清空新请求的等待状态。
+      const other = await getPage({ ...filters, page: target }).catch(() => undefined)
+      if (current !== generation.current) return
+      if (url !== location.href) return setMove(undefined)
+      if (!other) return setMove({ moveError: '翻页失败，请重试' })
+      const item = other.items.at(step === 1 ? 0 : -1)
+      if (!item || item.id === selected || other.pageSize !== page.pageSize) {
+        return setMove({ moveError: '结果已变化，请刷新列表' })
       }
-      setMoving(true)
-      try {
-        const other = await getPage({ ...filters, page: target })
-        if (current !== generation.current || location !== window.location.href) return
-        const item = other.items.at(step === 1 ? 0 : -1)
-        if (!item || item.id === selected || other.pageSize !== page.pageSize) {
-          setMoveError('结果已变化，请刷新列表')
-          return
-        }
-        setParams(patchParams(params, { page: target }), { replace: true, state: { reading } })
-        setSelected(item.id)
-      } catch {
-        if (current === generation.current) setMoveError('翻页失败，请重试')
-      } finally {
-        if (current === generation.current) setMoving(false)
-      }
+      goToPage(target, { replace: true, state: { reading } })
+      select(item.id)
     }
+  }
+  /** 换篇与关闭都清空等待或失败状态，避免下篇沿用上篇的提示。
+   * @param id 新文章编号，省略表示关闭。
+   */
+  function select(id?: number) {
+    setMove(undefined)
+    setSelected(id)
   }
   return (
     <div className="space-y-4 xl:space-y-5">
       <PageHeader
         title="文章"
-        description="按标题或正文搜索，核对采集原文与解析结果"
+        description="搜索标题或正文，核对原文与加工结果"
         actions={
           <>
             <Link className="panel-link" to="/operations">
@@ -117,130 +98,8 @@ function ArticleResults({ reading }: { reading: string }) {
         }
       />
       <Card>
-        <form
-          key={params.toString()}
-          className="flex flex-wrap items-end gap-3 border-b p-4"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const values = filterFields(e.currentTarget, [
-              'q',
-              'channelId',
-              'status',
-              'publishedFrom',
-              'publishedTo',
-            ])
-            setParams(patchParams(undefined, values))
-          }}
-        >
-          {/* 筛选项装不下时换行，不能把搜索框挤到只剩内边距。 */}
-          <div className="min-w-48 flex-1">
-            <Input
-              name="q"
-              label="关键词"
-              maxLength={200}
-              placeholder="搜索标题、正文"
-              defaultValue={filters.q}
-            />
-          </div>
-          <Input
-            name="channelId"
-            type="number"
-            label="渠道编号"
-            placeholder="全部渠道"
-            min={1}
-            defaultValue={filters.channelId}
-          />
-          <Select label="加工状态" name="status" defaultValue={filters.status}>
-            <option value="">全部状态</option>
-            <option value="success">成功</option>
-            <option value="failed">失败</option>
-          </Select>
-          <Input
-            type="date"
-            name="publishedFrom"
-            label="发布起日（东八区）"
-            defaultValue={filters.publishedFrom}
-          />
-          <Input
-            type="date"
-            name="publishedTo"
-            label="发布止日（东八区）"
-            defaultValue={filters.publishedTo}
-          />
-          <Button type="submit">搜索</Button>
-          <Button variant="outline" type="reset" onClick={() => setParams(new URLSearchParams())}>
-            重置
-          </Button>
-        </form>
-        <TableToolbar label="加工结果" icon="panel" total={query.data?.total} />
-        {query.isError ? (
-          <ErrorState message={query.error.message} onRetry={() => void query.refetch()} />
-        ) : (
-          <>
-            <DataTable
-              rows={query.data?.items ?? []}
-              loading={query.isPending}
-              rowKey={(row) => row.id}
-              ariaLabel="文章结果"
-              emptyTitle="没有匹配的文章"
-              columns={[
-                {
-                  key: 'title',
-                  header: '标题',
-                  slot: 'title',
-                  render: (row) => (
-                    <div>
-                      <button
-                        type="button"
-                        className="panel-link text-left break-all"
-                        onClick={() => setSelected(row.id)}
-                      >
-                        {row.title || '详情 #' + row.detailId + ' · ' + row.lastError}
-                      </button>
-                      {row.matchContext && (
-                        <MatchContext term={filters.q.trim()} text={row.matchContext} />
-                      )}
-                    </div>
-                  ),
-                },
-                {
-                  key: 'channel',
-                  header: '渠道',
-                  render: (row) => (
-                    <Link className="panel-link" to={'/articles?channelId=' + row.channelId}>
-                      {row.channelName} #{row.channelId}
-                    </Link>
-                  ),
-                },
-                { key: 'detail', header: '详情编号', render: (row) => '#' + row.detailId },
-                {
-                  key: 'status',
-                  header: '加工状态',
-                  slot: 'status',
-                  render: (row) => <ArticleState row={row} />,
-                },
-                {
-                  key: 'published',
-                  header: '发布时间',
-                  render: (row) =>
-                    row.publishedAt ? <TableTime value={row.publishedAt} absolute /> : '未知',
-                },
-                {
-                  key: 'updated',
-                  header: '最近加工',
-                  slot: 'time',
-                  render: (row) => <TableTime value={row.updatedAt} />,
-                },
-              ]}
-            />
-            {query.data && (
-              <Pagination
-                {...query.data}
-                onPageChange={(page) => setParams(patchParams(params, { page }))}
-              />
-            )}
-          </>
-        )}
+        {renderArticleFilters(params.toString(), filters, setParams)}
+        {renderArticleTable(query, filters.q.trim(), select, goToPage)}
       </Card>
       {selected && (
         <ArticleDrawer
@@ -248,13 +107,10 @@ function ArticleResults({ reading }: { reading: string }) {
           id={selected}
           previous={adjacent(-1)}
           next={adjacent(1)}
-          moving={moving}
-          moveError={moveError}
+          {...move}
           onClose={() => {
             generation.current++
-            setMoving(false)
-            setMoveError(undefined)
-            setSelected(undefined)
+            select()
           }}
         />
       )}

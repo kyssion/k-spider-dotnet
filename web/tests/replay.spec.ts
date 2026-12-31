@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test'
-import { article, metrics, updatedAt } from './fixtures/operations'
+import { article, articleSource, metrics, updatedAt } from './fixtures/operations'
 
 test('搜索文章并核对原文，重放须确认详情编号而非文章编号', async ({ page }) => {
   let requests = 0
@@ -14,24 +14,7 @@ test('搜索文章并核对原文，重放须确认详情编号而非文章编�
   await page.route('**/api/articles/4', (route) =>
     route.fulfill({ json: { ...article, body: '正文 <script>标签</script>' } }),
   )
-  await page.route('**/api/raw-data/details/12', (route) =>
-    route.fulfill({
-      json: {
-        id: 12,
-        sourceId: 8,
-        recordKey: 'original',
-        rawEncoding: 'base64',
-        rawBase64: 'YWJj',
-        rawSize: 3,
-        fetchUrl: article.sourceUrl,
-        adapter: 'web.html.detail',
-        execStatus: 'success',
-        dataStatus: 'normal',
-        createTime: updatedAt,
-        updateTime: updatedAt,
-      },
-    }),
-  )
+  await page.route('**/api/raw-data/details/12', (route) => route.fulfill({ json: articleSource }))
   await page.route('**/api/operations', (route) => route.fulfill({ json: metrics }))
   await page.route('**/api/article-jobs', (route) => {
     if (route.request().method() === 'POST') {
