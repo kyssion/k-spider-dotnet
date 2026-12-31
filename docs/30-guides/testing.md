@@ -124,6 +124,8 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 [ArticleTests.cs](../../tests/k-spider-process-tests/ArticleTests.cs) 在随机 schema 中依次加载业务和系统基线，验证晚提交、版本变化、退避、跨进程重放恢复、并发取单、拒写隔离、暂停与批内回滚。使用具备建 schema 权限的独立库，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。
 
+[RowWritingLiveTests.cs](../../tests/k-spider-process-tests/RowWritingLiveTests.cs) 用触发器分别拒绝解析失败与成功记录的写入，对照两次拒写的 SQLSTATE、故障版本及心跳。另查末行跳过和重放清理失败后的整批回退与续做。离线的 [ArticleBatchProgressTests.cs](../../tests/k-spider-process-tests/ArticleBatchProgressTests.cs) 覆盖空批、跳过和编号回绕。
+
 [ContinuityLiveTests.cs](../../tests/k-spider-process-tests/ContinuityLiveTests.cs) 使用同一测试角色和独立连接，在 pg_stat_activity 中确认两个重放都在等锁才解除阻塞。只统计本用例的连接，超时视为失败。
 
 [ArticleQueueMatrix.sql](../../tests/ArticleQueueMatrix.sql) 构造数据库状态，正文为空字节，仅用于选取与统计。加工端 [ArticleQueueMatrixLiveTests.cs](../../tests/k-spider-process-tests/ArticleQueueMatrixLiveTests.cs) 直接给出期望编号，核对预筛、完整选取、三类轮转、空队列与全受锁心跳、重放等锁。管理端 [ArticleQueueMatrixLiveTests.cs](../../tests/k-spider-admin-tests/Live/ArticleQueueMatrixLiveTests.cs) 对同一批输入逐条核对巡检分类，再与预览和文章质量汇总对照。两端都可用 `FullyQualifiedName~QueueMatrix` 单独筛选。
