@@ -4,7 +4,6 @@ using KSpider.Admin.Repository.Abstractions;
 using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
-using KSpider.Admin.Tasks.Abstractions;
 using LinqToDB.Data;
 
 namespace KSpider.Admin.Repository.Postgres;
@@ -17,7 +16,7 @@ namespace KSpider.Admin.Repository.Postgres;
 ///     避免 WHERE 状态集合与状态机漂移（曾导致 running 任务无法重派/放弃，见 issue-tracker S）。
 /// </remarks>
 internal sealed partial class PostgresTaskRepository(IAdminDbConnectionFactory connectionFactory, int maxInFlightPerNode,
-    INodeDirectory nodes)
+    RetryNodeCapabilities capabilities)
     : PostgresRepositoryBase(connectionFactory), ITaskRepository
 {
     private readonly TaskAssignmentLocks _locks = new(maxInFlightPerNode);

@@ -167,4 +167,111 @@ public sealed partial class ConsoleLiveTests
             services.AddSingleton<INodeDispatcher>(dispatcher);
         });
     }
+
+    /// <summary>让目标节点在容量锁排队期间重连。只按锁后的实际能力放行冷却期间的异域回填。</summary>
+    [TestMethod]
+    [DataRow("lost-host", false)]
+    [DataRow("lost-version", false)]
+    [DataRow("offline", false)]
+    [DataRow("gained", true)]
+    [DataRow("clear", true)]
+    [DataRow("full", false)]
+    public async Task RetryCooldownChecksCapabilitiesAfterCapacityLock(string change, bool allowed)
+    {
+        var online = new FakeNodeDirectory();
+        var node = Guid.NewGuid();
+        var capable = HistoryNode(node, "ready.example");
+        var limited = HistoryNode(node, "other.example");
+        online.Add(change == "gained" ? limited : capable);
+        await WithConsoleAsync(async (_, db, services, ct) =>
+        {
+            await using var sql = new NpgsqlCommand("""
+                INSERT INTO channel_category(name,path) VALUES ('换代','reconnect');
+                INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter,write_mode)
+                    VALUES (1,'追新','stats.zxfb.list','stats.zxfb.detail','skip')
+                """, db);
+            await sql.ExecuteNonQueryAsync(ct);
+            Assert.IsNotNull((await services.GetRequiredService<SchedulerLoop>().RunChannelAsync(1, ct)).TaskId);
+            sql.CommandText = """
+                UPDATE sys_task SET status='run_failed';
+                INSERT INTO data_source(channel_id,record_key,adapter,detail_adapter,raw,pending_since,extra)
+                    VALUES (1,'异域','web.json.list','web.html.detail','b',now(),
+                            '{"crawl":{"list_url":"https://ready.example/list"}}')
+                """;
+            await sql.ExecuteNonQueryAsync(ct);
+            var tasks = services.GetRequiredService<ITaskRepository>();
+            var original = (await tasks.GetAsync(1, ct))!;
+            await using var block = await db.BeginTransactionAsync(ct);
+            sql.CommandText = "SELECT pg_advisory_xact_lock(hashtextextended(@node::text,3737))";
+            sql.Parameters.AddWithValue("node", node);
+            await sql.ExecuteNonQueryAsync(ct);
+            var before = online.Lookups;
+            var retry = tasks.TryRedispatchAsync(original, node, "next", ct);
+            var blocked = await WaitForRetryLockAsync(sql, retry, ct);
+            await ChangeWaitingTargetAsync(change, sql, online, capable, limited, ct);
+            await block.CommitAsync(ct);
+
+            Assert.AreEqual(allowed, await retry);
+            Assert.IsTrue(blocked);
+            Assert.AreEqual(before + (change == "full" ? 0 : 1), online.Lookups);
+            var guard = services.GetRequiredService<ChannelRoundGuard>();
+            Assert.IsTrue(guard.TryGetActiveTaskId(1, out var owner));
+            Assert.AreEqual(original.Id, owner);
+            if (!allowed)
+            {
+                // 完整行相等还覆盖令牌、计数、原节点和更新时间。
+                Assert.AreEqual(original, await tasks.GetAsync(1, ct));
+                return;
+            }
+            sql.CommandText = """
+                SELECT status='pushing' AND node_id=@node AND extra @> '{"dispatch_token":"next","fail_count":1}'
+                FROM sys_task WHERE id=1
+                """;
+            Assert.AreEqual(true, await sql.ExecuteScalarAsync(ct));
+            Assert.IsFalse(await tasks.TryRedispatchAsync(original, node, "stale", ct));
+        }, services =>
+        {
+            services.AddSingleton<INodeDirectory>(online);
+            services.AddSingleton<INodeDispatcher>(new FakeNodeDispatcher());
+            services.Configure<SchedulerOptions>(options => options.MaxInFlightPerNode = 1);
+        });
+    }
+
+    /// <summary>容量和冷却都在重派排队之后改变，确保使用锁后的数据库状态和节点能力。</summary>
+    private static async Task ChangeWaitingTargetAsync(string change, NpgsqlCommand sql, FakeNodeDirectory online,
+        NodeSnapshot capable, NodeSnapshot limited, CancellationToken ct)
+    {
+        if (change == "full")
+        {
+            // 让另一渠道先占满节点。必须在读取节点能力之前退出。
+            sql.CommandText = """
+                INSERT INTO sys_task(node_id,task_type,task_detail,status,extra)
+                VALUES (@node,'channel_round','{"channel_id":2,"round_type":"list","batch_limit":1}',
+                        'pushed','{"dispatch_token":"occupied"}')
+                """;
+            await sql.ExecuteNonQueryAsync(ct);
+            return;
+        }
+
+        // 未冷却时，历史详情能力缺失不能拦截正常的列表重试。
+        if (change != "clear")
+        {
+            sql.CommandText = """
+                INSERT INTO sys_host_cooldown(host,cooldown_until,last_error)
+                VALUES ('www.stats.gov.cn',now()+interval '20 minutes','冷却')
+                """;
+            await sql.ExecuteNonQueryAsync(ct);
+        }
+        if (change == "offline")
+        {
+            online.MarkOffline(capable.NodeId);
+            return;
+        }
+        online.Add(change switch
+        {
+            "lost-version" => capable with { ExecutionVersion = 0 },
+            "gained" => capable,
+            _ => limited,
+        });
+    }
 }

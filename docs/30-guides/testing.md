@@ -152,6 +152,7 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 - [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 验证调度进度、并发建单和手动重试竞争。离线 [ChannelScheduleEvaluatorTests.cs](../../tests/k-spider-admin-tests/ChannelScheduleEvaluatorTests.cs) 用同一组时刻对照调度和巡检。
 - [TaskReasonLiveTests.cs](../../tests/k-spider-admin-tests/Live/TaskReasonLiveTests.cs) 用 `CancellationKeepsWritableReason` 和 `PushFailureAndAbandonmentKeepWritableReasons` 检查诊断文本入库、取消幂等与节点通知。文本处理边界见 [admin.md](../10-architecture/admin.md)「调度」。
 - [DispatchDeliveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/DispatchDeliveryLiveTests.cs) 使用下行替身控制回执时机，真实任务服务执行换代与放弃。断连用例只终止本例触发器所在的回写连接。各入口的结果判据见 [admin.md](../10-architecture/admin.md)「调度」。
+- [RetryCooldownLiveTests.cs](../../tests/k-spider-admin-tests/Live/RetryCooldownLiveTests.cs) 先持有目标节点的容量锁，通过 `pg_blocking_pids` 确认重派已排队，再改变连接能力、冷却或占用。[RedispatchContextTests.cs](../../tests/k-spider-admin-tests/RedispatchContextTests.cs) 离线检查快照解析、目录读取次数和主机选择。
 - [ReconciliationLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReconciliationLiveTests.cs) 覆盖对账续读和截止时间，[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 验证启动前拒绝结构漂移。
 - [MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs) 检查队列压力和周期告警，[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对故障版本和人工恢复条件。
 

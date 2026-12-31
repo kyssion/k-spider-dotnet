@@ -2,7 +2,6 @@ using System.Globalization;
 using KSpider.Admin.Repository.Exceptions;
 using KSpider.Admin.Repository.Models;
 using KSpider.Admin.Tasks;
-using KSpider.Grpc.Execution;
 using LinqToDB.Data;
 
 namespace KSpider.Admin.Repository.Postgres;
@@ -118,17 +117,12 @@ internal sealed partial class PostgresTaskRepository
         CancellationToken cancellationToken,
         bool manual = false)
     {
-        // 旧任务的轮次窗口、配置和业务重试信息都不能因手动点击而改变。
-        var channelId = TaskDetail.ChannelOf(expected.TaskDetailJson);
-        if (channelId <= 0)
+        var retry = RedispatchContext.Read(expected.TaskDetailJson, expected.Status, manual);
+        if (retry.ChannelId <= 0)
         {
             return Task.FromResult(false);
         }
-        // 任务快照不可变，换源后不能按新渠道的域名决定旧任务是否重派。旧包没有可靠域名时沿用原判据。
-        var execution = !manual && expected.Status == AdminTaskStatus.RunFailed.ToDbValue()
-            ? TaskDetail.ReadForDispatch(expected.TaskDetailJson)?.Execution : null;
-        var listHost = execution?.Crawl?.Page(1).Host ??
-            (execution?.SourceAdapter == "stats.zxfb.list" ? ChannelExecution.StatsHost : null);
+
         var eligible = manual ? $"""
             status IN ({TaskStatusSql.ManualRetry}) AND task_type='channel_round'
             AND task_detail->>'round_type'='list'
@@ -137,20 +131,9 @@ internal sealed partial class PostgresTaskRepository
             status IN ({TaskStatusSql.NonTerminal})
             AND NOT EXISTS (SELECT 1 FROM channel c WHERE c.id=@channel AND c.status<>'active')
             """;
-        var parameters = new List<DataParameter>(Observed(expected))
+        if (retry.ListHost is not null)
         {
-            Parameter("nodeId", nodeId), Parameter("token", token), Parameter("manual", manual), Parameter("channel", channelId),
-        };
-        if (listHost is not null)
-        {
-            // 等待期间没有明确上报能力的节点不能接手历史回填。最终请求许可仍由 crawler 领取。
-            var target = execution?.WriteMode == "skip" && nodes.TryGet(nodeId, out var node) && node.CanExecute(execution)
-                ? node : null;
             eligible += "\n" + RetryDuringHostWait;
-            parameters.Add(Parameter("listHost", listHost));
-            parameters.Add(Parameter("canBackfill", target is not null));
-            parameters.Add(Parameter("hosts", target?.AllowedHosts?.Select(h => h.ToLowerInvariant()).ToArray() ?? Array.Empty<string>()));
-            parameters.Add(Parameter("codes", target?.AdapterCodes?.ToArray() ?? Array.Empty<string>()));
         }
         var sql = $"""
             UPDATE sys_task
@@ -169,12 +152,29 @@ internal sealed partial class PostgresTaskRepository
                       AND other.task_detail->>'channel_id'=@channel::text)
             """;
 
-        return ApplyUnderChannelLockAsync(channelId, sql, (nodeId, expected.Id), cancellationToken, parameters.ToArray());
+        return ApplyUnderChannelLockAsync(retry.ChannelId, sql, (nodeId, expected.Id),
+            () => RedispatchParameters(expected, nodeId, token, manual, retry), cancellationToken);
+    }
+
+    /// <summary>等锁时节点可能已重连。容量复核通过后再投影当前能力，冷却与历史待办仍由同一条更新判断。</summary>
+    private DataParameter[] RedispatchParameters(SysTaskRecord expected, Guid nodeId, string token, bool manual,
+        RedispatchContext retry)
+    {
+        DataParameter[] common = [.. Observed(expected), Parameter("nodeId", nodeId), Parameter("token", token),
+            Parameter("manual", manual), Parameter("channel", retry.ChannelId)];
+        if (retry.ListHost is null)
+        {
+            return common;
+        }
+
+        var target = capabilities.Read(nodeId, retry);
+        return [.. common, Parameter("listHost", retry.ListHost), Parameter("canBackfill", target.HasValue),
+            Parameter("hosts", target?.Hosts ?? []), Parameter("codes", target?.Codes ?? [])];
     }
 
     // 建单、重派和放弃按同一渠道锁排序。锁后独立语句读取新快照，不能提前轮换代次或递增次数。
     private async Task<bool> ApplyUnderChannelLockAsync(long channelId, string sql, (Guid Node, long TaskId)? assignment,
-        CancellationToken cancellationToken, params DataParameter[] parameters)
+        Func<DataParameter[]> parametersAfterLock, CancellationToken cancellationToken)
     {
         try
         {
@@ -185,7 +185,7 @@ internal sealed partial class PostgresTaskRepository
                 {
                     await _locks.LockNodeAndRequireCapacityAsync(db, target.Node, target.TaskId, cancellationToken);
                 }
-                return await db.ExecuteAsync(sql, cancellationToken, parameters) == 1;
+                return await db.ExecuteAsync(sql, cancellationToken, parametersAfterLock()) == 1;
             }, cancellationToken);
         }
         catch (NodeFullException)
@@ -213,8 +213,9 @@ internal sealed partial class PostgresTaskRepository
             """;
 
         var channelId = TaskDetail.ChannelOf(expected.TaskDetailJson);
-        return ApplyUnderChannelLockAsync(channelId, sql, null, cancellationToken, [.. Observed(expected),
-            Parameter("channel", channelId), Parameter("retired", expected.ChannelStatus == "retired"), Parameter("reason", reason)]);
+        return ApplyUnderChannelLockAsync(channelId, sql, null, () => [.. Observed(expected),
+            Parameter("channel", channelId), Parameter("retired", expected.ChannelStatus == "retired"), Parameter("reason", reason)],
+            cancellationToken);
     }
 
     private Task<bool> ExecuteAffectedAsync(

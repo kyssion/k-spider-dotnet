@@ -37,11 +37,12 @@ public static class AdminServiceCollectionExtensions
 
         // 数据访问基础设施：每次仓储操作独立创建连接，避免连接/事务跨请求共享。
         services.AddSingleton<IAdminDbConnectionFactory, PostgresConnectionFactory>();
+        services.AddSingleton<RetryNodeCapabilities>();
         // 选点与锁后复核共用已校验的配置。仓储只接收容量值，不自行绑定调度选项或设置默认值。
         services.AddSingleton<ITaskRepository>(sp => new PostgresTaskRepository(
             sp.GetRequiredService<IAdminDbConnectionFactory>(),
             sp.GetRequiredService<IOptions<SchedulerOptions>>().Value.MaxInFlightPerNode,
-            sp.GetRequiredService<INodeDirectory>()));
+            sp.GetRequiredService<RetryNodeCapabilities>()));
         // 节点表：节点上下线、心跳镜像与按节点查询任务。
         services.AddSingleton<ISysNodeRepository, PostgresNodeRepository>();
         // 渠道与分类：调度读取 active 渠道，命令接口写启停状态。

@@ -69,6 +69,10 @@ internal sealed class FakeProbeService : IProbeService
 internal sealed class FakeNodeDirectory : INodeDirectory
 {
     private readonly Dictionary<Guid, NodeSnapshot> _nodes = new();
+    private int _lookups;
+
+    // 区分扫描候选节点与按编号复核目标，便于检查重派是否读取了不需要的能力。
+    internal int Lookups => Volatile.Read(ref _lookups);
 
     public void Add(NodeSnapshot node)
     {
@@ -84,6 +88,7 @@ internal sealed class FakeNodeDirectory : INodeDirectory
 
     public bool TryGet(Guid nodeId, out NodeSnapshot snapshot)
     {
+        Interlocked.Increment(ref _lookups);
         return _nodes.TryGetValue(nodeId, out snapshot!);
     }
 

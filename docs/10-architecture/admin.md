@@ -65,6 +65,8 @@ k-spider-admin/
 
 [TaskRetryService.cs](../../src/k-spider-admin/Scheduler/TaskRetryService.cs) 在取得渠道互斥前响应调用方取消，换代与下发改用宿主停止令牌。条件更新未命中时，`RetryMiss` 根据复读结果决定返回值和是否释放互斥。原任务没有变化才复查渠道是否停用。只有确认原任务消失或终结才能按任务编号释放，避免与另一请求共享的互斥被误放。
 
+[RedispatchContext.cs](../../src/k-spider-admin/Tasks/RedispatchContext.cs) 在等锁前从原任务包取渠道和列表主机，区分需要核对冷却的任务与可回填的任务。[PostgresTaskTransitions.cs](../../src/k-spider-admin/Repository/Postgres/PostgresTaskTransitions.cs) 依次锁定渠道和目标节点，容量检查通过后才构造更新参数。仅可回填的分支通过 `RetryNodeCapabilities` 读取一次当前连接，先验证冻结任务的执行能力，再从同一快照取允许域名和适配器。仓储无需枚举节点或操作连接。数据库在原条件更新中核对等待期限和历史资源，不增加查询。连接仍可能在取值后变化，下行时继续复核。判据见 [distributed.md](distributed.md)「采集故障与主机冷却」。
+
 [AdminTaskService.cs](../../src/k-spider-admin/Tasks/AdminTaskService.cs) 取消时按任务编号更新非终态记录。预读后可能已重派，只有任务编号与所属渠道可用于释放本地互斥。更新成功后另读已取消的终态行，用该行的节点和派发令牌发送取消通知。复核不沿用调用方取消令牌。记录已清理或复核失败时不向预读节点补发，不改变已提交的结果。执行端检查见 [distributed.md](distributed.md)「重派与取消」。
 
 推送失败、取消与放弃写入 `extra.last_error` 前，任务服务将原因限制在 2000 个 UTF-16 码元内。边界穿过代理对时舍弃整个末字符，空字符替换为 `U+FFFD`，避免诊断文本阻止状态更新。取消与放弃的成功日志使用同一份处理后的原因。

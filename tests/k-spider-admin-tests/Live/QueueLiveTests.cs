@@ -154,7 +154,16 @@ public sealed partial class ConsoleLiveTests
         sql.CommandText = "UPDATE channel SET status='paused' WHERE id=1";
         await sql.ExecuteNonQueryAsync(ct);
         var retry = tasks.TryRedispatchAsync(attempt, Guid.NewGuid(), "later", ct);
-        var blocked = false;
+        var blocked = await WaitForRetryLockAsync(sql, retry, ct);
+        await pause.CommitAsync(ct);
+        Assert.IsFalse(await retry);
+        Assert.IsTrue(blocked);
+        Assert.AreEqual(attempt, await tasks.GetAsync(1, ct));
+    });
+
+    /// <summary>确认重派确实已在当前连接持有的锁上排队，避免根据固定延时推断执行顺序。</summary>
+    private static async Task<bool> WaitForRetryLockAsync(NpgsqlCommand sql, Task retry, CancellationToken ct)
+    {
         while (!retry.IsCompleted)
         {
             sql.CommandText = "SELECT pg_stat_clear_snapshot()";
@@ -162,16 +171,12 @@ public sealed partial class ConsoleLiveTests
             sql.CommandText = "SELECT EXISTS(SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid)))";
             if (await sql.ExecuteScalarAsync(ct) is true)
             {
-                blocked = true;
-                break;
+                return true;
             }
             await Task.Delay(10, ct);
         }
-        await pause.CommitAsync(ct);
-        Assert.IsFalse(await retry);
-        Assert.IsTrue(blocked);
-        Assert.AreEqual(attempt, await tasks.GetAsync(1, ct));
-    });
+        return false;
+    }
 
     /// <summary>旧库没有推进时间。启动检查须拦截缺列，升级保留旧游标和真实推进记录。</summary>
     [TestMethod]

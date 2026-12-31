@@ -63,7 +63,7 @@
 
 ### M29 优先级与验收
 
-内部维护按下表分批，每两项独立验收。四项 P1 已处理。下一批核对任务重派所需的节点能力和详情故障登记失败时的异常链。M29.5–8 是静态复查发现的维护风险，尚无对应线上故障结论。前端每批均需对照十条路由和全包预算，必要时提前做 M29.8 的去重。
+内部维护按下表分批，每两项独立验收。四项 P1 已处理。已复现的并发与故障登记问题在本批分项验收。M29.7–8 来自静态复查，尚无对应线上故障结论。前端每批均需对照十条路由和全包预算，必要时提前做 M29.8 的去重。
 
 | M29 进度与优先级 | 证据与切入点 | 实施边界 | 验收对照 |
 | --- | --- | --- | --- |
@@ -71,7 +71,7 @@
 | 已完成 M29.2 · P1 | #110，任务重试冲突后原确认未撤下 | [taskActions.ts](../../web/src/features/tasks/taskActions.ts) 同时约束按钮与提交，见 [web.md](../10-architecture/web.md)「数据请求与缓存」 | 从列表和详情进入，覆盖原状态再次失败、转运行、取消冲突和推送失败。按实际请求方法、路径和次数验收 |
 | 已完成 M29.3 · P1 | #111，重放确认未跟随作业轮询失效 | [JobPanel.tsx](../../web/src/features/operations/JobPanel.tsx) 绑定当前列表和打开时的作业版本，见 [web.md](../10-architecture/web.md)「数据请求与缓存」 | [recovery-conflicts.spec.ts](../../web/tests/recovery-conflicts.spec.ts) 对照行序、游标、范围、微秒换版、转排队、消失及读取失败。重新核对后只提交一次，保留写错误与历史导航语义 |
 | 已完成 M29.4 · P1 | #112，重放范围或游标超出安全整数范围 | [operations.ts](../../web/src/api/endpoints/operations.ts) 在读取作业时决定能否生成恢复目标，局部异常不阻断整页 | [identifiers.test.ts](../../web/src/api/identifiers.test.ts) 与浏览器使用原始 JSON，对照零游标、非一起点、安全上界及加一溢出。核对同页正常行、增量记录、请求次数与库内区间 |
-| 待办 M29.5 · P2 | 任务仓储直接依赖 [INodeDirectory.cs](../../src/k-spider-admin/Tasks/Abstractions/INodeDirectory.cs)，自动重派还需解释任务包 | 在现有内部调用链上分开节点能力取值和重派参数构造。限定需要查询目录的分支，评估能否缩小仓储对完整目录的依赖。保留锁后冷却、历史资源、容量与代次条件 | [RetryCooldownLiveTests.cs](../../tests/k-spider-admin-tests/Live/RetryCooldownLiveTests.cs) 加入能力变更对照。核对同主机、异域、缺快照、手动与自动路径，未命中时令牌、失败数及互斥不变 |
+| 已完成 M29.5 · P2 | #113，等锁期间节点能力变化，任务仓储依赖完整在线目录 | [RedispatchContext.cs](../../src/k-spider-admin/Tasks/RedispatchContext.cs) 分开冻结任务解析和目标能力读取，条件更新仍由仓储负责。实现边界见 [admin.md](../10-architecture/admin.md)「调度」 | 按重派入口和写入方式检查目录读取次数，持锁对照节点重连、同域与异域、容量和冷却。核对原行、派发令牌、计数及互斥归属 |
 | 待办 M29.6 · P2 | 详情请求失败后调用 [DetailQueue.cs](../../src/k-spider-crawler/Repository/DetailQueue.cs) 登记或归还，第二次异常可能遮蔽首因 | 先向 `FailAsync`、`ReturnPendingAsync`、`DeferAsync` 注入故障。仅在证实丢失时补齐异常链和脱敏日志。保留数据库故障、取消、失去派发权的分类 | 对照 HTTP、解析、主机等待及缺少能力。检查两侧类型、SQLSTATE、请求次数、队列位置和内容计数，禁止写入原文、地址参数和数据库错误正文 |
 | 待办 M29.7 · P2 | [ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 的 `WriteRowsAsync` 同时解析、持有当前行、写结果、隔离及累加 | 把单行写入与结果记账分开，批次仍管理事务、作业推进与心跳。逐行取原文，不增加正常写入往返 | 覆盖跳过、解析失败、增量拒写、重放写入失败和清理失败。比较首个拒写、隔离条数、故障详情编号及版本。提交未确认时不得报告隔离成功 |
 | 待办 M29.8 · P2 | 文章页面维护筛选、表格、跨页导航和异步失效，全包余量见 [web.md](../10-architecture/web.md)「全包体积优化」 | 提取筛选与结果展示，复用已有列。跨页请求、历史位置和过期响应由同一个调用方管理，保持按需加载 | [article-navigation.spec.ts](../../web/tests/article-navigation.spec.ts) 覆盖回退、迟到响应和空页，另查窄屏、键盘、原文与重放目标。以此项起点为准，全包 JS gzip 不增加，不放宽预算 |
@@ -83,6 +83,8 @@
 基线增加四条 HTTP 取消用例，两条失败，两条边界对照通过。浏览器的两个同状态冲突用例均失败。修复后，管理端任务定向 19 项、隔离库管理端 Live 148 项通过。任务重试、操作和写冲突 19 个浏览器场景重复三轮均通过。当前构建另连真实管理端，含演练文章的 9 项浏览器 Live 通过。这些集合有重叠。分层运行入口见 [testing.md](../30-guides/testing.md)。首批可分别回退原因处理和确认判断，保留回归用例，无数据迁移。
 
 第二批在 `79b96dd` 上先跑 8 个新增浏览器场景，7 个失败，仅行序变化的对照通过。加入自动重试后，首轮组合回归暴露后退时失效提示被写回新位置。[useListParams.ts](../../web/src/lib/useListParams.ts) 修正后，作业恢复、运行保障、重放与文章编号共 32 个浏览器场景连续三轮通过。编号、类名合并和导航定向测试 55 项，隔离库管理端 Live 148 项，含演练文章的浏览器 Live 9 项通过。另用真实管理端复现实验，结果见 [issue-tracker.md](issue-tracker.md) #111–112。回退时同步还原作业读取、选择和对话框，保留回归测试，无需迁移数据。
+
+M29.5 的管理端定向测试 28 项、隔离库管理端 Live 154 项通过，两组有重叠。回退时一并还原任务上下文、仓储参数构造和服务注册，沿用原数据库与派发协议。
 
 M29.3 只处理页面已经观察到的变化。最后一次读取到提交之间仍可能发生换代。[PostgresArticleRepository.cs](../../src/k-spider-admin/Repository/Postgres/PostgresArticleRepository.cs) 的 `ResumeAsync` 只检查编号、类型和暂停状态。若要由服务端核对预期版本，先按 [change-protocol.md](../50-ai/change-protocol.md) 确认契约。后续每项单独对照起点，出现语义差异时回退该项实现及调用点，测试与复现记录保留。
 
