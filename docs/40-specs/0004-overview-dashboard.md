@@ -1,7 +1,7 @@
 # 0004. 总览
 
 > 状态：已实现
-> 最后更新：2026-12-23
+> 最后更新：2026-12-31
 > 关联 ADR：[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)（页面设计见 [web.md](../10-architecture/web.md)，管理 API 见 [admin.md](../10-architecture/admin.md)）
 
 ## 目标
@@ -78,7 +78,7 @@
 
 2026-12-16：匿名请求开发库的 `GET /api/overview` 返回 `200 application/json`，渠道、节点、任务及八种任务状态的计数均为 0，`recentFailures` 为 `[]`。
 
-`web/tests/core.spec.ts` 覆盖加载、首次失败后重试、刷新失败保留快照、时区切换、节点概况、图例跳转及失败任务跨页定位；
+[overview.spec.ts](../../web/tests/overview.spec.ts) 覆盖加载、首次失败后重试、刷新失败保留快照、时区切换、节点概况、图例跳转及失败任务跨页定位；
 `web/src/features/overview/TaskDistribution.test.tsx` 覆盖缺失快照、零计数和图例交互。浏览器核对了空库的中性底环与非空样例的分布。
 
 2026-12-23 补验通过。[OverviewLiveTests.cs](../../tests/k-spider-admin-tests/Live/OverviewLiveTests.cs) 在独立 PostgreSQL schema 启动真实 HTTP 服务，核对 4 个渠道、3 个节点、17 个任务的状态计数和 12 个失败任务中的最新 10 条。端点只映射 GET，四种写请求均落到 API 的 404 兜底。

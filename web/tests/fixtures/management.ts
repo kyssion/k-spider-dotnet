@@ -45,3 +45,34 @@ export const TASKS = {
   pageSize: 20,
   total: 1,
 }
+
+/** 总览 mock：覆盖 KPI、状态计数与最近失败。 */
+export const OVERVIEW = {
+  generatedAt: '2026-11-10T12:00:00Z',
+  channels: { total: 2, active: 1, paused: 1, retired: 0 },
+  tasks: {
+    total: 3,
+    byStatus: {
+      pushing: 0,
+      push_failed: 1,
+      pushed: 0,
+      running: 1,
+      run_failed: 0,
+      success: 1,
+      abandoned: 0,
+      cancelled: 0,
+    },
+  },
+  nodes: { total: 3, online: 2, offline: 1 },
+  recentFailures: [
+    {
+      taskId: 7,
+      channelId: 1,
+      nodeId: '11111111-1111-1111-1111-111111111111',
+      status: 'push_failed',
+      failCount: 1,
+      lastError: 'network down',
+      updatedAt: '2026-11-10T11:59:00Z',
+    },
+  ],
+}

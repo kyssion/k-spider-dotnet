@@ -1,7 +1,7 @@
 # 0003. 渠道管理
 
 > 状态：已实现
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 > 关联 ADR：[0014-remove-user-system-for-now.md](../20-adr/0014-remove-user-system-for-now.md)（渠道语义见 [data-model.md](../10-architecture/data-model.md)，调度见 [distributed.md](../10-architecture/distributed.md)）
 
 ## 目标
@@ -65,7 +65,7 @@
 - 服务端行为（离线，`tests/k-spider-admin-tests/ChannelApiTests.cs`）：暂停/恢复状态码、幂等、
   退役 409、不存在 404、暂停后调度读取不再包含该渠道；匿名访问、安全头与异常边界见
   `SecurityApiTests` / `ApiErrorBoundaryTests`。
-- 页面行为（离线 E2E，`web/tests/core.spec.ts`）：分类树展示与分类筛选写入 URL 并按 `categoryId`
+- 页面行为（离线 E2E，[channels.spec.ts](../../web/tests/channels.spec.ts) 和 [channel-detail.spec.ts](../../web/tests/channel-detail.spec.ts)）：分类树展示与分类筛选写入 URL 并按 `categoryId`
   请求、schedule 摘要展示、列表与详情页暂停均需二次确认（确认前不发请求）、恢复直接执行；
   空/加载/错误态组件有组件测试。
 - 日志条款经代码评审确认（`ChannelCommandService` 调用 `AdminLog.ChannelStatusChanged`），

@@ -1,7 +1,7 @@
 # 问题追踪
 
 > 状态：持续更新
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 
 仅登记可定位的问题。能力规划见 [roadmap.md](roadmap.md)。修复后保留编号、结论和回归证据。
 
@@ -22,23 +22,23 @@
 | 102 | 事务失败后再遇回滚失联，管理端丢失 SQLSTATE 22012，加工端抛出 ObjectDisposedException | 管理端 [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在拒写后等待写连接超时，区分提交失联与请求取消。采集端 [CommitLiveTests.cs](../../tests/k-spider-crawler-tests/CommitLiveTests.cs) 检查批次、许可及目录。加工端 [WorkloadLiveTests.cs](../../tests/k-spider-process-tests/WorkloadLiveTests.cs) 核对隔离与心跳，[ReplayLiveTests.cs](../../tests/k-spider-process-tests/ReplayLiveTests.cs) 核对保存点恢复失败。[TransactionRecoveryTests.cs](../../tests/k-spider-admin-tests/TransactionRecoveryTests.cs) 检查异常格式化。 |
 | 100 | 任务取消和渠道暂停遇到 409 后没有重读，旧确认仍可点击 | [write-conflicts.spec.ts](../../web/tests/write-conflicts.spec.ts) 在两窗口间模拟任务终结或渠道退役，核对列表、详情和恢复操作。重读失败后重试只发查询，换代后须重新打开确认。 |
 | 99 | 任务页打开失败行的重试确认，再回退到全部状态，抽屉仍可提交上一范围的重试 | [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 核对回退与前进均清除旧确认，写请求数为零。 |
-| 98 | 同一文档内从渠道 2 回退到渠道 1，已打开的暂停窗口跟着改为渠道 1 | [core.spec.ts](../../web/tests/core.spec.ts) 构造两条相邻详情历史，核对旧弹窗关闭、重新确认前零提交及最终请求路径。隔离规则见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
+| 98 | 同一文档内从渠道 2 回退到渠道 1，已打开的暂停窗口跟着改为渠道 1 | [channel-detail.spec.ts](../../web/tests/channel-detail.spec.ts) 构造两条相邻详情历史，核对旧弹窗关闭、重新确认前零提交及最终请求路径。隔离规则见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 97 | 取消预读后重派先提交，库内已取消新代次，流上仍向旧节点发送原令牌 | [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 用表锁控制更新顺序，对照重派与节点成功两条路径。[AdminTaskServiceTests.cs](../../tests/k-spider-admin-tests/AdminTaskServiceTests.cs) 注入提交后读失败。处理见 [admin.md](../10-architecture/admin.md)「调度」。 |
 | 96 | 跨重启组合演练偶发在收尾超时，最后一轮停在 `run_failed:0` | [ScheduledLiveTests.cs](../../tests/k-spider-crawler-tests/ScheduledLiveTests.cs) 消除刚建单就暂停渠道的竞态，沿用 35 秒上限，增加暂停后复核。临时副本在末轮 `pushed → running` 时持锁，执行收尾第一步后释放。两种场景修复前均超时，修复后均通过。演练顺序见 [testing.md](../30-guides/testing.md)「crawler PostgreSQL Live」。 |
 | 95 | 模拟新预设更换列表入口后，省略采集规则的统计局历史任务显示了新主机 | [TaskHostReview.test.tsx](../../web/src/features/tasks/TaskHostReview.test.tsx) 替换编辑器预设，核对 v1 缺省、显式空值、自带规则和无法识别的快照。判据见 [web.md](../10-architecture/web.md)「运行排查」。 |
-| 94 | 同筛选翻页占位时上页写按钮仍可用，浏览器回退后旧范围的确认框仍能提交 | [core.spec.ts](../../web/tests/core.spec.ts) 阻塞第二页响应并检查两种状态的六个按钮，核对切换分类后的实际恢复编号、键盘取消和回退。处理见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
+| 94 | 同筛选翻页占位时上页写按钮仍可用，浏览器回退后旧范围的确认框仍能提交 | [channels.spec.ts](../../web/tests/channels.spec.ts) 阻塞第二页响应并检查两种状态的六个按钮，核对切换分类后的实际恢复编号、键盘取消和回退。处理见 [web.md](../10-architecture/web.md)「数据请求与缓存」。 |
 | 93 | 把统计局的列表和详情编码反填并省略规则，节点上报两个编码后，定时扫描仍创建了任务 | [AdapterRules.cs](../../src/k-spider-grpc/AdapterRules.cs) 在进入旧节点兼容路径前核对两端保留编码。[ExecutionContractTests.cs](../../tests/k-spider-grpc-tests/ExecutionContractTests.cs) 覆盖反填和单端冒用，[SchedulerLoopTests.cs](../../tests/k-spider-admin-tests/SchedulerLoopTests.cs) 核对手动、定时均不建单、不发送、不推进进度。 |
 | 92 | 任务、作业历史在计数与取页之间发生提交时，响应混合两个时刻的结果 | [PostgresRepositoryBase.cs](../../src/k-spider-admin/Repository/Postgres/PostgresRepositoryBase.cs) 合并为单语句。双连接的插入、删除复现和执行计划见 [measurements.md](../30-guides/measurements.md)「管理分页的快照与执行计划」。 |
 | 91 | 同一节点重连时确认帧写失败，注册表仍是原采集节点，数据库却保留了未接管的 process 类型和设备 | [SchedulerGrpcService.cs](../../src/k-spider-admin/Grpc/SchedulerGrpcService.cs) 在退出时按连接引用核对镜像归属。[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 的 FailedAckDoesNotPublishOrDisplaceOwner 分别核对首次登记、替换失败、后续重试及正常关闭。 |
 | 90 | 主机核对返回数值 19 时，确认解除主机等待会被当作恢复作业 19 | [queries.ts](../../web/src/features/operations/queries.ts) 按确认对象选择端点，[recovery.spec.ts](../../web/tests/recovery.spec.ts) 验证错误编号不写入，合法 UUID 仍按原主机许可恢复。 |
-| 89 | 查询响应的相邻长整数主键可能合并，任务或渠道详情也可能返回其他对象，仍提供写入口 | [identifiers.test.ts](../../web/src/api/identifiers.test.ts) 用原始响应对照列表、单条和写入校验。[core.spec.ts](../../web/tests/core.spec.ts) 检查异常时无操作入口，重新读取后仅向指定任务或渠道发请求。 |
+| 89 | 查询响应的相邻长整数主键可能合并，任务或渠道详情也可能返回其他对象，仍提供写入口 | [identifiers.test.ts](../../web/src/api/identifiers.test.ts) 用原始响应对照列表、单条和写入校验。[task-actions.spec.ts](../../web/tests/task-actions.spec.ts) 和 [channel-detail.spec.ts](../../web/tests/channel-detail.spec.ts) 检查异常时无操作入口，重新读取后仅向指定任务或渠道发请求。 |
 | 88 | 适配器目录只解析页码开头，`page=2e2` 会跳过首屏 | [AdapterCatalogPage.tsx](../../web/src/pages/AdapterCatalogPage.tsx) 按完整页码解析。[adapters.spec.ts](../../web/tests/adapters.spec.ts) 用 21 条记录对照异常页码与第二页。 |
 | 87 | 重放起点 `11.99999999999999999` 被当成 12，指数形式也能打开确认框 | [ReplayPanel.tsx](../../web/src/features/operations/ReplayPanel.tsx) 先检查输入原文。[article-identifiers.spec.ts](../../web/tests/article-identifiers.spec.ts) 核对错误区间无确认、无写入，纠正后仅提交一次。 |
 | 86 | 文章列表把地址中的渠道 `9007199254740993` 查成了 `9007199254740992` | [ArticlesPage.tsx](../../web/src/pages/ArticlesPage.tsx) 保留筛选文本。[article-identifiers.spec.ts](../../web/tests/article-identifiers.spec.ts) 对照首次查询、追加关键词和重置后的请求参数。 |
 | 85 | 管理端和采集端提交遭拒后再次回滚，原始 SQLSTATE 丢失，建单可能误判为结果未知，配置冲突未正确返回 | 管理端 [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在提交时拒绝建单、放弃和重复配置。采集端 [CommitLiveTests.cs](../../tests/k-spider-crawler-tests/CommitLiveTests.cs) 核对目录和许可拒写及恢复，[ContinuityLiveTests.cs](../../tests/k-spider-crawler-tests/ContinuityLiveTests.cs) 核对首屏进度和错误原因。 |
 | 84 | 仅登记 JSON 列表与 HTML 详情时，新建渠道不手选详情，下拉框显示 HTML，正文提示和节点核对仍使用 JSON | [channelAdapters.ts](../../web/src/features/channels/channelAdapters.ts) 按兼容顺序从已登记详情中选取默认值。[configuration-reading.spec.ts](../../web/tests/configuration-reading.spec.ts) 核对预览、提交编码和冲突后的正文选择器。 |
 | 83 | 延迟约束拒绝提交重放进度后，对已结束事务再次回滚，掩盖数据库异常并中断本轮增量 | [ArticleRepository.cs](../../src/k-spider-process/ArticleRepository.cs) 区分批内异常和提交失败。[ReplayLiveTests.cs](../../tests/k-spider-process-tests/ReplayLiveTests.cs) 在提交时触发异常，核对原始 SQLSTATE、增量心跳、重放游标和隔离计数。 |
-| 82 | 渠道详情地址中的 `9007199254740993` 被舍入为其他编号后发起请求 | [listParams.ts](../../web/src/lib/listParams.ts) 统一解析编号，[ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 对非法值禁用查询。[core.spec.ts](../../web/tests/core.spec.ts) 验证请求数为零和列表回退。 |
+| 82 | 渠道详情地址中的 `9007199254740993` 被舍入为其他编号后发起请求 | [listParams.ts](../../web/src/lib/listParams.ts) 统一解析编号，[ChannelDetailPage.tsx](../../web/src/pages/ChannelDetailPage.tsx) 对非法值禁用查询。[channel-detail.spec.ts](../../web/tests/channel-detail.spec.ts) 验证请求数为零和列表回退。 |
 | 81 | 重放提交收到 `202` 和 `{}` 后清除待核对记录，跳转到 `id=undefined` | [client.ts](../../web/src/api/client.ts) 在进入成功回调前校验编号。[client.test.ts](../../web/src/api/client.test.ts) 覆盖错误状态和载荷，[replay.spec.ts](../../web/tests/replay.spec.ts) 复测刷新后用原请求编号人工核对。 |
 | 80 | 切换筛选时渠道页仍可操作旧渠道 | [queries.ts](../../web/src/features/channels/queries.ts) 限定翻页占位范围，切换中的回归见 [queries.test.tsx](../../web/src/features/channels/queries.test.tsx) |
 | 79 | 渠道保存冲突后目录刷新失败，表单输入丢失 | [ConfigurationDialog.tsx](../../web/src/features/channels/ConfigurationDialog.tsx) 保留字段并允许重试，冲突与恢复见 [ConfigurationDialog.test.tsx](../../web/src/features/channels/ConfigurationDialog.test.tsx) |

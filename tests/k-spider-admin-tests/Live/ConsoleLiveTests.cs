@@ -18,33 +18,13 @@ namespace KSpider.Admin.Tests.Live;
 public sealed partial class ConsoleLiveTests
 {
     /// <summary>禁用后台调度，避免干扰场景写入。先关闭 Web 宿主，再回收本例的 schema。</summary>
-    private static async Task WithConsoleAsync(Func<HttpClient, NpgsqlConnection, IServiceProvider, CancellationToken, Task> verify,
-        Action<IServiceCollection>? configure = null)
-    {
-        var source = Environment.GetEnvironmentVariable("K_SPIDER_LIVE_DB");
-        if (string.IsNullOrWhiteSpace(source))
+    private static Task WithConsoleAsync(Func<HttpClient, NpgsqlConnection, IServiceProvider, CancellationToken, Task> verify,
+        Action<IServiceCollection>? configure = null) =>
+        LiveDatabase.WithSchemaAsync(async (connectionString, connection, ct) =>
         {
-            Assert.Inconclusive("需要有独立 schema 创建权限的 K_SPIDER_LIVE_DB");
-        }
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var ct = deadline.Token;
-        var schema = $"console_{Guid.NewGuid():N}";
-        var db = new NpgsqlConnectionStringBuilder(source) { SearchPath = schema, Pooling = false };
-        await using var connection = new NpgsqlConnection(db.ConnectionString);
-        await connection.OpenAsync(ct);
-        await using var create = new NpgsqlCommand($"CREATE SCHEMA {schema}", connection);
-        await create.ExecuteNonQueryAsync(ct);
-        try
-        {
-            foreach (var file in new[] { "001_business_tables.sql", "002_sys_tables.sql" })
-            {
-                var sql = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", file), ct);
-                await using var ddl = new NpgsqlCommand(sql, connection);
-                await ddl.ExecuteNonQueryAsync(ct);
-            }
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
-            builder.Configuration["Database:ConnectionString"] = db.ConnectionString;
+            builder.Configuration["Database:ConnectionString"] = connectionString;
             builder.Services.AddAdminServices(builder.Configuration);
             builder.Services.RemoveAll<IHostedService>();
             configure?.Invoke(builder.Services);
@@ -61,11 +41,5 @@ public sealed partial class ConsoleLiveTests
             {
                 await app.StopAsync(CancellationToken.None);
             }
-        }
-        finally
-        {
-            await using var drop = new NpgsqlCommand($"DROP SCHEMA {schema} CASCADE", connection);
-            await drop.ExecuteNonQueryAsync(CancellationToken.None);
-        }
-    }
+        });
 }

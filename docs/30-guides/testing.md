@@ -1,7 +1,7 @@
 # 测试与门禁
 
 > 状态：持续更新
-> 最后更新：2026-12-30
+> 最后更新：2026-12-31
 
 日常开发先看本文「当前门禁与目标门禁」，命令见 [dev-workflow.md](dev-workflow.md)「常用命令」。排查漏稿、检索超时和加工积压时查 [measurements.md](measurements.md)。
 
@@ -126,7 +126,17 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 
 ### admin PostgreSQL Live
 
-[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 为每例创建独立 schema 和临时 HTTP 端口，关闭后台循环，先停止宿主再回收 schema。场景文件共用同一个测试类，按完整类名筛选仍会覆盖所有分文件。
+显式运行需注入独立 PostgreSQL 测试库的 `K_SPIDER_LIVE_DB`（Npgsql 连接串）。[LiveDatabase.cs](../../tests/k-spider-admin-tests/Live/LiveDatabase.cs) 在配置缺失时直接报告失败。默认门禁排除本组，发布演练见本文「发布演练」。整组使用 `dotnet test tests/k-spider-admin-tests/k-spider-admin-tests.csproj --filter "TestCategory=Live"`，单跑将筛选条件改为 `FullyQualifiedName~类名`。场景分文件仍使用同一测试类。
+
+| 入口 | 初始化与前置条件 | 清理责任 |
+| --- | --- | --- |
+| [PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) | 调用方参照 [rehearsal.sh](../../scripts/lib/rehearsal.sh) 中创建临时数据库的步骤准备 DDL 和联调数据。[RepositoryFixture.cs](../../tests/k-spider-admin-tests/Live/RepositoryFixture.cs) 在当前搜索路径逐例检查所需表，定位指定分类下的渠道 | 测试恢复渠道原状态，删除自己写入的任务、渠道和分类。调用方回收外部夹具和数据库 |
+| [ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) | 需要建 schema 权限和临时回环端口。每例在独立 schema 中加载业务与系统基线，启动关闭后台循环的 HTTP 宿主，场景自行写入数据 | 释放客户端并停止宿主，再由 LiveDatabase 关闭场景连接、删除本例 schema |
+| [NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) | 同样自建隔离表和临时端口，另建测试渠道、内存证书和独立 gRPC 流，手动驱动对账 | 释放流、客户端、宿主与证书后，沿用上述 schema 清理流程 |
+
+直连仓储时，总览与原始数据用例还需指定渠道的资源和一条详情，用原始字节核对内容。暂停恢复和取消任务只需联调渠道。配置维护和手动重试自建分类、渠道和任务。重派、放弃仅使用 `sys_task`。[RepositoryFixtureLiveTests.cs](../../tests/k-spider-admin-tests/Live/RepositoryFixtureLiveTests.cs) 在隔离表中核对缺分类、其他分类同名和跨页查找。
+
+控制台场景按下列文件定位。
 
 - [CommitLiveTests.cs](../../tests/k-spider-admin-tests/Live/CommitLiveTests.cs) 在本例 schema 中设置延迟触发器和唯一约束，分别从任务仓储、渠道仓储检查提交结果。
 - [PageSnapshotLiveTests.cs](../../tests/k-spider-admin-tests/Live/PageSnapshotLiveTests.cs) 用表锁控制分页读取与并发提交的先后，另测原始资源和详情的排序。对照见 [measurements.md](measurements.md)「管理分页的快照与执行计划」。
@@ -135,17 +145,7 @@ M17 使用 `875715b` 旧包与同一提交上的未提交候选版。2026-12-24 
 - [ReconciliationLiveTests.cs](../../tests/k-spider-admin-tests/Live/ReconciliationLiveTests.cs) 覆盖对账续读和截止时间，[SchemaLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchemaLiveTests.cs) 验证启动前拒绝结构漂移。
 - [MonitorLiveTests.cs](../../tests/k-spider-admin-tests/Live/MonitorLiveTests.cs) 检查队列压力和周期告警，[RecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/RecoveryLiveTests.cs) 核对故障版本和人工恢复条件。
 
-[NodeRecoveryLiveTests.cs](../../tests/k-spider-admin-tests/Live/NodeRecoveryLiveTests.cs) 需要临时回环端口与创建 schema 的权限。它使用本次生成的测试证书和独立的 gRPC 流，手动驱动对账。应答故障由测试宿主拦截指定流的写入，旧流清理以服务端退出信号为准。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
-
-同目录的仓储用例直接调用真实仓储，覆盖总览、资源筛选、分类与渠道维护、任务条件更新和建单时的状态复核；
-用例带 `TestCategory=Live`，默认 `verify.sh` 与日常 CI 均排除，独立发布演练见本文「发布演练」。
-
-- 注入 `K_SPIDER_LIVE_DB`（Npgsql 连接串）并执行
-  `dotnet test tests/k-spider-admin-tests/k-spider-admin-tests.csproj --filter "TestCategory=Live"`；
-- 测试库需先应用 `db/001_business_tables.sql`、`db/002_sys_tables.sql`、`db/003_auth_tables.sql`，
-  并准备 `test-site` 联调用例数据；
-- 用例自行恢复渠道状态、删除插入的 `sys_task`，不依赖执行顺序；
-- 未设置连接串时标记 Inconclusive，不会误连默认库。
+节点恢复用例的应答故障由测试宿主拦截指定流的写入，旧流清理以服务端退出信号为准。验收边界见 [0011-node-access.md](../40-specs/0011-node-access.md)。
 
 ### v2 测试项目接入要求
 
@@ -196,6 +196,7 @@ v2 的架构守卫与业务测试同仓同门禁，至少覆盖：
 
 ## 测试隔离
 
+- 控制台浏览器用例分别覆盖 [overview.spec.ts](../../web/tests/overview.spec.ts)（总览）、[channels.spec.ts](../../web/tests/channels.spec.ts)（渠道列表与窄屏导航）、[channel-detail.spec.ts](../../web/tests/channel-detail.spec.ts)（渠道详情）、[task-actions.spec.ts](../../web/tests/task-actions.spec.ts)（任务操作）和 [nodes.spec.ts](../../web/tests/nodes.spec.ts)（节点镜像）。只共享 [management.ts](../../web/tests/fixtures/management.ts) 的静态响应，每个页面单独注册请求拦截和计数。
 - 运行保障浏览器用例按场景分组。[operations.spec.ts](../../web/tests/operations.spec.ts) 覆盖巡检与质量，[replay.spec.ts](../../web/tests/replay.spec.ts) 核对重放确认和回执，[recovery.spec.ts](../../web/tests/recovery.spec.ts) 覆盖作业、隔离与主机恢复，[article-reading.spec.ts](../../web/tests/article-reading.spec.ts) 核对阅读和筛选。只共享 [operations.ts](../../web/tests/fixtures/operations.ts) 中的静态响应，各用例独立设置请求拦截、计数与会话状态。
 - 每条用例独立准备状态，不依赖执行顺序或前一条用例的残留；
 - 宿主或仓储存在共享单例时，每个用例自建实例，避免跨用例污染；

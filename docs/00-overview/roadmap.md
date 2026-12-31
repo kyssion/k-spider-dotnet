@@ -8,7 +8,7 @@
 
 ## 近期优先级
 
-内部维护按本文「M27 · 操作归属与故障隔离」推进，先处理有失败样例的写入风险。发版、检索和来源扩展仍按各自优先级安排。
+本轮内部维护的验收记录见本文「M27 · 操作归属与故障隔离」。发版、检索和来源扩展仍按各自优先级安排。
 
 ### 候选版收尾（发版前 P0）
 
@@ -76,11 +76,11 @@ P1 先解决错误通知与错误写入对象，再核对写入冲突和故障�
 | 已完成 M27.7 · P2 | [RoundEngine.cs](../../src/k-spider-crawler/Engine/RoundEngine.cs) 的回填循环原本混合领取、计罚和异常优先级 | 端点和解析器按编码绑定，单条处理与轮次累计分开，见 [crawler.md](../10-architecture/crawler.md)「持续采集和回填」 | [BackfillLiveTests.cs](../../tests/k-spider-crawler-tests/BackfillLiveTests.cs) 对照推迟边界、请求与队列次序、同版隔离、跨域失败、取消和换代。[BackfillProgressTests.cs](../../tests/k-spider-crawler-tests/BackfillProgressTests.cs) 核对交错预算与异常优先级 |
 | 已完成 M27.8 · P2 | [issue-tracker.md](issue-tracker.md) #103，周期增量故障遮蔽同轮重放故障 | [ArticleCycle.cs](../../src/k-spider-process/ArticleCycle.cs) 分开执行与汇报，保留 [ArticleReplay.cs](../../src/k-spider-process/ArticleReplay.cs) 的游标事务 | [ArticleCycleTests.cs](../../tests/k-spider-process-tests/ArticleCycleTests.cs) 核对顺序、次数、取消和异常归属。[CycleLiveTests.cs](../../tests/k-spider-process-tests/CycleLiveTests.cs) 对照游标、退避、隔离、心跳及其提交失败 |
 | 已完成 M27.9 · P2 | [NodesPage.tsx](../../web/src/pages/NodesPage.tsx) 与 [ChannelDiagnostics.tsx](../../web/src/features/operations/ChannelDiagnostics.tsx) 主函数原各 246 行，混合快照拼装、定位和表格展示 | [connections.ts](../../web/src/features/nodes/connections.ts) 按连接关联能力，[diagnosticColumns.tsx](../../web/src/features/operations/diagnosticColumns.tsx) 与 [useDiagnosticNavigation.ts](../../web/src/features/operations/useDiagnosticNavigation.ts) 分管展示与导航 | [connections.test.ts](../../web/src/features/nodes/connections.test.ts)、[ChannelDiagnostics.test.tsx](../../web/src/features/operations/ChannelDiagnostics.test.tsx) 和 [diagnostics.spec.ts](../../web/tests/diagnostics.spec.ts) 覆盖镜像离线但连接在线、缺能力、筛选回退、缺报告和窄屏。依赖与构建对照见 [web.md](../10-architecture/web.md)「全包体积优化」 |
-| 待办 M27.10 · P3 | [core.spec.ts](../../web/tests/core.spec.ts) 混合总览、渠道与任务场景。[PostgresRepositoryLiveTests.cs](../../tests/k-spider-admin-tests/Live/PostgresRepositoryLiveTests.cs) 需要预置夹具，[ConsoleLiveTests.cs](../../tests/k-spider-admin-tests/Live/ConsoleLiveTests.cs) 自建隔离表 | 按场景拆浏览器测试，仅共享静态构造。列明各 Live 入口初始化和清理责任，前置检查须明确失败 | 对照用例名、数据行和断言。单跑与整组均通过，缺夹具给出原因，结束后无遗留进程与自建 schema |
+| 已完成 M27.10 · P3 | 原浏览器综合用例混合总览、渠道、任务和节点。管理端 Live 中预置夹具与自建表的责任不同 | 浏览器用例按场景拆分，只有静态响应跨文件共享。管理端明确核对测试库与夹具，入口和清理见 [testing.md](../30-guides/testing.md)「测试隔离」「admin PostgreSQL Live」 | 对照拆分前后的名称、数据行和断言。五组浏览器用例与三类管理端 Live 分别单跑并整组验证。[RepositoryFixtureLiveTests.cs](../../tests/k-spider-admin-tests/Live/RepositoryFixtureLiveTests.cs) 核对同名渠道与跨页夹具 |
 
 ### M27 回归与回退
 
-首批在基线上先复现。重派先提交时 [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 捕获到旧节点编号，成功先提交的对照组通过。[core.spec.ts](../../web/tests/core.spec.ts) 和 [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 回退后各多出一个旧确认。修复后两种数据库竞争在隔离 PostgreSQL 上各通过三轮，两种历史导航在 Chromium 上各通过三轮。[AdminTaskServiceTests.cs](../../tests/k-spider-admin-tests/AdminTaskServiceTests.cs) 另行覆盖取消提交后复核读失败。
+首批在基线上先复现。重派先提交时 [SchedulingLiveTests.cs](../../tests/k-spider-admin-tests/Live/SchedulingLiveTests.cs) 捕获到旧节点编号，成功先提交的对照组通过。[channel-detail.spec.ts](../../web/tests/channel-detail.spec.ts) 和 [task-retry.spec.ts](../../web/tests/task-retry.spec.ts) 回退后各多出一个旧确认。修复后两种数据库竞争在隔离 PostgreSQL 上各通过三轮，两种历史导航在 Chromium 上各通过三轮。[AdminTaskServiceTests.cs](../../tests/k-spider-admin-tests/AdminTaskServiceTests.cs) 另行覆盖取消提交后复核读失败。
 
 第二批以 `6dc8d7e` 为基线。[write-conflicts.spec.ts](../../web/tests/write-conflicts.spec.ts) 先复现七个失败场景，再增加换代与任务重读失败，九例在 Chromium 各通过三轮。数据库故障分阶段注入，见 [issue-tracker.md](issue-tracker.md) #102。独立批次之间的错误汇报见 M27.8。
 

@@ -34,6 +34,9 @@ namespace KSpider.Admin.Tests.Live;
 [TestCategory("Live")]
 public sealed class NodeRecoveryLiveTests
 {
+    // 节点专用监听器不得暴露管理页面、业务接口或普通 GET 请求下的调度入口。
+    private static readonly string[] HiddenPaths = ["/api/health", "/api/overview", "/index.html", "/channels", "/kspider.scheduler.v1.Scheduler/Connect"];
+
     [TestMethod]
     public Task AuthenticatedStreamsRecoverAndRejectStaleOwnership() => WithServerAsync(async (app, connection, client, token, ct) =>
     {
@@ -308,26 +311,9 @@ public sealed class NodeRecoveryLiveTests
     }
 
     /// <summary>每个场景拥有独立证书、令牌、注册表和数据库，退出后再删除 schema。</summary>
-    private static async Task WithServerAsync(Func<WebApplication, NpgsqlConnection, NodeClient, string, CancellationToken, Task> verify)
-    {
-        var source = Environment.GetEnvironmentVariable("K_SPIDER_LIVE_DB");
-        if (string.IsNullOrWhiteSpace(source))
+    private static Task WithServerAsync(Func<WebApplication, NpgsqlConnection, NodeClient, string, CancellationToken, Task> verify) =>
+        LiveDatabase.WithSchemaAsync(async (connectionString, connection, ct) =>
         {
-            Assert.Inconclusive("需要有独立 schema 创建权限的 K_SPIDER_LIVE_DB");
-        }
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var ct = deadline.Token;
-        var schema = $"nodes_{Guid.NewGuid():N}";
-        var db = new NpgsqlConnectionStringBuilder(source) { SearchPath = schema, Pooling = false };
-        await using var connection = new NpgsqlConnection(db.ConnectionString);
-        await connection.OpenAsync(ct);
-        await ExecuteAsync(connection, $"CREATE SCHEMA {schema}", ct);
-        try
-        {
-            foreach (var file in new[] { "001_business_tables.sql", "002_sys_tables.sql" })
-            {
-                await ExecuteAsync(connection, await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "Fixtures", file), ct), ct);
-            }
             await ExecuteAsync(connection, """
                 INSERT INTO channel_category(name,path) VALUES ('统计局','统计局');
                 INSERT INTO channel(category_id,channel_name,source_adapter,detail_adapter,write_mode)
@@ -344,7 +330,7 @@ public sealed class NodeRecoveryLiveTests
             var token = Guid.NewGuid().ToString("N");
             var builder = WebApplication.CreateBuilder();
             builder.Logging.ClearProviders();
-            builder.Configuration["Database:ConnectionString"] = db.ConnectionString;
+            builder.Configuration["Database:ConnectionString"] = connectionString;
             builder.Configuration["Admin:Grpc:NodeToken"] = token;
             builder.Configuration["Admin:Grpc:ProbeTimeoutSeconds"] = "1";
             builder.Configuration["Admin:Reconciliation:ProbeAttempts"] = "1";
@@ -371,7 +357,7 @@ public sealed class NodeRecoveryLiveTests
                     DefaultRequestVersion = HttpVersion.Version20,
                     DefaultVersionPolicy = HttpVersionPolicy.RequestVersionExact,
                 };
-                foreach (var path in new[] { "/api/health", "/api/overview", "/index.html", "/channels", "/kspider.scheduler.v1.Scheduler/Connect" })
+                foreach (var path in HiddenPaths)
                 {
                     using var response = await http.GetAsync(path, ct);
                     Assert.AreEqual(HttpStatusCode.NotFound, response.StatusCode, path);
@@ -387,12 +373,7 @@ public sealed class NodeRecoveryLiveTests
                     await app.StopAsync(CancellationToken.None);
                 }
             }
-        }
-        finally
-        {
-            await ExecuteAsync(connection, $"DROP SCHEMA {schema} CASCADE", CancellationToken.None);
-        }
-    }
+        });
 
     private static async Task<AdminMessage> ReadAsync(StreamCall call, CancellationToken ct)
     {

@@ -31,20 +31,28 @@ public sealed class PostgresRepositoryLiveTests
     [TestMethod]
     public async Task OverviewAndRawDataRepositoriesReadPostgres()
     {
-        var connectionString = RequireConnectionString();
+        var connectionString = await RepositoryFixture.RequireTablesAsync(
+            "channel_category", "channel", "sys_task", "sys_node", "data_source", "data_detail");
         await using var provider = BuildProvider(connectionString);
 
+        var fixture = await RepositoryFixture.RequireChannelAsync(provider.GetRequiredService<IChannelRepository>());
         var overview = await provider.GetRequiredService<IOverviewRepository>()
             .GetAsync(CancellationToken.None);
         Assert.IsTrue(overview.Channels.Total >= 1, "Live 库需要至少一个渠道夹具");
 
         var rawData = provider.GetRequiredService<IRawDataRepository>();
         var sources = await rawData.QuerySourcesAsync(
-            new RawDataSourceQuery(1, 100),
+            new RawDataSourceQuery(1, 100, fixture.Id, RecordKey: FixtureRecordKey),
             CancellationToken.None);
         var source = sources.Items.SingleOrDefault(item => item.RecordKey == FixtureRecordKey);
         Assert.IsNotNull(source, $"Live 库缺少 {FixtureRecordKey} 夹具");
+        Assert.AreEqual(fixture.Id, source.ChannelId);
         Assert.IsNull(source.Raw, "source 列表查询不应读取 raw");
+
+        // 保留无筛选列表的投影检查，联调资源本身可能已不在首页。
+        var firstPage = await rawData.QuerySourcesAsync(new RawDataSourceQuery(1, 100), CancellationToken.None);
+        Assert.IsTrue(firstPage.Items.Count > 0);
+        Assert.IsTrue(firstPage.Items.All(row => row.Raw is null), "无筛选列表不应读取 raw");
 
         var sourceDetail = await rawData.GetSourceAsync(source.Id, CancellationToken.None);
         Assert.IsNotNull(sourceDetail);
@@ -52,6 +60,7 @@ public sealed class PostgresRepositoryLiveTests
         Assert.AreEqual("hello from k-spider real postgres", Encoding.UTF8.GetString(sourceDetail.Raw));
 
         var details = await rawData.QueryDetailsAsync(source.Id, 1, 100, CancellationToken.None);
+        Assert.HasCount(1, details.Items, $"仓储 Live 的 {FixtureRecordKey} 夹具需要一条详情。");
         var detail = details.Items.Single();
         Assert.IsNull(detail.Raw, "detail 列表查询不应读取 raw");
         Assert.AreEqual(details.Total, source.DetailCount);
@@ -74,7 +83,7 @@ public sealed class PostgresRepositoryLiveTests
     [TestMethod]
     public async Task ConfigurationWritesProtectDescendantsAndTaskHistory()
     {
-        var connectionString = RequireConnectionString();
+        var connectionString = await RepositoryFixture.RequireTablesAsync("channel_category", "channel", "sys_task", "data_source");
         await using var provider = BuildProvider(connectionString);
         var channels = provider.GetRequiredService<IChannelRepository>();
         var tasks = provider.GetRequiredService<ITaskRepository>();
@@ -141,15 +150,13 @@ public sealed class PostgresRepositoryLiveTests
     [TestMethod]
     public async Task ChannelRepositoryPausesAndResumes()
     {
-        var connectionString = RequireConnectionString();
+        var connectionString = await RepositoryFixture.RequireTablesAsync("channel_category", "channel");
         await using var provider = BuildProvider(connectionString);
 
         var channels = provider.GetRequiredService<IChannelRepository>();
-        var page = await channels.QueryAsync(new ChannelQuery(1, 100), CancellationToken.None);
-        var channel = page.Items.SingleOrDefault(item => item.ChannelName == "测试渠道");
-        Assert.IsNotNull(channel, "Live 库缺少“测试渠道”夹具");
-
+        var channel = await RepositoryFixture.RequireChannelAsync(channels);
         var original = channel.Status;
+        Assert.IsTrue(original is "active" or "paused", "仅允许暂停或恢复可还原的测试渠道。");
         try
         {
             Assert.IsTrue(await channels.UpdateStatusAsync(channel.Id, "paused", CancellationToken.None));
@@ -160,7 +167,7 @@ public sealed class PostgresRepositoryLiveTests
         }
         finally
         {
-            await channels.UpdateStatusAsync(channel.Id, original, CancellationToken.None);
+            Assert.IsTrue(await channels.UpdateStatusAsync(channel.Id, original, CancellationToken.None), "未能恢复测试渠道状态。");
         }
     }
 
@@ -170,13 +177,11 @@ public sealed class PostgresRepositoryLiveTests
     [TestMethod]
     public async Task TaskRepositoryCancelsOnlyFromNonTerminalState()
     {
-        var connectionString = RequireConnectionString();
+        var connectionString = await RepositoryFixture.RequireTablesAsync("channel_category", "channel", "sys_task");
         await using var provider = BuildProvider(connectionString);
 
         var channels = provider.GetRequiredService<IChannelRepository>();
-        var channelPage = await channels.QueryAsync(new ChannelQuery(1, 100), CancellationToken.None);
-        Assert.IsTrue(channelPage.Items.Count > 0, "Live 库需要至少一个渠道夹具");
-        var channel = channelPage.Items[0];
+        var channel = await RepositoryFixture.RequireChannelAsync(channels);
 
         var tasks = provider.GetRequiredService<ITaskRepository>();
         var token = $"live-{Guid.NewGuid():N}";
@@ -212,7 +217,7 @@ public sealed class PostgresRepositoryLiveTests
     [TestMethod]
     public async Task TaskRepositoryRedispatchesRunningTaskWithNewToken()
     {
-        var connectionString = RequireConnectionString();
+        var connectionString = await RepositoryFixture.RequireTablesAsync("sys_task");
         await using var provider = BuildProvider(connectionString);
         var tasks = provider.GetRequiredService<ITaskRepository>();
 
@@ -269,7 +274,7 @@ public sealed class PostgresRepositoryLiveTests
     [TestMethod]
     public async Task TaskRepositoryAbandonsRunningTaskAndRejectsTerminal()
     {
-        var connectionString = RequireConnectionString();
+        var connectionString = await RepositoryFixture.RequireTablesAsync("sys_task");
         await using var provider = BuildProvider(connectionString);
         var tasks = provider.GetRequiredService<ITaskRepository>();
 
@@ -281,17 +286,20 @@ public sealed class PostgresRepositoryLiveTests
                 "running",
                 $$"""{"dispatch_token":"live-{{Guid.NewGuid():N}}","fail_count":3}"""),
             CancellationToken.None);
-        var succeeded = await tasks.InsertAsync(
-            new SysTaskInsert(
-                Guid.NewGuid(),
-                "channel_round",
-                """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
-                "success",
-                $$"""{"dispatch_token":"live-{{Guid.NewGuid():N}}","fail_count":0}"""),
-            CancellationToken.None);
-
+        // 第二次插入或后续断言失败时，仍需清理已成功创建的任务。
+        long? succeededId = null;
         try
         {
+            var succeeded = await tasks.InsertAsync(
+                new SysTaskInsert(
+                    Guid.NewGuid(),
+                    "channel_round",
+                    """{"channel_id":999999,"round_type":"list","batch_limit":1}""",
+                    "success",
+                    $$"""{"dispatch_token":"live-{{Guid.NewGuid():N}}","fail_count":0}"""),
+                CancellationToken.None);
+            succeededId = succeeded.Id;
+
             Assert.IsTrue(await tasks.TryAbandonAsync(running, "fail limit", CancellationToken.None));
             Assert.AreEqual("abandoned", (await tasks.GetAsync(running.Id, CancellationToken.None))!.Status);
 
@@ -307,7 +315,7 @@ public sealed class PostgresRepositoryLiveTests
         finally
         {
             await DeleteTaskAsync(connectionString, running.Id);
-            await DeleteTaskAsync(connectionString, succeeded.Id);
+            if (succeededId.HasValue) await DeleteTaskAsync(connectionString, succeededId.Value);
         }
     }
 
@@ -315,7 +323,7 @@ public sealed class PostgresRepositoryLiveTests
     [TestMethod]
     public async Task ManualRetryClaimsOnlyOneAttemptAndProtectsTheNextFailure()
     {
-        var connectionString = RequireConnectionString();
+        var connectionString = await RepositoryFixture.RequireTablesAsync("channel_category", "channel", "sys_task", "data_source");
         await using var provider = BuildProvider(connectionString);
         var channels = provider.GetRequiredService<IChannelRepository>();
         var tasks = provider.GetRequiredService<ITaskRepository>();
@@ -395,18 +403,6 @@ public sealed class PostgresRepositoryLiveTests
             if (channel.HasValue) await channels.DeleteChannelAsync(channel.Value, ct);
             await channels.DeleteCategoryAsync(root, ct);
         }
-    }
-
-    /// <summary>读取 Live 连接串；缺失时标记 Inconclusive，避免误用默认库。</summary>
-    private static string RequireConnectionString()
-    {
-        var connectionString = Environment.GetEnvironmentVariable("K_SPIDER_LIVE_DB");
-        if (string.IsNullOrWhiteSpace(connectionString))
-        {
-            Assert.Inconclusive("未设置 K_SPIDER_LIVE_DB，跳过 admin PostgreSQL Live 测试");
-        }
-
-        return connectionString;
     }
 
     /// <summary>只构建 DI 容器，不启动 hosted service，避免调度循环访问真实库。</summary>
